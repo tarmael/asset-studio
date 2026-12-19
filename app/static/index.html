@@ -159,14 +159,17 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
       <div class="views">
         <div class="drop" data-view="front"><span class="x">✕</span><b>Front</b><span>required</span></div>
         <div class="drop" data-view="back"><span class="x">✕</span><b>Back</b><span>required</span></div>
-        <div class="drop" data-view="left"><span class="x">✕</span><b>Left</b><span>optional</span></div>
-        <div class="drop" data-view="right"><span class="x">✕</span><b>Right</b><span>optional</span></div>
+        <div class="drop" data-view="left"><span class="x">✕</span><b>Side, facing ←</b><span>optional: face points left in the picture</span></div>
+        <div class="drop" data-view="right"><span class="x">✕</span><b>Side, facing →</b><span>optional: face points right in the picture</span></div>
       </div>
-      <div class="hint">Hunyuan3D-2mv turbo. Drop several files on any box and they're sorted by their <code>_front/_back/_left/_right</code> names. Left/right = the object's own left/right side.</div>
+      <div class="hint">Drop several files on any box and they're sorted by name: <code>_front</code>, <code>_back</code>, <code>_side</code>
+        (placed by guess, check it), or <code>_left</code> = facing ←, <code>_right</code> = facing →. Put each side image in the box matching
+        which way the face points in the picture. <button class="btn s" id="swapSides" type="button" title="Move the side images to the other box">⇄ swap sides</button></div>
     </div>
     <div class="row">
       <div><label for="name3d">Name (optional)</label><input type="text" id="name3d" placeholder="from the file name"></div>
       <div><label for="steps3d">Steps (optional)</label><input type="number" id="steps3d" placeholder="default" min="1" max="100"></div>
+      <div><label for="seed3d">Seed (optional)</label><input type="number" id="seed3d" placeholder="1234" min="0" title="Same images + same seed = same shape. Change it for a different shape."></div>
     </div>
     <div class="stage3d">
       <label>3D model <span class="hint" style="display:inline">(tick several to compare)</span></label>
@@ -474,7 +477,7 @@ $("#t2igo").onclick = async () => {
 
 // ---------- new 3d
 const picked = {single: null, front: null, back: null, left: null, right: null};
-const viewOf = n => (n.toLowerCase().match(/[_-](front|back|left|right)\.[a-z]+$/) || [])[1];
+const viewOf = n => (n.toLowerCase().match(/[_-](front|back|left|right|side)\.[a-z]+$/) || [])[1];
 function setSlot(slot, file) {
   picked[slot] = file;
   const el = slot === "single" ? $("#dropSingle") : $(`.drop[data-view="${slot}"]`);
@@ -485,12 +488,16 @@ function accept(files, slot) {
   files = [...files].filter(f => f.type.startsWith("image/"));
   if (!files.length) return;
   if (slot === "single") return setSlot("single", files[0]);
-  if (files.length === 1 && !viewOf(files[0].name)) return setSlot(slot, files[0]);
+  if (files.length === 1 && (!viewOf(files[0].name) || viewOf(files[0].name) === "side")) return setSlot(slot, files[0]);
   let unmatched = 0;
-  files.forEach(f => { const v = viewOf(f.name); v ? setSlot(v, f) : unmatched++ });
+  files.forEach(f => { const v = viewOf(f.name);
+    if (v === "side") { const to = picked.left ? "right" : "left"; setSlot(to, f);
+      toast(`${f.name} put in "Side, facing ${to === "left" ? "←" : "→"}": if its face points the other way, press ⇄ swap sides`) }
+    else v ? setSlot(v, f) : unmatched++ });
   if (unmatched) toast(`${unmatched} file(s) had no _front/_back/_left/_right in the name: drop them on a box one at a time`);
 }
 let pickSlot = null;
+$("#swapSides").onclick = () => { const l = picked.left || null, r = picked.right || null; setSlot("left", r); setSlot("right", l) };
 $$(".drop").forEach(el => {
   const slot = el.id === "dropSingle" ? "single" : el.dataset.view;
   el.onclick = e => { if (e.target.classList.contains("x")) { setSlot(slot, null); return } pickSlot = slot; $("#picker").multiple = slot !== "single"; $("#picker").click() };
@@ -510,7 +517,7 @@ $("#i3dgo").onclick = async () => {
     vs.forEach(v => fd.append("files", picked[v]));
     fd.append("views", vs.join(","));
   }
-  fd.append("name", $("#name3d").value); fd.append("steps", $("#steps3d").value);
+  fd.append("name", $("#name3d").value); fd.append("steps", $("#steps3d").value); fd.append("seed", $("#seed3d").value);
   fd.append("front", $("#i3dfront").checked ? "1" : "");
   fd.append("texture", picks("job").join(",")); fd.append("tex_prompt", $("#texprompt3d").value);
   fd.append("shape", shapePicks("job").join(","));

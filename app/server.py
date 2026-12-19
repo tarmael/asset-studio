@@ -573,7 +573,7 @@ def api_t2i(r: T2IReq):
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
                  steps: str = Form(""), front: str = Form(""), texture: str = Form(""), tex_prompt: str = Form(""),
-                 shape: str = Form("")):
+                 shape: str = Form(""), seed: str = Form("")):
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
@@ -586,6 +586,7 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
     params = {"steps": int(steps)} if steps.strip() else {}
     params.update(tex_params(texture.split(","), tex_prompt))
+    if seed.strip(): params["seed"] = int(seed)
     shapes = [x.strip() for x in shape.split(",") if x.strip()]
     if shapes:
         try: check_shapes(shapes, "single" if len(saved) == 1 and not saved[0][0] else "views")
