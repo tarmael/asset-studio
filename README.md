@@ -28,6 +28,11 @@ Open it at `http://<host>:29995`.
 The app itself detects the GPU family at start-up (see `app/gpuinfo.py`) and adapts its stats and fan
 control; the Dockerfile is what differs per vendor.
 
+## Version
+
+0.1 (`VERSION`, git tag `v0.1.0`). Check a running build with `python3 scripts/smoke-test.py`: one
+prompt through image, 3D and two texture methods, failing if any job fails.
+
 ## Set up
 
 Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.

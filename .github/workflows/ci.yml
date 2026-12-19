@@ -1,0 +1,44 @@
+name: CI
+on:
+  push: {branches: [main], tags: ["v*"]}
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Python compiles
+        run: python -m compileall -q app scripts
+      - name: config.json is valid and complete
+        run: |
+          python - <<'PY'
+          import json
+          c = json.load(open("config/config.json"))
+          for sec in ("t2i", "i2m", "m2t"):
+              assert c[sec]["profiles"], f"{sec} has no profiles"
+          print("ok:", {s: list(c[s]["profiles"]) for s in ("t2i", "i2m", "m2t")})
+          PY
+      - name: Shell scripts parse
+        run: bash -n scripts/download-models.sh
+      - name: Compose files are valid
+        run: |
+          docker compose -f compose.nvidia.yaml config -q
+          docker compose -f compose.rocm.yaml config -q
+
+  build:
+    # Builds both images without models or a GPU (compile only). Slow: runs on tags and by hand.
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {flavour: [nvidia, rocm]}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - run: docker build -f docker/Dockerfile.${{ matrix.flavour }} -t asset-studio:${{ matrix.flavour }} .

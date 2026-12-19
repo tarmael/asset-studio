@@ -6,6 +6,12 @@ services:
     image: asset-studio:nvidia
     ports: ["29995:8190"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8190/api/state', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60s
+      retries: 3
     environment:
       SETTLE_SECONDS: "30"
       TZ: ${TZ:-UTC}
