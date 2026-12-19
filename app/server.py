@@ -45,10 +45,11 @@ def load():
         if j["status"] == "running":
             j["status"], j["stage"] = "queued", None
 
-def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None):
+def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None, parent=None):
     j = {"id": uuid.uuid4().hex[:10], "kind": kind, "name": name, "params": params, "inputs": inputs or {},
          "status": "queued", "source": source, "created": now(), "outputs": [], "stage": None, "error": None,
          "log": []}
+    if parent: j["parent"] = parent
     with lock:
         if after:   # keep a pipeline's follow-up jobs together, after the job (and its earlier follow-ups)
             idx = next((i for i, x in enumerate(state["jobs"]) if x["id"] == after), None)
@@ -603,11 +604,12 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     base = safe_name(name or view_of(saved[0][2])[0] or "views")
     return add_job("3dmv", unique_name(base, HY_OUT, ".glb"), params, inputs, front=front == "1")
 
-def image_to_3d(path, params, front=False, source="ui", after=None):
+def image_to_3d(path, params, front=False, source="ui", after=None, parent=None):
     d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
     p = shutil.copy(path, d)
     base = safe_name(os.path.splitext(os.path.basename(path))[0])
-    return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": p}, source=source, front=front, after=after)
+    return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": p}, source=source, front=front, after=after,
+                   parent=parent or after or job_that_made(path))
 
 @app.post("/api/send3d")
 def api_send3d(r: Send3D):
@@ -639,7 +641,7 @@ def api_texture(r: TexReq):
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
     params["mesh"] = mesh
     base = os.path.splitext(os.path.basename(mesh))[0]
-    return add_job("texture", base, params, refs, front=r.front)
+    return add_job("texture", base, params, refs, front=r.front, parent=src["id"])
 
 @app.post("/api/folder-texture")
 def api_folder_texture(r: FolderTex):
@@ -658,6 +660,50 @@ def api_reorder(r: Reorder):
         state["jobs"] = [j for j in rest if j["status"] != "queued"] + queued + [j for j in rest if j["status"] == "queued"]
         save()
     return {"ok": True}
+
+def job_that_made(path):
+    with lock:
+        return next((j["id"] for j in state["jobs"] if any(o.get("path") == path for o in j["outputs"])), None)
+
+def parent_of(j, by_out, by_name):
+    """The job this one was made from: the recorded link, or (older jobs) worked out from file paths."""
+    if j.get("parent"): return j["parent"]
+    src = j.get("source") or ""
+    if src.startswith("pipeline:"): return src.split(":", 1)[1]
+    if j["kind"] == "texture" and j["params"].get("mesh"): return by_out.get(j["params"]["mesh"])
+    img = j["inputs"].get("image")
+    if j["kind"] == "3d" and img and "/inputs/" in img:   # sent from an image: the copy keeps the file name
+        cands = by_name.get(os.path.basename(img), [])
+        cands = [c for c in cands if c["created"] <= j["created"]]
+        if cands: return max(cands, key=lambda c: c["created"])["id"]
+    return None
+
+@app.get("/api/jobs/{jid}/history")
+def api_history(jid: str):
+    """The whole family of a job: walk up to the job everything started from, then down through
+    every job made from it (3D models from an image, textures and repaints from a model)."""
+    with lock: jobs = [dict(j) for j in state["jobs"]]
+    ids = {j["id"]: j for j in jobs}
+    if jid not in ids: raise HTTPException(404, "no such job")
+    by_out, by_name = {}, {}
+    for j in jobs:
+        for o in j["outputs"]:
+            by_out.setdefault(o["path"], j["id"])
+            if j["kind"] == "t2i": by_name.setdefault(os.path.basename(o["path"]), []).append(j)
+    par = {j["id"]: parent_of(j, by_out, by_name) for j in jobs}
+    par = {k: v for k, v in par.items() if v in ids and v != k}
+    root, seen = jid, {jid}
+    while root in par and par[root] not in seen: root = par[root]; seen.add(root)
+    kids = {}
+    for k, v in par.items(): kids.setdefault(v, []).append(k)
+    def node(i, depth=0):
+        j = ids[i]
+        return {"id": i, "kind": j["kind"], "name": j["name"], "status": j["status"], "created": j["created"],
+                "finished": j.get("finished"), "error": j.get("error"), "params": j["params"],
+                "inputs": j["inputs"], "outputs": j["outputs"], "current": i == jid,
+                "children": [node(c, depth + 1) for c in sorted(kids.get(i, []), key=lambda c: ids[c]["created"])]
+                if depth < 20 else []}
+    return node(root)
 
 @app.post("/api/jobs/{jid}/cancel")
 def api_cancel(jid: str):

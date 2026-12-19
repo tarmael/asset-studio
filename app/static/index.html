@@ -78,6 +78,19 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 .dialog{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px;width:min(460px,92vw)}
 .dialog h3{margin:0 0 12px;font-size:15px}
 .dialog .checks{margin-bottom:10px}
+.dialog.hist{width:min(820px,94vw);max-height:86vh;overflow:auto}
+.dialog.hist h3{display:flex;align-items:center;gap:8px}
+.tree,.tree ul{list-style:none;margin:0;padding-left:18px}
+.tree{padding-left:0}
+.tree ul{border-left:1px solid var(--line);margin-left:8px}
+.hn{border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;margin:6px 0}
+.hn.cur{border-color:var(--acc,#7aa2ff);box-shadow:0 0 0 1px var(--acc,#7aa2ff)}
+.hn.failed{border-color:#a44}
+.hm{opacity:.65;font-size:12px;margin-left:6px}
+.hw{font-size:12px;opacity:.85;margin:4px 0}
+.hw .err{color:#e77}
+.ho{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ho img{height:72px;border-radius:6px;cursor:zoom-in}
 .texprompt{margin-top:8px}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--acc);padding:9px 16px;border-radius:8px;display:none;z-index:10}
 </style>
@@ -303,6 +316,7 @@ function renderQueue() {
       <span class="acts">
         ${q || run ? `<button class="btn s" data-act="cancel">${run ? "Stop" : "Cancel"}</button>` : ""}
         ${["failed", "cancelled"].includes(j.status) ? `<button class="btn s" data-act="retry">Retry</button>` : ""}
+        ${!q ? `<button class="btn s" data-hist title="Everything this job came from and everything made from it">History</button>` : ""}
         ${!run ? `<button class="btn s" data-act="remove" title="Remove from the list">✕</button>` : ""}
       </span>
       <span class="d">${statusText(j)}</span>
@@ -311,6 +325,7 @@ function renderQueue() {
     </div>`;
   }).join("") : `<div class="empty">Nothing queued.</div>`;
   $$("#queue .job").forEach(el => {
+    const hb = el.querySelector("[data-hist]"); if (hb) hb.onclick = () => showHistory(el.dataset.id);
     el.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
       try { await api(`api/jobs/${el.dataset.id}/${b.dataset.act}`, {}) } catch (e) { toast(e.message) }
       refresh();
@@ -401,6 +416,29 @@ function renderResults() {
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
     toast("Prompt loaded with the same seed and model: edit it and add to queue");
   });
+}
+async function showHistory(id) {
+  let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
+  const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
+  const what = n => n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
+    n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split("/").pop()) :
+    n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
+    "from " + esc((n.inputs.image || "").split("/").pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
+  const outs = n => n.outputs.map(o => o.type === "image" || /\.(png|jpe?g|webp)$/i.test(o.path)
+    ? `<img src="${fileUrl(o.path)}" title="${esc(o.path.split("/").pop())}" data-hz="${esc(o.path)}">`
+    : `<button class="btn s" data-h3="${esc(o.path)}" title="Open in the 3D viewer">${esc(o.path.split("/").pop())}${o.method ? " · " + esc(o.method) : o.shape ? " · " + esc(o.shape) : ""}</button>`).join("");
+  const draw = n => `<li><div class="hn ${n.current ? "cur" : ""} ${n.status}">
+      <span class="k ${n.kind}">${kindLabel[n.kind]}</span> <b>${esc(n.name)}</b>
+      <span class="hm">${esc(n.status)} · ${when(n.finished || n.created)}</span>
+      <div class="hw">${what(n)}${n.error ? ` <span class="err">${esc(n.error)}</span>` : ""}</div>
+      <div class="ho">${outs(n)}</div></div>
+      ${n.children.length ? `<ul>${n.children.map(draw).join("")}</ul>` : ""}</li>`;
+  modal(`<div class="dialog hist"><h3>History <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
+    <ul class="tree">${draw(t)}</ul></div>`);
+  const m = $("#modal");
+  m.querySelector("[data-close]").onclick = () => { m.classList.remove("on"); m.innerHTML = "" };
+  m.querySelectorAll("[data-hz]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.hz)}">`));
+  m.querySelectorAll("[data-h3]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.h3)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
 }
 function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on") }
 $("#modal").onclick = e => { if (e.target.id === "modal") { e.target.classList.remove("on"); e.target.innerHTML = "" } };
