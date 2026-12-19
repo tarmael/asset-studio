@@ -14,7 +14,7 @@ DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-s
 ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
-STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material"}   # job kind -> stage folder
+STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material", "audio": "audio"}   # job kind -> stage folder
 SUBS = ("input", "processing", "done", "failed", "output")
 def sdir(kind_or_stage, sub): return os.path.join(ROOT, STAGE.get(kind_or_stage, kind_or_stage), sub)
 T2I_IN, T2I_OUT = sdir("t2i", "input"), sdir("t2i", "output")
@@ -132,14 +132,14 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
         "hunyuan": {"description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
-                    "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo"},
+                    "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "offload": "model", "min_free_gb": 8},
         "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
-                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0"},
+                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
                   "method": "repaint", "t2i": "klein"},
         "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
@@ -390,6 +390,48 @@ def run_t2i(job):
     if failures:
         raise RuntimeError("failed: " + ", ".join(failures))
 
+# ---------------------------------------------------------------- audio
+AUDIO_EXT = (".wav", ".flac", ".mp3", ".ogg")
+
+def audio_profiles():
+    return config().get("audio", {}).get("profiles", {})
+
+def run_audio(job):
+    """Music, sound effects or speech: one file per take, made by app/audio.py in the profile's own
+    Python environment (each engine needs different library versions)."""
+    p = job["params"]
+    prof = audio_profiles().get(p["profile"])
+    if not prof: raise RuntimeError(f"no '{p['profile']}' audio profile in config.json")
+    d = prof.get("defaults", {})
+    seed = int(p.get("seed", -1))
+    if seed < 0: seed = random.randrange(2**31)
+    count, failures = max(1, int(p.get("count") or 1)), []
+    for i in range(count):
+        if job.get("cancel"): return
+        set_stage(job, f"{p['profile']}" + (f" take {i + 1}/{count}" if count > 1 else ""))
+        stem = f"{job['name']}_{p['profile']}_{seed + i}"
+        out = os.path.join(job["dir"], stem + ".wav")
+        # models are read-only under /models/audio (Stable Audio's Hugging Face cache is in /models/audio/hf)
+        cmd = ["env", "HF_HUB_OFFLINE=1", "HF_HOME=" + os.environ.get("AUDIO_HF_HOME", "/models/audio/hf"),
+               prof.get("python", "python"), "/app/audio.py", prof["engine"], out, "--model", prof["model"],
+               "--prompt", p["prompt"], "--seed", str(seed + i)]
+        secs = p.get("seconds") or d.get("seconds")
+        if secs: cmd += ["--seconds", str(secs)]
+        if p.get("lyrics"): cmd += ["--lyrics", p["lyrics"]]
+        voice = p.get("voice") or d.get("voice")
+        if voice: cmd += ["--voice", voice]
+        if p.get("steps") or d.get("steps"): cmd += ["--steps", str(p.get("steps") or d["steps"])]
+        if prof.get("device"): cmd += ["--device", prof["device"]]
+        t0 = time.time()
+        rc = run_logged(job, cmd, os.path.join(job["dir"], stem + ".log"))
+        if rc != 0 or not os.path.isfile(out):
+            failures.append(f"take {i + 1}: " + (job["log"][-1] if job["log"] else f"exit {rc}")); continue
+        with lock:
+            job["outputs"].append({"type": "audio", "path": out, "model": p["profile"], "seed": seed + i,
+                                   "seconds": round(time.time() - t0)})
+            save()
+    if failures: raise RuntimeError("; ".join(failures))
+
 # ---------------------------------------------------------------- 3d
 def run_3d(job):
     """One model per chosen i2m profile (several profiles = side-by-side comparison), each textured."""
@@ -472,7 +514,9 @@ def run_texturing(job, mesh, refs, methods, prompt):
         for v, f in refs.items(): cmd += ["--" + v, f]
         full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
         if full_prompt: cmd += ["--prompt", full_prompt]
-        if method == "hunyuan": cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo")]
+        if method == "hunyuan":
+            cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo"),
+                    "--offload", prof.get("offload", "model"), "--min-free-gb", str(prof.get("min_free_gb", 0))]
         for k, flag in (("faces", "--faces"), ("size", "--size")):
             if prof.get(k): cmd += [flag, str(prof[k])]
         try:
@@ -570,6 +614,7 @@ def plan_steps(job):
             n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
+        if k == "audio": return max(1, int(p.get("count") or 1))
         t = len(p.get("texture") or [])
         if k == "texture": return 2 * t or 1                  # each method, then finishing each result
         faces = p["faces"] if p.get("faces") is not None else finish_cfg().get("faces") or 0
@@ -660,7 +705,7 @@ def worker():
         fan_set(state["fan"]["percent"])
         log(f"start {job['kind']} '{job['name']}'")
         try:
-            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material}.get(job["kind"], run_3d)(job)
+            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio}.get(job["kind"], run_3d)(job)
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
             status, err = "failed", str(e)
@@ -809,6 +854,21 @@ class MaterialReq(BaseModel):
     normal_strength: float | None = None
     front: bool = False
 
+class AudioReq(BaseModel):
+    profile: str
+    prompt: str
+    name: str = ""
+    lyrics: str = ""
+    seconds: float | None = None
+    voice: str = ""
+    seed: int = -1
+    count: int = 1
+    steps: int | None = None
+    front: bool = False
+
+class DeleteReq(BaseModel):
+    path: str
+
 class Reorder(BaseModel):
     ids: list[str]
 
@@ -897,11 +957,66 @@ def md_to_html(md):
     flush()
     return "\n".join(out)
 
+def check_config(cfg):
+    """Problems that would break jobs; an empty list means config.json is safe to save."""
+    errs = []
+    if not isinstance(cfg, dict): return ["the top level must be an object { ... }"]
+    for sec in ("t2i", "i2m", "m2t"):
+        if not isinstance(cfg.get(sec), dict): errs.append(f"missing section '{sec}'"); continue
+        prof = cfg[sec].get("profiles")
+        if not isinstance(prof, dict) or not prof: errs.append(f"{sec}: needs at least one profile"); continue
+        for name, p in prof.items():
+            if not isinstance(p, dict): errs.append(f"{sec}.{name}: must be an object"); continue
+            if sec == "m2t":
+                if p.get("method") not in ("project", "hunyuan-paint", "repaint"):
+                    errs.append(f"m2t.{name}: method must be project, hunyuan-paint or repaint")
+                if p.get("offload", "model") not in ("model", "sequential", "none"):
+                    errs.append(f"m2t.{name}: offload must be model, sequential or none")
+                if not isinstance(p.get("min_free_gb", 0), (int, float)):
+                    errs.append(f"m2t.{name}: min_free_gb must be a number")
+                if p.get("method") == "repaint" and p.get("t2i", name) not in cfg["t2i"].get("profiles", {}):
+                    errs.append(f"m2t.{name}: t2i profile '{p.get('t2i', name)}' doesn't exist")
+            if sec == "i2m" and p.get("input", "single") not in ("single", "views"):
+                errs.append(f"i2m.{name}: input must be single or views")
+    return errs
+
+@app.get("/api/config")
+def api_config_get():
+    return {"config": config(), "path": CONFIG}
+
+class ConfigBody(BaseModel):
+    config: dict
+
+@app.put("/api/config")
+def api_config_put(body: ConfigBody):
+    errs = check_config(body.config)
+    if errs: raise HTTPException(400, "; ".join(errs))
+    with lock:
+        if os.path.exists(CONFIG): shutil.copy2(CONFIG, CONFIG + ".bak")
+        tmp = CONFIG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(body.config, f, indent=2, ensure_ascii=False); f.write("\n")
+        os.replace(tmp, CONFIG)
+    log("config.json saved from the Settings page (previous copy: config.json.bak)")
+    return {"ok": True}
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page():
+    return open("/app/static/settings.html").read()
+
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas():
     path = os.path.join(ROOT, "config", "IDEAS.md")
     body = md_to_html(open(path, encoding="utf-8").read()) if os.path.exists(path) else "<p>IDEAS.md not found.</p>"
     return open("/app/static/ideas.html").read().replace("<!--BODY-->", body)
+
+def audio_info():
+    try:
+        return {k: {"description": v.get("description", ""), "mode": v.get("mode", "sfx"),
+                    "voices": v.get("voices", []), "defaults": v.get("defaults", {})}
+                for k, v in audio_profiles().items()}
+    except Exception:
+        return {}
 
 @app.get("/api/state")
 def api_state():
@@ -922,7 +1037,7 @@ def api_state():
         return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "shapes": shapes, "default_shapes": dshape, "config_error": err,
-                "finish": fin}
+                "finish": fin, "audio": audio_info()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
@@ -941,6 +1056,17 @@ def api_t2i(r: T2IReq):
     name, d = new_project("t2i", base)
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
     return add_job("t2i", name, params, front=r.front, folder=d)
+
+@app.post("/api/audio")
+def api_audio(r: AudioReq):
+    if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    if r.profile not in audio_profiles(): raise HTTPException(400, f"unknown audio profile: {r.profile}")
+    params = {"profile": r.profile, "prompt": r.prompt.strip(), "seed": r.seed, "count": max(1, min(8, r.count))}
+    for k in ("lyrics", "seconds", "voice", "steps"):
+        if getattr(r, k): params[k] = getattr(r, k).strip() if isinstance(getattr(r, k), str) else getattr(r, k)
+    name, d = new_project("audio", safe_name(r.name or " ".join(r.prompt.split()[:5]), "audio"))
+    open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + ("\n\n" + r.lyrics.strip() if r.lyrics.strip() else "") + "\n")
+    return add_job("audio", name, params, front=r.front, folder=d)
 
 @app.post("/api/material")
 def api_material(r: MaterialReq):
@@ -1137,6 +1263,20 @@ def api_remove(jid: str):
         state["jobs"].remove(j); save()
     return {"ok": True}
 
+@app.post("/api/delete-output")
+def api_delete_output(r: DeleteReq):
+    """Delete one finished file from a stage's output/ folder and drop it from its job's results.
+    The project's working copy in done/ is kept."""
+    outs = [sdir(st, "output") for st in set(STAGE.values())]
+    if not inside(r.path, outs) or not os.path.isfile(r.path): raise HTTPException(400, "not a file in an output folder")
+    os.remove(r.path)
+    with lock:
+        for j in state["jobs"]:
+            j["outputs"] = [o for o in j["outputs"] if o.get("path") != r.path]
+        save()
+    log(f"deleted {r.path}")
+    return {"deleted": r.path}
+
 @app.post("/api/clear-finished")
 def api_clear():
     with lock:
@@ -1166,7 +1306,7 @@ def api_file(path: str):
 
 if __name__ == "__main__":
     import uvicorn
-    for st in ("t2i", "hy3d", "texture", "material"):
+    for st in ("t2i", "hy3d", "texture", "material", "audio"):
         for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
     load(); save()
     try: config()

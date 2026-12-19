@@ -1,0 +1,32 @@
+# Adds the audio engines to an existing Asset Studio image (any of the three builds):
+#   docker build -f docker/Dockerfile.audio --build-arg BASE=asset-studio:3 -t asset-studio:4 .
+# Each engine needs different library versions (transformers 4.5x / 5.2 / 5.8+), so each gets its own venv
+# that reuses the base image's PyTorch (a .pth file points at the base site-packages).
+# torchaudio is built from source against that PyTorch (CPU ops only; audio files go through soundfile).
+ARG BASE=asset-studio:latest
+FROM ${BASE} AS ta
+RUN apt-get update && apt-get install -y --no-install-recommends git build-essential cmake ninja-build && rm -rf /var/lib/apt/lists/*
+RUN git clone -q --depth 1 --branch release/2.11 https://github.com/pytorch/audio /ta && cd /ta && \
+    USE_ROCM=0 USE_CUDA=0 BUILD_SOX=0 USE_FFMPEG=0 MAX_JOBS=4 pip wheel --no-build-isolation --no-deps -w /wheels .
+
+FROM ${BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends git espeak-ng libsndfile1 ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY --from=ta /wheels /wheels-audio
+RUN SP=$(python -c "import site;print(site.getsitepackages()[0])") && for v in ace sa3 tts; do \
+      python -m venv /audio/$v && echo $SP > $(/audio/$v/bin/python -c "import site;print(site.getsitepackages()[0])")/base-venv.pth && \
+      /audio/$v/bin/pip install -q --no-cache-dir --no-deps /wheels-audio/torchaudio-*.whl; done
+# narration: Kokoro (Apache-2.0) + Chatterbox (MIT); both pin old torch/Python, so installed without their deps
+RUN P=/audio/tts/bin/pip && $P install -q --no-cache-dir --no-deps --ignore-requires-python kokoro==0.9.4 misaki==0.9.4 chatterbox-tts==0.1.7 && \
+    $P install -q --no-cache-dir huggingface-hub loguru addict regex num2words spacy phonemizer-fork espeakng-loader librosa==0.11.0 \
+      "setuptools<81" s3tokenizer transformers==5.2.0 diffusers==0.29.0 resemble-perth conformer==0.3.2 pyloudnorm omegaconf soundfile \
+      https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+# sound effects: Stable Audio 3 (Stability AI Community Licence)
+RUN P=/audio/sa3/bin/pip && $P install -q --no-cache-dir --no-deps git+https://github.com/Stability-AI/stable-audio-3 && \
+    $P install -q --no-cache-dir einops einops-exts packaging tqdm "huggingface-hub>=1.7.1" "transformers>=5.8.0" soundfile sentencepiece
+# music: ACE-Step 1.5 (MIT); declares Python <3.13 but runs on 3.13
+RUN P=/audio/ace/bin/pip && $P install -q --no-cache-dir --no-deps --ignore-requires-python git+https://github.com/ace-step/ACE-Step-1.5 && \
+    $P install -q --no-cache-dir "transformers>=4.51.0,<4.58.0" "diffusers>=0.37.0" loguru einops accelerate diskcache numba \
+      vector-quantize-pytorch toml peft pytorch-wavelets pywavelets soundfile scipy typer-slim matplotlib
+COPY app/*.py /app/
+COPY app/static /app/static
+ENV AUDIO_HF_HOME=/models/audio/hf

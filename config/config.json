@@ -94,7 +94,7 @@
     }
   },
   "m2t": {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
       "project": {
@@ -104,12 +104,16 @@
       "hunyuan": {
         "description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
         "method": "hunyuan-paint",
-        "paint_model": "hunyuan3d-paint-v2-0-turbo"
+        "paint_model": "hunyuan3d-paint-v2-0-turbo",
+        "offload": "model",
+        "min_free_gb": 8
       },
       "hunyuan-full": {
         "description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
         "method": "hunyuan-paint",
-        "paint_model": "hunyuan3d-paint-v2-0"
+        "paint_model": "hunyuan3d-paint-v2-0",
+        "offload": "model",
+        "min_free_gb": 14
       },
       "klein": {
         "description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
@@ -120,6 +124,58 @@
         "description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
         "method": "repaint",
         "t2i": "qwen"
+      }
+    }
+  },
+  "audio": {
+    "_help": "Audio engines run app/audio.py with their own Python (each needs different library versions). mode: music | sfx | speech. model: the downloaded folder.",
+    "profiles": {
+      "ace-step": {
+        "description": "ACE-Step 1.5 turbo (MIT). Songs with or without vocals; style caption plus optional lyrics.",
+        "mode": "music",
+        "engine": "ace-step",
+        "python": "/audio/ace/bin/python",
+        "model": "/models/audio/ace-step",
+        "defaults": {
+          "seconds": 30
+        }
+      },
+      "stable-audio": {
+        "description": "Stable Audio 3 Small SFX (Stability AI Community Licence: free under US$1M revenue). Sound effects and foley, up to 2 minutes. Weights come from Hugging Face into models-audio/hf (gated: needs a token once).",
+        "mode": "sfx",
+        "engine": "stable-audio",
+        "python": "/audio/sa3/bin/python",
+        "model": "small-sfx",
+        "defaults": {
+          "seconds": 5
+        }
+      },
+      "kokoro": {
+        "description": "Kokoro 82M (Apache-2.0). Fast, clear narration with preset voices.",
+        "mode": "speech",
+        "engine": "kokoro",
+        "python": "/audio/tts/bin/python",
+        "model": "/models/audio/kokoro",
+        "voices": [
+          "af_heart",
+          "af_bella",
+          "af_nicole",
+          "am_michael",
+          "am_fenrir",
+          "bf_emma",
+          "bm_george",
+          "bm_fable"
+        ],
+        "defaults": {
+          "voice": "af_heart"
+        }
+      },
+      "chatterbox": {
+        "description": "Chatterbox (MIT). Expressive character voices; give a short .wav to clone a voice.",
+        "mode": "speech",
+        "engine": "chatterbox",
+        "python": "/audio/tts/bin/python",
+        "model": "/models/audio/chatterbox"
       }
     }
   }

@@ -20,6 +20,11 @@ ap.add_argument("--paint-model", default="hunyuan3d-paint-v2-0-turbo",
                 help="hunyuan: Paint subfolder of tencent/Hunyuan3D-2 (hunyuan3d-paint-v2-0-turbo or hunyuan3d-paint-v2-0)")
 for v in ("front", "back", "left", "right"):
     ap.add_argument("--" + v)
+ap.add_argument("--offload", choices=["model", "sequential", "none"], default="model",
+                help="Paint: model = whole parts swap between RAM and GPU (default); sequential = layer by layer "
+                     "(least VRAM, slowest); none = everything on the GPU (fastest, needs the most VRAM)")
+ap.add_argument("--min-free-gb", type=float, default=0,
+                help="Paint: refuse to load unless this much system RAM is free (stops the kernel killing the job)")
 ap.add_argument("--prompt", default="")
 ap.add_argument("--sd-args", default="[]", help="JSON list: sd-cli model flags for klein/qwen")
 ap.add_argument("--faces", type=int, default=int(os.environ.get("PAINT_FACES", "40000")))
@@ -60,6 +65,17 @@ def cutout(img):
     from rembg import new_session, remove
     _rembg = _rembg or new_session(os.environ.get("REMBG_MODEL", "u2net"))
     return remove(img.convert("RGB"), session=_rembg)
+
+def free_ram_gb():
+    """MemAvailable plus what the ZFS ARC would give back (the kernel doesn't count it as available)."""
+    info = dict(l.split(":", 1) for l in open("/proc/meminfo"))
+    free = int(info["MemAvailable"].split()[0]) * 1024
+    try:
+        arc = {l.split()[0]: int(l.split()[2]) for l in open("/proc/spl/kstat/zfs/arcstats").readlines()[2:]}
+        free += max(0, arc["size"] - arc["c_min"])
+    except (OSError, KeyError, ValueError, IndexError):
+        pass
+    return free / 2**30
 
 # ------------------------------------------------------------------ mesh prep
 progress("preparing mesh")
@@ -286,12 +302,22 @@ def reference_views():
     return out, weight
 
 if a.method == "hunyuan":
+    free = free_ram_gb()
+    print(f"free RAM {free:.1f} GiB (needs {a.min_free_gb:g}), offload: {a.offload}", flush=True)
+    if free < a.min_free_gb:
+        sys.exit(f"not enough free RAM to load {a.paint_model}: {free:.1f} GiB free, profile asks for "
+                 f"{a.min_free_gb:g} GiB (min_free_gb in config.json). Close other programs or lower the ZFS ARC cap.")
     progress("loading", model=a.paint_model)
+    # offload keeps the pipelines' fp16 weights on the CPU between steps on purpose; diffusers warns about
+    # that every time ("cannot run with cpu device"), which is noise here
+    import logging; logging.getLogger("diffusers.pipelines.pipeline_utils").setLevel(logging.ERROR)
     pipe = tp.Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2", subfolder=a.paint_model)
     pipe.config.device = "cuda"
     for m in pipe.models.values():
         m.device = "cuda"
-        m.pipeline.enable_model_cpu_offload()
+        if a.offload == "model": m.pipeline.enable_model_cpu_offload()
+        elif a.offload == "sequential": m.pipeline.enable_sequential_cpu_offload()
+        else: m.pipeline.to("cuda")
         if hasattr(m.pipeline, "encode_prompt"):
             # the full (non-turbo) Paint builds its prompt embedding from a unet weight, which CPU offload
             # leaves on the CPU; its guidance step then mixes it with GPU tensors. Hand both back on the GPU.

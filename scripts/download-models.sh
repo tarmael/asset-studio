@@ -2,6 +2,7 @@
 # Download every model Asset Studio uses into ./models (about 50 GB), and set up the work folders.
 #   bash scripts/download-models.sh            everything
 #   SKIP_QWEN=1 bash scripts/download-models.sh  leave out Qwen-Image (non-commercial licence, ~17 GB)
+#   SKIP_AUDIO=1 ...                             leave out the audio models (~23 GB)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 M=models
@@ -65,8 +66,25 @@ if [ -z "${SKIP_PAINT_FULL:-}" ]; then
   python3 scripts/patch_paint_full.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0/unet/modules.py"
 fi
 
+# ---- audio (into models/audio, seen as /models/audio): ~20 GB. SKIP_AUDIO=1 leaves it out.
+# Stable Audio 3 Small SFX is gated on Hugging Face: accept its terms there, then put a token in
+# models/audio/hf/token and run this script again: it fetches it into models/audio/hf.
+getrepo() {  # getrepo <repo> <destination folder>: every file in the repo
+  python3 -c "import json,sys,urllib.request as u; [print(s['rfilename']) for s in json.load(u.urlopen('https://huggingface.co/api/models/'+sys.argv[1]))['siblings']]" "$1" |
+    while read -r f; do get "$1" "$f" "audio/$2/$f"; done
+}
+if [ -z "${SKIP_AUDIO:-}" ]; then
+  getrepo hexgrad/Kokoro-82M kokoro               # narration, Apache-2.0
+  getrepo ResembleAI/chatterbox chatterbox        # character voices, MIT
+  getrepo ACE-Step/Ace-Step1.5 ace-step           # music, MIT
+  if [ -f "$M/audio/hf/token" ]; then              # sound effects, Stability AI Community Licence (gated)
+    HF_HOME="$M/audio/hf" python3 -c "from huggingface_hub import snapshot_download as s; s('stabilityai/stable-audio-3-small-sfx')" ||
+      echo "Stable Audio 3: download failed (terms accepted on huggingface.co? token valid?)"
+  else echo "Stable Audio 3 skipped: no token in $M/audio/hf/token"; fi
+fi
+
 # ---- work folders + config
-for st in t2i hy3d texture material; do for sub in input processing done failed output; do
+for st in t2i hy3d texture material audio; do for sub in input processing done failed output; do
   mkdir -p "asset-studio/$st/$sub"; done; done
 mkdir -p asset-studio/system
 echo "done. Models are in ./$M"

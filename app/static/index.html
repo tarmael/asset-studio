@@ -19,6 +19,9 @@ header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.3px}
 .stage3d>label:first-child{margin-top:0}
 .fan{margin-left:auto;display:flex;align-items:center;gap:8px}
 .fan input[type=range]{width:150px;accent-color:var(--acc)}
+.tabs.ws{margin:0}.tabs.ws button{font-size:14px;padding:6px 14px}
+audio{width:100%;margin-top:6px}
+.audiocard{padding:10px}
 main{display:grid;grid-template-columns:minmax(320px,380px) minmax(300px,1fr) minmax(340px,1.3fr);gap:14px;padding:14px;align-items:start}
 @media(max-width:1100px){main{grid-template-columns:1fr}}
 section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px}
@@ -70,6 +73,9 @@ button.go{width:100%;margin-top:14px}
 .card .meta{padding:6px 8px;font-size:12px;color:var(--dim)}
 .card .meta b{color:var(--text);font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .acts{display:flex;gap:4px;flex-wrap:wrap;padding:0 8px 8px}
+.btn.s.del{background:#b3261e;border-color:#b3261e;color:#fff;margin-left:auto;font-weight:700}
+.btn.s.del:hover{background:#d63a30;border-color:#d63a30}
+.btn.danger{background:#b3261e;color:#fff}
 .card model-viewer{width:100%;aspect-ratio:1;background:#0003}
 details.log{grid-column:1/-1;font-size:11px;color:var(--dim)}
 details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0 0}
@@ -99,7 +105,9 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 <body>
 <header>
   <h1>Asset Studio</h1>
+  <div class="tabs ws"><button data-ws="visual" class="on" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button></div>
   <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
+  <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Edit config.json: models, texture offload, defaults" style="text-decoration:none">Settings ↗</a>
   <span class="stat" id="gpuname" title="">GPU <b id="busy">–</b></span>
   <span class="stat"><span id="memkind">VRAM</span> <b id="vram">–</b></span>
   <span class="stat">Clock <b id="clock">–</b></span>
@@ -116,7 +124,7 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 </header>
 
 <main>
-<section>
+<section class="ws-visual">
   <h2>New job</h2>
   <div class="tabs"><button data-tab="t2i" class="on">Text → image</button><button data-tab="i3d">Image → 3D</button><button data-tab="mat">Material</button></div>
 
@@ -220,11 +228,41 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
   <div class="checks texchecks" data-group="folder"></div>
 </section>
 
-<section>
+<section class="ws-audio" hidden>
+  <h2>New audio</h2>
+  <div class="tabs"><button data-amode="music" class="on">Music</button><button data-amode="sfx">Sound effect</button><button data-amode="speech">Narration</button></div>
+  <label>Model</label>
+  <div class="checks" id="aprofiles"></div>
+  <label for="aprompt" id="apromptlabel">Style</label>
+  <textarea id="aprompt"></textarea>
+  <div id="alyricsbox"><label for="alyrics">Lyrics (optional: empty = instrumental)</label>
+    <textarea id="alyrics" placeholder="[verse]&#10;Torches flicker down the hall...&#10;[chorus]&#10;..."></textarea></div>
+  <div class="row">
+    <div id="asecbox"><label for="aseconds">Length (seconds)</label><input type="number" id="aseconds" min="1" max="300" step="1"></div>
+    <div id="avoicebox"><label for="avoice">Voice</label><select id="avoice"></select>
+      <input type="text" id="avoicewav" placeholder="reference .wav path (optional)" hidden></div>
+  </div>
+  <div class="row">
+    <div><label for="aname">Name (optional)</label><input type="text" id="aname" placeholder="from the prompt"></div>
+    <div><label for="acount">Takes</label><input type="number" id="acount" value="1" min="1" max="8"></div>
+    <div><label for="aseed">Seed</label><input type="number" id="aseed" value="-1"></div>
+  </div>
+  <div class="hint" id="ahint"></div>
+  <label class="inline"><input type="checkbox" id="afront"> Put at the top of the queue</label>
+  <button class="go" id="ago">Add to queue</button>
+</section>
+
+<section class="ws-visual">
   <h2>Results <span class="sp"></span></h2>
   <div class="tabs"><button data-res="images" class="on">Images</button><button data-res="models">3D models</button></div>
   <div id="res-images" class="grid"></div>
   <div id="res-models" class="grid" hidden></div>
+</section>
+
+<section class="ws-audio" hidden>
+  <h2>Audio results <span class="sp"></span></h2>
+  <div class="tabs"><button data-ares="all" class="on">All</button><button data-ares="music">Music</button><button data-ares="sfx">Sound effects</button><button data-ares="speech">Narration</button></div>
+  <div id="res-audio" class="grid"></div>
 </section>
 </main>
 
@@ -254,6 +292,67 @@ tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t 
 let mode = "single";
 tabs("mode", m => { mode = m; $("#mode-single").hidden = m !== "single"; $("#mode-views").hidden = m !== "views";
   const el = $('.shapechecks[data-group="job"]'); el.dataset.kind = m; if (S.shapes) shapeBoxes(el) });
+// ---------- workspaces: images & 3D, audio (the queue is shared)
+tabs("ws", w => { $$(".ws-visual").forEach(e => e.hidden = w !== "visual"); $$(".ws-audio").forEach(e => e.hidden = w !== "audio");
+  localStorage.ws = w });
+if (localStorage.ws === "audio") setTimeout(() => $('[data-ws="audio"]').click());
+const AMODE = {
+  music: {label: "Style", ph: "Dark orchestral battle theme, driving war drums, low brass, choir stabs, 140 bpm, epic and tense.",
+          hint: "A style caption: genre, instruments, mood, tempo. Add lyrics for a song with vocals."},
+  sfx: {label: "Sound", ph: "Heavy wooden door creaking open slowly in a stone dungeon, with a metal latch click.",
+        hint: "Describe one sound: the source, the action, the space it's in. Short clips (1–10 s) work best."},
+  speech: {label: "Text to speak", ph: "Long ago, before the towers fell, the valley belonged to the river folk.",
+           hint: "The words to say. Kokoro reads with a preset voice; Chatterbox can copy a voice from a short reference .wav."}};
+let amode = "music", aresTab = "all";
+function audioForm() {
+  const m = AMODE[amode], profs = Object.entries(S.audio || {}).filter(([, d]) => d.mode === amode);
+  const cur = $("#aprofiles input:checked")?.value;
+  $("#aprofiles").innerHTML = profs.length ? profs.map(([k, d], i) => `<label class="inline" title="${esc(d.description)}">
+      <input type="radio" name="aprof" value="${esc(k)}" ${(cur ? cur === k : i === 0) ? "checked" : ""}> ${esc(k)}</label>`).join("")
+    : `<span class="hint">No ${amode} model in config.json → audio.</span>`;
+  if (!$("#aprofiles input:checked") && profs.length) $("#aprofiles input").checked = true;
+  $("#apromptlabel").textContent = m.label; $("#aprompt").placeholder = m.ph; $("#ahint").textContent = m.hint;
+  $("#alyricsbox").hidden = amode !== "music"; $("#asecbox").hidden = amode === "speech"; $("#avoicebox").hidden = amode !== "speech";
+  const p = (S.audio || {})[$("#aprofiles input:checked")?.value] || {};
+  if (amode !== "speech") $("#aseconds").placeholder = p.defaults?.seconds ?? "";
+  const voices = p.voices || [];
+  $("#avoice").hidden = !voices.length; $("#avoicewav").hidden = !!voices.length;
+  if (voices.length && $("#avoice").dataset.for !== $("#aprofiles input:checked")?.value) {
+    $("#avoice").innerHTML = voices.map(v => `<option>${esc(v)}</option>`).join(""); $("#avoice").dataset.for = $("#aprofiles input:checked").value }
+  $$("#aprofiles input").forEach(c => c.onchange = audioForm);
+}
+tabs("amode", m => { amode = m; audioForm() });
+tabs("ares", t => { aresTab = t; lastAudioKey = ""; renderAudio() });
+$("#ago").onclick = async () => {
+  const profile = $("#aprofiles input:checked")?.value;
+  if (!profile) return toast("No model for this kind of audio");
+  const voices = (S.audio[profile] || {}).voices || [];
+  try {
+    const j = await api("api/audio", {profile, prompt: $("#aprompt").value, name: $("#aname").value,
+      lyrics: amode === "music" ? $("#alyrics").value : "", seconds: amode === "speech" ? null : (+$("#aseconds").value || null),
+      voice: amode === "speech" ? (voices.length ? $("#avoice").value : $("#avoicewav").value) : "",
+      count: +$("#acount").value || 1, seed: +$("#aseed").value, front: $("#afront").checked});
+    toast(`Queued ${amode}: ${j.name}`); refresh();
+  } catch (e) { toast(e.message) }
+};
+let lastAudioKey = "", audioBuilt = false;
+function renderAudio() {
+  const when = j => j.status === "running" ? "~" : (j.finished || j.created || "");
+  const items = [];
+  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse()
+    .forEach(o => o.type === "audio" && items.push({...o, job: j, mode: (S.audio?.[o.model] || {}).mode || "sfx"})));
+  const shown = items.filter(o => aresTab === "all" || o.mode === aresTab);
+  const key = aresTab + "|" + shown.map(o => o.path).join();
+  if (key === lastAudioKey) return; lastAudioKey = key;
+  $("#res-audio").innerHTML = shown.length ? shown.map(o => `<div class="card audiocard">
+      <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${o.seconds}s</div>
+      <div class="hint" style="margin:4px 0">${esc((o.job.params.prompt || "").slice(0, 160))}</div>
+      <audio controls preload="none" src="${fileUrl(o.path)}"></audio>
+      <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .wav</a>
+        <button class="btn s del" data-del="${esc(o.path)}" title="Delete this file">✕</button></div></div>`).join("")
+    : `<div class="empty">No audio yet.</div>`;
+  bindDelete();
+}
 let resTab = "images";
 tabs("res", t => { resTab = t; $("#res-images").hidden = t !== "images"; $("#res-models").hidden = t !== "models" });
 function showTab(t) { $(`[data-tab="${t}"]`).click() }
@@ -280,6 +379,7 @@ async function refresh() {
   $("#fannow").textContent = g.fan_pwm_percent != null ? `${g.fan_pwm_percent}% ${g.fan_mode}` : "–";
   if (!$("#fan").matches(":active")) { $("#fan").value = S.fan.percent; $("#fanval").textContent = S.fan.percent + "%" }
   $("#fanauto").checked = S.fan.auto_when_idle;
+  if (!audioBuilt && S.audio && Object.keys(S.audio).length) { audioBuilt = true; audioForm() }
   if (!modelsBuilt && Object.keys(S.profiles).length) {
     $("#models").innerHTML = Object.entries(S.profiles).map(([k, d]) =>
       `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${S.default_models.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -293,7 +393,7 @@ async function refresh() {
 }
 
 // ---------- queue
-const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture"};
+const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio"};
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -410,7 +510,8 @@ function renderResults() {
   // newest first by finish time (queue order puts texture jobs next to their source, not by recency);
   // a running job's outputs are the newest of all
   const when = j => j.status === "running" ? "~" : (j.finished || j.created || "");
-  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse().forEach(o => (o.type === "image" ? imgs : models).push({...o, job: j})));
+  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse().forEach(o => o.type !== "audio" && (o.type === "image" ? imgs : models).push({...o, job: j})));
+  renderAudio();
   const key = imgs.map(o => o.path).join() + "|" + models.map(o => o.path).join();
   if (key === lastResKey) return; lastResKey = key;
   $("#res-images").innerHTML = imgs.length ? imgs.map(o => `<div class="card">
@@ -420,14 +521,17 @@ function renderResults() {
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image for Hunyuan3D-2.1">→ 3D</button>
         <button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>
         <a class="btn s" href="${fileUrl(o.path)}" download>⇩</a>
+        <button class="btn s del" data-del="${esc(o.path)}" title="Delete this file">✕</button>
       </div></div>`).join("") : `<div class="empty">No images yet.</div>`;
   $("#res-models").innerHTML = models.length ? models.map(o => `<div class="card">
       <model-viewer src="${fileUrl(o.path)}" camera-controls auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
       <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")} · ${o.seconds}s</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
-        <a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div>
+        <a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>
+        <button class="btn s del" data-del="${esc(o.path)}" title="Delete this file">✕</button></div>
     </div>`).join("") : `<div class="empty">No models yet.</div>`;
+  bindDelete();
   $$("[data-zoom]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.zoom)}">`));
   $$("button[data-zoom3d]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.zoom3d)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
   $$("[data-send]").forEach(b => b.onclick = async () => {
@@ -492,6 +596,21 @@ async function showHistory(id) {
   m.querySelector("[data-close]").onclick = () => { m.classList.remove("on"); m.innerHTML = "" };
   m.querySelectorAll("[data-hz]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.hz)}">`));
   m.querySelectorAll("[data-h3]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.h3)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
+}
+function bindDelete() {
+  $$("[data-del]").forEach(b => b.onclick = () => {
+    const path = b.dataset.del, name = path.split("/").pop();
+    modal(`<div class="dialog"><h3>Delete ${esc(name)}?</h3>
+      <div class="hint">The file is removed from the output folder. This can't be undone.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn danger" id="delyes">✕ Delete</button>
+      <button class="btn s" data-close>Cancel</button></div></div>`);
+    const m = $("#modal"), close = () => { m.classList.remove("on"); m.innerHTML = "" };
+    m.querySelector("[data-close]").onclick = close;
+    $("#delyes").onclick = async () => {
+      try { await api("api/delete-output", {path}); close(); toast(`Deleted ${name}`); lastResKey = ""; lastAudioKey = ""; refresh() }
+      catch (e) { toast(e.message) }
+    };
+  });
 }
 function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on") }
 $("#modal").onclick = e => { if (e.target.id === "modal") { e.target.classList.remove("on"); e.target.innerHTML = "" } };

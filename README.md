@@ -10,6 +10,8 @@ A local web app with one GPU queue for game assets:
 - **Turnaround**: one prompt → front, side and back views of the same character → one view-set model
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
+- **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
+  Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
 - Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
   discrete Radeons

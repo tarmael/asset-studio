@@ -102,3 +102,20 @@ with `"method": "repaint", "t2i": "<its name>"`.
 
 In a prompt `.txt`: `models: klein, qwen3`, `shape3d: hy21`, `texture: project, hunyuan`. Unknown names
 send the file to `failed/` with a note saying which name was wrong.
+
+## audio: music, sound effects, narration
+
+The **Audio** tab (top left) has its own form and results; the queue is shared with images and 3D.
+Each profile in `config.json → audio.profiles` names an `engine` (`ace-step`, `stable-audio`, `kokoro`,
+`chatterbox`), a `mode` (`music`, `sfx`, `speech`: which form it shows in), the `python` of the engine's
+own environment (`/audio/<env>/bin/python`, built by `docker/Dockerfile.audio`) and its `model` folder.
+
+| Profile | Licence | Notes |
+|---|---|---|
+| `ace-step` | MIT | ACE-Step 1.5 turbo, 8 steps. Caption = style; lyrics with `[verse]`/`[chorus]` tags, empty = instrumental. Runs without its 5 Hz LM (less VRAM). |
+| `stable-audio` | Stability AI Community (free under US$1M revenue) | Stable Audio 3 Small SFX. Gated download: token in `models/audio/hf/token`, then rerun the download script. |
+| `kokoro` | Apache-2.0 | 82M, fast; `voices` lists the presets shown in the UI (first letter = language: a US, b UK English). |
+| `chatterbox` | MIT | Give a 5–10 s reference `.wav` path (inside `/studio`) to clone a voice. |
+
+The audio engines need library versions that clash with the 3D ones, so `docker/Dockerfile.audio` builds them
+into separate venvs on top of a finished image, reusing its PyTorch, and builds torchaudio from source to match.
