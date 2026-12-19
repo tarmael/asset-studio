@@ -1,0 +1,20 @@
+# docker compose -f compose.nvidia.yaml up -d --build      then open http://localhost:29995
+# Needs the NVIDIA Container Toolkit on the host.
+services:
+  studio:
+    build: {context: ., dockerfile: docker/Dockerfile.nvidia}
+    image: asset-studio:nvidia
+    ports: ["29995:8190"]
+    restart: unless-stopped
+    environment:
+      SETTLE_SECONDS: "30"
+      TZ: ${TZ:-UTC}
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    volumes:
+      - ./data:/data                 # queue state and caches
+      - ./work/t2i:/t2i              # t2i/input (prompt .txt files), t2i/output, t2i/config
+      - ./work/hy3d:/hy3d            # hy3d/input (images / view sets), hy3d/output (.glb)
+      - ./models:/models:ro          # filled by scripts/download-models.sh

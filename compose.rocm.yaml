@@ -1,0 +1,25 @@
+# docker compose -f compose.rocm.yaml up -d --build        then open http://localhost:29995
+# Strix Halo by default; set GFX (see docker/Dockerfile.rocm) for an RDNA3/RDNA4 card.
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.rocm
+      args: {GFX: "${GFX:-gfx1151}"}
+    image: asset-studio:rocm
+    ports: ["29995:8190"]
+    restart: unless-stopped
+    devices: ["/dev/kfd", "/dev/dri"]
+    group_add: ["video", "render"]
+    environment:
+      SETTLE_SECONDS: "30"
+      FAN_PERCENT: "85"              # only used on discrete Radeons whose fan can be set
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data
+      - ./work/t2i:/t2i
+      - ./work/hy3d:/hy3d
+      - ./models:/models:ro
+      # Discrete Radeon only, for fan control: mount the card's sysfs folder writable.
+      # Find it with: ls -d /sys/class/drm/card*/device   (pick the one whose 'vendor' is 0x1002)
+      # - /sys/class/drm/card0/device:/gpu

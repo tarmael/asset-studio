@@ -1,0 +1,131 @@
+# Text-to-image: the queue and stable-diffusion.cpp
+
+## Using the queue
+
+1. Copy `config/TEMPLATE.txt` into `input/` and give it a name, for example `kobold-scout.txt`.
+2. Edit the settings above the `---` line and the prompt below it.
+3. Results appear in `output/kobold-scout/`:
+   - `kobold-scout_klein_<seed>.png` and `kobold-scout_qwen_<seed>.png`
+   - `kobold-scout.prompt.txt`, a copy of exactly what you asked for
+   - one `.log` per image, which starts with the full `sd-cli` command that was run
+4. The prompt file then moves to `input/done/`, or to `input/failed/` with an `.error.txt` beside it.
+
+Prompts run oldest first, one at a time. Within a prompt, each model runs in turn.
+`config/config.json` is re-read before every job, so changes apply without restarting the app. It has three
+sections, each a list of named profiles: `t2i` (text → image models), `i2m` (image → 3D models) and `m2t`
+(texturing methods). Every profile shows up as a tick box in the web UI. Tick several in one stage to
+compare them side by side; each makes its own output file.
+
+All the paths here are inside the app's t2i data folder (mounted at `/t2i`). Models live in the models folder (mounted at `/models`), ideally on an SSD.
+
+### Prompt file settings
+
+| Setting | Example | Meaning |
+|---|---|---|
+| `models` | `klein`, `qwen`, `klein, qwen`, `all` | Which profiles to run. If left out, it uses `default_models` from config.json's `t2i` section. |
+| `count` | `4` | Images per model. Each one uses the next seed up. |
+| `seed` | `-1` or `12345` | `-1` picks a random seed. A fixed seed with the same settings gives the same image. |
+| `size` | `1024x1024`, `832x1216` | Width × height. Use multiples of 16. |
+| `steps`, `cfg`, `sampler`, `scheduler` | | Override that model's tuned defaults. Only for experiments. |
+| `negative` | `blurry, text` | Things to avoid. This has **no effect** at cfg 1 (explained below). |
+
+If a file has no `---` line, the whole file is the prompt and every setting uses its default.
+A misspelt setting fails the prompt with a clear error instead of being silently ignored.
+
+### Reproducing and iterating
+
+The seed is in every filename. To refine an image you like, put `seed: <that number>` in a new prompt file and change one thing at a time. The same seed with a slightly different prompt usually keeps the composition and changes the details.
+
+## How stable-diffusion.cpp works
+
+Every model here has three parts, and each profile names all three:
+
+| Part | Flag | What it does | klein | qwen |
+|---|---|---|---|---|
+| Text encoder | `--llm` | Turns your prompt into numbers the image model understands. It runs once per image. | Qwen3-4B | Qwen3-VL-8B |
+| Diffusion model | `--diffusion-model` | Starts from noise and removes it over the steps, guided by the text. This is the slow, GPU-heavy part. | FLUX.2 klein 4B | Qwen-Image-2.1 Turbo |
+| VAE | `--vae` | Turns the model's small "latent" image into real pixels at the end. | FLUX.2 VAE | Qwen-Image VAE |
+
+The parts must match each other. A VAE or text encoder from another model loads, but gives garbage or crashes.
+The log's timing lines map to these parts: `encode_prompt` is the text encoder, `sample` is the diffusion model, and `vae_decode` is the VAE.
+
+### Quantisation (the Q-names in file names)
+
+GGUF files store weights in fewer bits:
+
+- **Q8_0**: almost no quality loss, but the largest file.
+- **Q6_K / Q5_K**: very close to Q8 and noticeably smaller.
+- **Q4_K_S / Q4_K_M**: the usual sweet spot. Slight softening of fine detail.
+- **Q3 / Q2**: visible quality loss. Only use them if nothing else fits.
+
+On this card, **the diffusion model file must be under 4 GiB (about 4.29 GB)**. The AMD Vulkan driver won't allocate a single buffer larger than that. That's why klein uses Q6_K (3.4 GB) rather than Q8_0 (4.3 GB), and Qwen uses Q4_K_S (3.9 GB) rather than Q4_K_M (4.2 GB, which is borderline).
+
+### Steps and cfg
+
+- **Distilled "Turbo" models** (both of these) were trained to finish in a few steps: klein in 4, Qwen Turbo in 8. More steps mostly cost time and can even look worse.
+- **cfg (guidance)** is how strongly each step is pushed towards your prompt and away from the negative prompt.
+  - At cfg above 1, every step runs the model twice (once with the prompt, once with the negative), so it takes twice as long.
+  - Distilled models have that guidance built in and expect **cfg 1**, which runs the model only once. That's why `negative:` does nothing for these two.
+  - To keep something out of the image, write it into the prompt instead, for example "plain white background, no text".
+- If you later add a non-distilled base model (for example Qwen-Image-2.1 non-Turbo, or SDXL), give its profile something like `steps: 20–30` and `cfg: 3–7`, and negatives will matter again.
+
+### Samplers and schedulers
+
+The **sampler** is the maths for each denoising step. The **scheduler** decides how big each step is.
+`euler` is the safe default for flow-matching models like these two. The others (`dpm++2m`, `euler_a`, and so on) are mostly for SD1.5/SDXL-era models.
+When you're experimenting, change one setting at a time and keep the seed fixed.
+
+### Image size
+
+- Both models were trained around **1 megapixel**. 1024×1024, 832×1216 (portrait) and 1216×832 (landscape) work well.
+- Going much bigger tends to duplicate subjects (two heads, repeated patterns) and uses more VRAM.
+- Going much smaller loses detail fast.
+- Time grows with pixel count: 2× the pixels is roughly 2× the sample time.
+
+### Where things run (`--backend`)
+
+`--backend te=cpu` keeps the text encoder on the CPU. The text encoder only runs once and takes a few seconds there, which leaves the 8 GB of VRAM for the diffusion model and VAE. Without it, klein crashed on this card.
+
+Other options to add to a profile's `args` if you ever run out of memory:
+
+| Option | What it does |
+|---|---|
+| `--vae-tiling` | Decodes the image in tiles. Needed for very large sizes. |
+| `--offload-to-cpu` | Keeps weights in RAM and moves them to the GPU as needed. Slower, but fits bigger models. |
+| `--backend vae=cpu` | Runs the VAE decode on the CPU. Slow, but frees VRAM. |
+
+`--attn-type off,diffusion=flash` turns on flash attention for the diffusion model. It's faster and uses less memory. Leave it on.
+
+### Writing prompts
+
+- **klein (FLUX.2)** and **Qwen-Image** both have LLM text encoders, so write plain descriptive sentences, not comma-separated tag lists like `masterpiece, best quality, 8k`. Those tags were for SD1.5/SDXL and do nothing here.
+- Describe the following, roughly in this order:
+  - subject
+  - pose and view ("three-quarter view", "front view, T-pose")
+  - clothing and props
+  - background
+  - lighting
+  - style ("cel-shaded", "painterly", "pixel art", "low-poly game asset")
+- **For images you'll turn into 3D models with Hunyuan3D**, ask for:
+  - a single subject, full body, in frame
+  - a plain white or grey background
+  - a neutral pose with arms slightly away from the body
+  - even lighting with no harsh shadows
+  - "front view" or "three-quarter view"
+
+  This gives the background remover and the 3D model the cleanest silhouette.
+- Qwen-Image is noticeably better at **rendering words** (signs, labels, UI text). Put the exact text in quotes in the prompt.
+
+### Adding a new model
+
+1. Download its files into `<models folder>/<Name>/`. Remember the 4 GiB limit for the diffusion model file.
+2. Add a profile to the `t2i` section of `config.json`, copying an existing one (e.g. copy `qwen` to `qwen3` to
+   test Qwen-Image-3 next to Qwen-Image-2.1). Set its three `files`, its `defaults` (steps and cfg from the model's card), and keep the `args` line.
+3. Use the profile's name in a prompt file's `models:` line. No restart is needed.
+
+The supported model families and their exact files are listed in the stable-diffusion.cpp docs: https://github.com/leejet/stable-diffusion.cpp/tree/master/docs/models
+
+### Licences
+
+- **FLUX.2 klein 4B** is Apache-2.0: fine for commercial use.
+- **Qwen-Image-2.1** is non-commercial only (research and evaluation). Don't ship its output in a paid game without a licence from Qwen.

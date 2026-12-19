@@ -1,0 +1,36 @@
+# Asset Studio for NVIDIA GPUs (CUDA). Build from the project root:
+#   docker build -f docker/Dockerfile.nvidia -t asset-studio:nvidia .
+# CUDA_ARCH: your card's compute capability, e.g. 8.6 (RTX 30), 8.9 (RTX 40), 12.0 (RTX 50).
+ARG CUDA_ARCH=8.6;8.9;12.0
+
+# ---- stable-diffusion.cpp with CUDA
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS sd
+ARG CUDA_ARCH
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp /src
+WORKDIR /src
+RUN ARCHS=$(echo "$CUDA_ARCH" | tr -d . ) && cmake -B build -DSD_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$ARCHS" -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build build -j"$(nproc)"
+
+# ---- app
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel
+ARG CUDA_ARCH
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends git build-essential libgl1 libglib2.0-0 libgomp1 && rm -rf /var/lib/apt/lists/*
+COPY --from=sd /src/build/bin/ /usr/local/bin/
+RUN pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.46.0" accelerate einops omegaconf trimesh pymeshlab pygltflib \
+      opencv-python-headless scikit-image timm peft torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
+      fastapi "uvicorn[standard]" python-multipart
+# Tencent's code, pinned to the commits Asset Studio was built against
+RUN git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1 /src/h21 && git -C /src/h21 checkout 82920d6 \
+ && git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2 /src/h20 && git -C /src/h20 checkout f8db630 \
+ && mkdir -p /app/hy3d2 && cp -r /src/h21/hy3dshape /app/hy3dshape && cp -r /src/h20/hy3dgen /app/hy3d2/hy3dgen \
+ && sed -i "s/enable_math=False/enable_math=True/" /app/hy3dshape/hy3dshape/models/denoisers/hunyuandit.py /app/hy3d2/hy3dgen/shapegen/models/denoisers/*.py
+# the texture baker's native parts
+RUN export TORCH_CUDA_ARCH_LIST="$CUDA_ARCH" && cd /app/hy3d2/hy3dgen/texgen/custom_rasterizer && pip install --no-build-isolation --no-cache-dir . \
+ && cd /app/hy3d2/hy3dgen/texgen/differentiable_renderer && pip install --no-build-isolation --no-cache-dir .
+COPY app/ /app/
+# Plenty of VRAM: keep the whole shape model on the GPU (RESIDENT_GB is only a cap)
+ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 RESIDENT_GB=64
+WORKDIR /app
+CMD ["python", "/app/server.py"]

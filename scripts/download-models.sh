@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Download every model Asset Studio uses into ./models (about 50 GB), and set up the work folders.
+#   bash scripts/download-models.sh            everything
+#   SKIP_QWEN=1 bash scripts/download-models.sh  leave out Qwen-Image (non-commercial licence, ~17 GB)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+M=models
+get() {  # get <repo> <file in repo> <destination>
+  local dest="$M/$3"
+  [ -s "$dest" ] && { echo "have  $3"; return; }
+  mkdir -p "$(dirname "$dest")"
+  echo "get   $3"
+  curl -fL --retry 5 -C - -o "$dest.part" "https://huggingface.co/$1/resolve/main/$2" && mv "$dest.part" "$dest"
+}
+
+# ---- text to image: FLUX.2 klein 4B (Apache-2.0)
+get unsloth/FLUX.2-klein-4B-GGUF   flux-2-klein-4b-Q6_K.gguf                        FLUX2-klein-4B/flux-2-klein-4b-Q6_K.gguf
+get unsloth/Qwen3-4B-GGUF          Qwen3-4B-Q4_K_M.gguf                             FLUX2-klein-4B/Qwen3-4B-Q4_K_M.gguf
+get black-forest-labs/FLUX.2-klein-4B vae/diffusion_pytorch_model.safetensors       FLUX2-klein-4B/flux2-vae.safetensors
+
+# ---- text to image: Qwen-Image-2.1 Turbo (NON-COMMERCIAL licence)
+if [ -z "${SKIP_QWEN:-}" ]; then
+  get unsloth/Qwen-Image-2.1-Turbo-GGUF qwen-image-2.1-turbo-Q4_K_S.gguf            Qwen-Image-2.1/qwen-image-2.1-turbo-Q4_K_S.gguf
+  get Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q4_K_M.gguf                Qwen-Image-2.1/Qwen3VL-8B-Instruct-Q4_K_M.gguf
+  get Qwen/Qwen3-VL-8B-Instruct-GGUF mmproj-Qwen3VL-8B-Instruct-F16.gguf            Qwen-Image-2.1/mmproj-Qwen3VL-8B-Instruct-F16.gguf
+  get Comfy-Org/Qwen-Image-2.1       vae/qwen_image_2.1_vae_bf16.safetensors        Qwen-Image-2.1/qwen_image_2.1_vae_bf16.safetensors
+fi
+
+# ---- image to 3D: Hunyuan3D-2.1 (single image) and 2mv turbo (view sets)  (Tencent community licence)
+H=Hunyuan
+for p in hunyuan3d-dit-v2-1/config.yaml hunyuan3d-dit-v2-1/model.fp16.ckpt hunyuan3d-vae-v2-1/config.yaml hunyuan3d-vae-v2-1/model.fp16.ckpt; do
+  get tencent/Hunyuan3D-2.1 "$p" "$H/Hunyuan3D-2.1/$p"; done
+for p in hunyuan3d-dit-v2-mv-turbo/config.yaml hunyuan3d-dit-v2-mv-turbo/model.fp16.safetensors; do
+  get tencent/Hunyuan3D-2mv "$p" "$H/tencent/Hunyuan3D-2mv/$p"; done
+for p in hunyuan3d-vae-v2-0/config.yaml hunyuan3d-vae-v2-0/model.fp16.safetensors \
+         hunyuan3d-vae-v2-0-turbo/config.yaml hunyuan3d-vae-v2-0-turbo/model.fp16.safetensors; do
+  get tencent/Hunyuan3D-2 "$p" "$H/tencent/Hunyuan3D-2/$p"; done
+
+# ---- texturing: Hunyuan3D-2.0 Paint turbo + delight (the 7 GB unet .bin is skipped: the .safetensors copy is used)
+for p in model_index.json feature_extractor/preprocessor_config.json image_encoder/config.json image_encoder/model.safetensors \
+         image_encoder/preprocessor_config.json scheduler/scheduler_config.json text_encoder/config.json text_encoder/pytorch_model.bin \
+         tokenizer/merges.txt tokenizer/special_tokens_map.json tokenizer/tokenizer_config.json tokenizer/vocab.json \
+         unet/config.json unet/diffusion_pytorch_model.safetensors vae/config.json vae/diffusion_pytorch_model.bin; do
+  get tencent/Hunyuan3D-2 "hunyuan3d-paint-v2-0-turbo/$p" "$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0-turbo/$p"; done
+for p in model_index.json feature_extractor/preprocessor_config.json scheduler/scheduler_config.json text_encoder/config.json \
+         text_encoder/model.safetensors tokenizer/merges.txt tokenizer/special_tokens_map.json tokenizer/tokenizer_config.json \
+         tokenizer/vocab.json unet/config.json unet/diffusion_pytorch_model.safetensors vae/config.json vae/diffusion_pytorch_model.safetensors; do
+  get tencent/Hunyuan3D-2 "hunyuan3d-delight-v2-0/$p" "$H/tencent/Hunyuan3D-2/hunyuan3d-delight-v2-0/$p"; done
+# Paint's unet loader, patched to read the .safetensors copy
+cp scripts/paint_unet_modules.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0-turbo/unet/modules.py"
+
+# ---- texturing: Hunyuan3D-2.0 Paint full (non-turbo), the "hunyuan-full" texture profile (~5.3 GB)
+if [ -z "${SKIP_PAINT_FULL:-}" ]; then
+  for p in model_index.json feature_extractor/preprocessor_config.json scheduler/scheduler_config.json text_encoder/config.json \
+           text_encoder/pytorch_model.bin tokenizer/merges.txt tokenizer/special_tokens_map.json tokenizer/tokenizer_config.json \
+           tokenizer/vocab.json unet/config.json unet/diffusion_pytorch_model.safetensors unet/modules.py \
+           vae/config.json vae/diffusion_pytorch_model.safetensors; do
+    get tencent/Hunyuan3D-2 "hunyuan3d-paint-v2-0/$p" "$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0/$p"; done
+  python3 scripts/patch_paint_full.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0/unet/modules.py"
+fi
+
+# ---- work folders + config
+mkdir -p data work/t2i/input work/t2i/output work/hy3d/input work/hy3d/output
+[ -e work/t2i/config ] || cp -r config work/t2i/config
+echo "done. Models are in ./$M"

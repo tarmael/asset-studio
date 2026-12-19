@@ -1,0 +1,80 @@
+# Asset Studio
+
+A local web app with one GPU queue for game assets:
+
+- **Text → image** with FLUX.2 klein 4B and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
+- **Image → 3D** with Hunyuan3D-2.1 (one image) or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
+- **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
+  klein repaint, Qwen repaint
+- **Full pipeline**: one prompt → an image per model → a 3D model per image → textured `.glb` files
+- Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
+  discrete Radeons
+
+Open it at `http://<host>:29995`.
+
+## Which build
+
+| Your hardware | Use | Status |
+|---|---|---|
+| NVIDIA (RTX 30/40/50) | `compose.nvidia.yaml` | **untested**: written for CUDA 12.8, not yet run |
+| AMD Strix Halo (Ryzen AI Max) | `compose.rocm.yaml` (default `GFX=gfx1151`) | **untested** |
+| AMD RX 7000 / RX 9000 | `compose.rocm.yaml` with `GFX=gfx110X-all` / `gfx120X-all` | **untested** |
+| AMD RX 5500 XT (gfx1012) | the original development build | tested; needs PyTorch built from source, not included here |
+
+The app itself detects the GPU family at start-up (see `app/gpuinfo.py`) and adapts its stats and fan
+control; the Dockerfile is what differs per vendor.
+
+## Set up
+
+Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.
+
+```bash
+bash scripts/download-models.sh          # ~55 GB into ./models; SKIP_QWEN=1 leaves out Qwen-Image, SKIP_PAINT_FULL=1 the full Paint model
+docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
+```
+
+For an RX 7000 card: `GFX=gfx110X-all docker compose -f compose.rocm.yaml up -d --build`.
+
+The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
+
+## Folders
+
+- `work/t2i/input/` drop prompt `.txt` files (copy `work/t2i/config/TEMPLATE.txt`); images land in `work/t2i/output/`
+- `work/hy3d/input/` drop images, or view sets named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`);
+  models land in `work/hy3d/output/`
+- `work/t2i/config/` `config.json` (every model and texture method, re-read every job), `GUIDE.md` (how
+  stable-diffusion.cpp works), `IDEAS.md` (a big searchable list of prompt descriptors)
+- `data/` the queue and caches
+
+## Adding or comparing models: config.json
+
+`work/t2i/config/config.json` is re-read before every job, so no restart is needed. It has one section per
+stage, each a set of named profiles that appear as tick boxes in the UI:
+
+- `t2i`: text → image models (stable-diffusion.cpp). To test a new model next to an old one, copy a
+  profile under a new name (e.g. `qwen` → `qwen3`), point its `files` at the new model and tick both.
+- `i2m`: image → 3D models. `input` is `single` or `views`; `code` is `hy3dshape` (Hunyuan3D-2.1) or
+  `hy3dgen` (2.0/2mv); `model`/`load_args` say which weights. Tick several to get one model each.
+- `m2t`: texturing. `method` is `project`, `hunyuan-paint` (with `paint_model`: the turbo or full Paint
+  folder) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
+  textures just by adding an `m2t` profile that names it.
+
+Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:` (m2t).
+
+## Tuning for your GPU
+
+The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs can go faster:
+
+- `RESIDENT_GB` (set to 64 in these Dockerfiles): how much of the 3D shape model stays on the GPU. Lower it
+  (e.g. 4) on an 8 GB card.
+- `config.json` → each `t2i` profile's `args` include `--backend te=cpu`, which runs the text encoder on the
+  CPU to save VRAM. With 16 GB+ remove those two entries for faster prompts.
+- klein and Qwen model files are 4-bit/6-bit quantised to fit 8 GB. With more VRAM you can download a Q8_0
+  file and point `config.json` at it.
+
+## Licences, read before selling anything
+
+- FLUX.2 klein 4B: Apache-2.0, commercial use OK.
+- Qwen-Image-2.1: **non-commercial** (research and evaluation).
+- Hunyuan3D-2.1, 2mv and 2.0 Paint: Tencent Hunyuan community licence. **Not licensed in the EU, UK or
+  South Korea**, and has its own use limits.

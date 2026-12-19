@@ -1,0 +1,126 @@
+{
+  "_help": "Asset Studio config. Re-read before every job: add a profile to any section and it appears in the UI on the next refresh.",
+  "t2i": {
+    "_help": "Re-read before every prompt. Add a profile here and use its name in a prompt file's 'models:' line. 'defaults' fill anything a prompt file leaves out; a profile's own 'defaults' win over the global ones. 'args' are passed to sd-cli as-is.",
+    "default_models": [
+      "klein",
+      "qwen"
+    ],
+    "defaults": {
+      "width": 1024,
+      "height": 1024,
+      "seed": -1,
+      "count": 1,
+      "negative": ""
+    },
+    "profiles": {
+      "klein": {
+        "description": "FLUX.2 klein 4B (Apache-2.0). Fast (~1 min), clean, cartoony.",
+        "files": {
+          "--diffusion-model": "/models/FLUX2-klein-4B/flux-2-klein-4b-Q6_K.gguf",
+          "--llm": "/models/FLUX2-klein-4B/Qwen3-4B-Q4_K_M.gguf",
+          "--vae": "/models/FLUX2-klein-4B/flux2-vae.safetensors"
+        },
+        "defaults": {
+          "steps": 4,
+          "cfg": 1.0,
+          "sampler": "euler"
+        },
+        "args": [
+          "--backend",
+          "te=cpu",
+          "--attn-type",
+          "off,diffusion=flash"
+        ]
+      },
+      "qwen": {
+        "description": "Qwen-Image-2.1 Turbo (NON-COMMERCIAL licence). Slower (~3.5 min), detailed, painterly, good at text in images.",
+        "files": {
+          "--diffusion-model": "/models/Qwen-Image-2.1/qwen-image-2.1-turbo-Q4_K_S.gguf",
+          "--llm": "/models/Qwen-Image-2.1/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "--vae": "/models/Qwen-Image-2.1/qwen_image_2.1_vae_bf16.safetensors"
+        },
+        "defaults": {
+          "steps": 8,
+          "cfg": 1.0,
+          "sampler": "euler"
+        },
+        "args": [
+          "--backend",
+          "te=cpu",
+          "--attn-type",
+          "off,diffusion=flash"
+        ],
+        "edit_files": {
+          "--llm_vision": "/models/Qwen-Image-2.1/mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+        }
+      }
+    },
+    "_help_edit": "edit_files are extra sd-cli flags used only when a model repaints textures from reference images (Qwen needs its vision projector for that)."
+  },
+  "i2m": {
+    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code) or hy3dgen (2.0/2mv code). model: folder under /models/Hunyuan (or a HF repo id). load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
+    "default_single": [
+      "hy21"
+    ],
+    "default_views": [
+      "hy2mv-turbo"
+    ],
+    "profiles": {
+      "hy21": {
+        "description": "Hunyuan3D-2.1, one image. ~8 min at 10 steps, ~25 min at 30.",
+        "input": "single",
+        "code": "hy3dshape",
+        "model": "Hunyuan3D-2.1",
+        "load_args": {},
+        "steps": 30,
+        "guidance": 5.0,
+        "octree": 256
+      },
+      "hy2mv-turbo": {
+        "description": "Hunyuan3D-2mv turbo, view set (front+back, optional left/right). ~7 min.",
+        "input": "views",
+        "code": "hy3dgen",
+        "model": "tencent/Hunyuan3D-2mv",
+        "load_args": {
+          "subfolder": "hunyuan3d-dit-v2-mv-turbo",
+          "variant": "fp16",
+          "use_safetensors": true
+        },
+        "steps": 10,
+        "guidance": 5.0,
+        "octree": 256
+      }
+    }
+  },
+  "m2t": {
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "default_folder": [],
+    "profiles": {
+      "project": {
+        "description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.",
+        "method": "project"
+      },
+      "hunyuan": {
+        "description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
+        "method": "hunyuan-paint",
+        "paint_model": "hunyuan3d-paint-v2-0-turbo"
+      },
+      "hunyuan-full": {
+        "description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
+        "method": "hunyuan-paint",
+        "paint_model": "hunyuan3d-paint-v2-0"
+      },
+      "klein": {
+        "description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
+        "method": "repaint",
+        "t2i": "klein"
+      },
+      "qwen": {
+        "description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
+        "method": "repaint",
+        "t2i": "qwen"
+      }
+    }
+  }
+}

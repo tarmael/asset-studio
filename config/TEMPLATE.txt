@@ -1,0 +1,38 @@
+# Copy this file into the input folder, rename it (e.g. kobold-spearman.txt) and edit it.
+# Lines starting with # are comments. Everything above the --- line is settings;
+# everything below it is the prompt. Delete any setting to use the default from config.json.
+# A file with no --- line is treated as all prompt, with every setting at its default.
+#
+# models:   klein, qwen, or both separated by commas. "all" = every profile.
+# count:    how many images per model (each gets the next seed up).
+# seed:     -1 = random. Set a number to reproduce an image exactly.
+# size:     WIDTHxHEIGHT, multiples of 16. Bigger = slower and more VRAM.
+# steps / cfg / sampler: per-model defaults are tuned already; only change to experiment.
+# negative: things to avoid. klein and qwen Turbo run at cfg 1, where this has NO effect.
+#
+# Full pipeline (optional): turn every image into a 3D model, then texture it.
+# to3d:     yes = each image becomes its own 3D model (2 models picked = 2 models).
+# shape3d:  which 3D model profile(s) from config.json's i2m section, e.g. hy21 (default if left out).
+#           Several = one model each, to compare. Implies to3d.
+# texture:  texture profile(s) from config.json's m2t section, e.g. project, hunyuan, hunyuan-full, klein, qwen.
+#           Implies to3d. Each makes its own .glb.
+# texture_notes: extra words for the klein/qwen repaint, e.g. weathered leather, bright colours.
+# steps3d:  Hunyuan3D-2.1 steps (default 30; 10 is faster and usually fine).
+
+models: klein, qwen
+count: 1
+seed: -1
+size: 1024x1024
+# steps: 4
+# cfg: 1.0
+# sampler: euler
+# negative: blurry, extra limbs
+# to3d: yes
+# shape3d: hy21
+# texture: project, hunyuan
+# texture_notes: weathered leather
+# steps3d: 10
+---
+A full-body fantasy game character concept: a stocky kobold scout with a
+short spear and leather armour, three-quarter view, neutral standing pose,
+plain white background, clean readable silhouette, soft even lighting.

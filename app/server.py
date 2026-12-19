@@ -1,0 +1,728 @@
+"""Asset Studio: one GPU queue for text-to-image (stable-diffusion.cpp) and image-to-3D (Hunyuan3D).
+
+Jobs come from the web UI or from the watched input folders and run one at a time, top of the
+queue first. The queue is saved to /data/queue.json, so it survives restarts.
+"""
+import json, os, random, re, shutil, signal, subprocess, threading, time, uuid
+from datetime import datetime
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+DATA = os.environ.get("DATA", "/data")
+T2I_IN, T2I_OUT = "/t2i/input", "/t2i/output"
+CONFIG = os.environ.get("CONFIG", "/t2i/config/config.json")
+OLD_T2I_CFG = "/t2i/config/profiles.json"
+HY_IN, HY_OUT = "/hy3d/input", "/hy3d/output"
+GPU = os.environ.get("GPU_SYSFS", "/gpu")
+SETTLE = int(os.environ.get("SETTLE_SECONDS", "30"))   # a view set must be untouched this long
+POLL = int(os.environ.get("POLL", "10"))
+VIEWS = ("front", "back", "left", "right")
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+T2I_KEYS = {"to3d", "shape3d", "texture", "texture_notes", "steps3d", "models", "count", "seed", "size", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative"}
+
+lock = threading.RLock()
+wake = threading.Event()
+state = {"jobs": [], "fan": {"percent": int(os.environ.get("FAN_PERCENT", "85")), "auto_when_idle": True},
+         "folder_texture": []}   # texture methods applied to 3D jobs that come from the input folder
+current = {"proc": None, "job": None}
+
+def now(): return datetime.now().isoformat(timespec="seconds")
+def log(msg): print(f"{datetime.now():%F %T} {msg}", flush=True)
+
+def save():
+    with lock:
+        tmp = os.path.join(DATA, "queue.json.tmp")
+        json.dump(state, open(tmp, "w"), indent=1)
+        os.replace(tmp, os.path.join(DATA, "queue.json"))
+
+def load():
+    p = os.path.join(DATA, "queue.json")
+    if os.path.exists(p):
+        state.update(json.load(open(p)))
+    for j in state["jobs"]:           # anything cut off by a restart goes back in the queue
+        if j["status"] == "running":
+            j["status"], j["stage"] = "queued", None
+
+def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None):
+    j = {"id": uuid.uuid4().hex[:10], "kind": kind, "name": name, "params": params, "inputs": inputs or {},
+         "status": "queued", "source": source, "created": now(), "outputs": [], "stage": None, "error": None,
+         "log": []}
+    with lock:
+        if after:   # keep a pipeline's follow-up jobs together, after the job (and its earlier follow-ups)
+            idx = next((i for i, x in enumerate(state["jobs"]) if x["id"] == after), None)
+            if idx is None:
+                state["jobs"].append(j)
+            else:
+                idx += 1
+                while idx < len(state["jobs"]) and state["jobs"][idx].get("source") == source: idx += 1
+                state["jobs"].insert(idx, j)
+        elif front:
+            state["jobs"].insert(0, j)
+        else:
+            state["jobs"].append(j)
+        save()
+    wake.set()
+    log(f"queued {kind} '{name}' from {source}")
+    return j
+
+def safe_name(s, fallback="job"):
+    s = re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-._")[:60]
+    return s or fallback
+
+def unique_name(base, folder, ext=""):
+    n, i = base, 2
+    while os.path.exists(os.path.join(folder, n + ext)):
+        n, i = f"{base}-{i}", i + 1
+    return n
+
+# ---------------------------------------------------------------- gpu / fan
+from gpuinfo import GPU as _GPU, host_stats
+gpu = _GPU(GPU)
+_fan_last = ["unset"]
+def fan_set(percent=None):
+    """percent None = hand the fan back to the card's automatic curve. No-op where the fan can't be set."""
+    if not gpu.fan_controllable or _fan_last[0] == percent: return
+    _fan_last[0] = percent
+    err = gpu.set_fan(percent)
+    if err: log(f"fan control failed: {err}")
+
+def gpu_stats():
+    return gpu.stats()
+
+# ---------------------------------------------------------------- t2i
+# config.json has one section per stage, each with named profiles; it is re-read for every job,
+# so a new model is a new profile (no restart). See the _help keys in the file.
+DEFAULT_I2M = {
+    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code) or hy3dgen (2.0/2mv code). model: folder under /models/Hunyuan (or a HF repo id). load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
+    "default_single": ["hy21"],
+    "default_views": ["hy2mv-turbo"],
+    "profiles": {
+        "hy21": {"description": "Hunyuan3D-2.1, one image. ~8 min at 10 steps, ~25 min at 30.", "input": "single",
+                 "code": "hy3dshape", "model": "Hunyuan3D-2.1", "load_args": {}, "steps": 30, "guidance": 5.0, "octree": 256},
+        "hy2mv-turbo": {"description": "Hunyuan3D-2mv turbo, view set (front+back, optional left/right). ~7 min.", "input": "views",
+                        "code": "hy3dgen", "model": "tencent/Hunyuan3D-2mv",
+                        "load_args": {"subfolder": "hunyuan3d-dit-v2-mv-turbo", "variant": "fp16", "use_safetensors": True},
+                        "steps": 10, "guidance": 5.0, "octree": 256}}}
+DEFAULT_M2T = {
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "default_folder": [],
+    "profiles": {
+        "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
+        "hunyuan": {"description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
+                    "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo"},
+        "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
+                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0"},
+        "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
+                  "method": "repaint", "t2i": "klein"},
+        "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
+                 "method": "repaint", "t2i": "qwen"}}}
+
+
+def config():
+    """The whole config. Made once from the old profiles.json plus built-in 3D/texture profiles."""
+    if not os.path.exists(CONFIG):
+        t2i = json.load(open(OLD_T2I_CFG)) if os.path.exists(OLD_T2I_CFG) else {"profiles": {}}
+        cfg = {"_help": "Asset Studio config. Re-read before every job: add a profile to any section and it appears in the UI on the next refresh.",
+               "t2i": t2i, "i2m": DEFAULT_I2M, "m2t": DEFAULT_M2T}
+        json.dump(cfg, open(CONFIG, "w"), indent=2)
+        log(f"wrote {CONFIG}")
+    return json.load(open(CONFIG))
+
+
+def profiles():
+    return config()["t2i"]
+
+
+def tex_names():
+    return list(config()["m2t"]["profiles"])
+
+
+def shape_profiles(kind=None):
+    """i2m profiles, optionally only those for 'single' or 'views' input."""
+    pr = config()["i2m"]["profiles"]
+    return {k: v for k, v in pr.items() if kind is None or v.get("input", "single") == kind}
+
+
+def check_shapes(names, kind):
+    ok = shape_profiles(kind)
+    bad = [n for n in names if n not in ok]
+    if bad: raise ValueError(f"no {kind} 3D profile named {', '.join(bad)} (have: {', '.join(ok)})")
+    return names
+
+def parse_prompt_file(text):
+    lines = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+    settings, body = {}, lines
+    if any(l.strip() == "---" for l in lines):
+        i = next(i for i, l in enumerate(lines) if l.strip() == "---")
+        body = lines[i + 1:]
+        for l in lines[:i]:
+            if not l.strip(): continue
+            k, sep, v = l.partition(":")
+            k = k.strip().lower()
+            if not sep or k not in T2I_KEYS:
+                raise ValueError(f"unknown setting line: {l.strip()!r} (known: {', '.join(sorted(T2I_KEYS))})")
+            settings[k] = v.strip()
+    prompt = " ".join(" ".join(body).split())
+    if not prompt: raise ValueError("the prompt is empty")
+    if "size" in settings:
+        m = re.fullmatch(r"(\d+)\s*[xX]\s*(\d+)", settings.pop("size"))
+        if not m: raise ValueError("size must look like 1024x1024")
+        settings["width"], settings["height"] = m.groups()
+    if "models" in settings:
+        settings["models"] = [m.strip() for m in settings["models"].split(",") if m.strip()]
+    to3d = settings.pop("to3d", "").lower() in ("yes", "true", "1", "on")
+    tex = [t.strip().lower() for t in settings.pop("texture", "").split(",") if t.strip()]
+    notes = settings.pop("texture_notes", ""); steps3d = settings.pop("steps3d", "")
+    shapes = [x.strip() for x in settings.pop("shape3d", "").split(",") if x.strip()]
+    if (tex or shapes) and not to3d: to3d = True          # asking for a texture/3D model implies making it
+    if to3d:
+        names = tex_names()
+        bad = [t for t in tex if t not in names]
+        if bad: raise ValueError(f"unknown texture method(s): {', '.join(bad)} (have: {', '.join(names)})")
+        check_shapes(shapes, "single")
+        settings["then3d"] = ({"steps": int(steps3d)} if steps3d else {}) | ({"texture": tex} if tex else {}) \
+            | ({"tex_prompt": notes} if notes else {}) | ({"shape": shapes} if shapes else {})
+    settings["prompt"] = prompt
+    return settings
+
+def run_t2i(job):
+    cfg = profiles()
+    p = job["params"]
+    names = list(cfg["profiles"])
+    models = p.get("models") or cfg.get("default_models", names)
+    if models == ["all"]: models = names
+    bad = [m for m in models if m not in cfg["profiles"]]
+    if bad: raise ValueError(f"no profile named {', '.join(bad)} (have: {', '.join(names)})")
+    outdir = os.path.join(T2I_OUT, job["name"]); os.makedirs(outdir, exist_ok=True)
+    total = len(models) * int(p.get("count") or 1); n = 0; failures = []
+    for model in models:
+        prof = cfg["profiles"][model]
+        s = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **{k: v for k, v in p.items() if v not in (None, "")}}
+        seed = int(s.get("seed", -1))
+        if seed < 0: seed = random.randrange(2**31)
+        for i in range(int(s.get("count") or 1)):
+            n += 1
+            set_stage(job, f"{model} {n}/{total}")
+            fname = f"{job['name']}_{model}_{seed + i}"
+            out = os.path.join(outdir, fname + ".png")
+            cmd = ["sd-cli", "-p", s["prompt"], "-o", out, "-W", str(s["width"]), "-H", str(s["height"]),
+                   "--steps", str(s["steps"]), "--cfg-scale", str(s["cfg"]), "-s", str(seed + i)]
+            if s.get("sampler"): cmd += ["--sampling-method", s["sampler"]]
+            if s.get("scheduler"): cmd += ["--scheduler", s["scheduler"]]
+            if s.get("negative"): cmd += ["-n", s["negative"]]
+            for flag, f in prof["files"].items(): cmd += [flag, f]
+            cmd += prof.get("args", [])
+            t0 = time.time()
+            rc = run_logged(job, cmd, os.path.join(outdir, fname + ".log"))
+            if rc == 0 and os.path.exists(out):
+                meta = {"prompt": s["prompt"], "model": model, "seed": seed + i, "width": s["width"], "height": s["height"],
+                        "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)}
+                json.dump(meta, open(os.path.join(outdir, fname + ".json"), "w"), indent=1)
+                with lock:
+                    job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed + i,
+                                           "seconds": meta["seconds"]})
+                    save()
+                if isinstance(p.get("then3d"), dict):    # full pipeline: each image becomes its own model
+                    image_to_3d(out, dict(p["then3d"]), source=f"pipeline:{job['id']}", after=job["id"])
+            elif job.get("cancel"):
+                return
+            else:
+                failures.append(f"{model} seed {seed + i} (exit {rc})")
+    if failures:
+        raise RuntimeError("failed: " + ", ".join(failures))
+
+# ---------------------------------------------------------------- 3d
+def run_3d(job):
+    """One model per chosen i2m profile (several profiles = side-by-side comparison), each textured."""
+    p = job["params"]
+    kind = "views" if job["kind"] == "3dmv" else "single"
+    cfg = config()["i2m"]
+    shapes = check_shapes(p.get("shape") or cfg.get(f"default_{kind}") or list(shape_profiles(kind))[:1], kind)
+    outdir = HY_OUT; os.makedirs(outdir, exist_ok=True)
+    failures = []
+    for si, sname in enumerate(shapes):
+        prof = cfg["profiles"][sname]
+        name = job["name"] if len(shapes) == 1 else unique_name(f"{job['name']}_{sname}", outdir, ".glb")
+        out = os.path.join(outdir, name + ".glb")
+        set_stage(job, f"3D {sname}" + (f" ({si + 1}/{len(shapes)})" if len(shapes) > 1 else ""))
+        cmd = ["python", "/app/gen3d.py", out, "--code", prof.get("code", "hy3dshape"), "--model", prof["model"],
+               "--load-args", json.dumps(prof.get("load_args", {}))]
+        if kind == "views":
+            for v, f in job["inputs"].items(): cmd += ["--" + v, f]
+        else:
+            cmd += ["--image", job["inputs"]["image"]]
+        for k in ("steps", "octree", "guidance", "seed"):
+            v = p.get(k) if p.get(k) not in (None, "") else prof.get(k)
+            if v not in (None, ""): cmd += ["--" + k, str(v)]
+        t0 = time.time()
+        rc = run_logged(job, cmd, os.path.join(outdir, name + ".log"))
+        if job.get("cancel"): return
+        if rc != 0 or not os.path.exists(out):
+            failures.append(f"{sname} (exit {rc})"); continue
+        with lock:
+            job["outputs"].append({"type": "model", "path": out, "shape": sname, "seconds": round(time.time() - t0)})
+            save()
+        if p.get("texture"):
+            try: run_texturing(job, out, refs_for(job), p["texture"], p.get("tex_prompt", ""))
+            except RuntimeError as e: failures.append(str(e))
+    if failures:
+        raise RuntimeError("failed: " + "; ".join(failures))
+
+def refs_for(job):
+    """Reference images for texturing: the view set, or the single image as the front."""
+    if job["kind"] == "3dmv": return dict(job["inputs"])
+    if job["kind"] == "texture": return {k: v for k, v in job["inputs"].items() if k in VIEWS}
+    return {"front": job["inputs"]["image"]}
+
+def sd_edit_args(model):
+    """sd-cli flags for repainting with a t2i profile (re-read every time)."""
+    cfg = profiles()
+    prof = cfg["profiles"].get(model)
+    if not prof: raise ValueError(f"no '{model}' profile in profiles.json")
+    d = {**cfg.get("defaults", {}), **prof.get("defaults", {})}
+    args = []
+    for flag, f in {**prof["files"], **prof.get("edit_files", {})}.items(): args += [flag, f]
+    args += ["--steps", str(d.get("steps", 4)), "--cfg-scale", str(d.get("cfg", 1.0))]
+    if d.get("sampler"): args += ["--sampling-method", d["sampler"]]
+    return args + prof.get("args", [])
+
+def run_texturing(job, mesh, refs, methods, prompt):
+    base = os.path.splitext(mesh)[0]
+    folder, stem = os.path.split(base)
+    failures = []
+    m2t = config()["m2t"]["profiles"]
+    for i, m in enumerate(methods):
+        prof = m2t.get(m)
+        if not prof: failures.append(f"{m}: no such texture profile"); continue
+        if job.get("cancel"): return
+        out = os.path.join(folder, unique_name(f"{stem}_{m}", folder, ".glb") + ".glb")   # a repaint never overwrites
+        set_stage(job, f"texture {m} ({i + 1}/{len(methods)})")
+        with lock: job["progress"] = None
+        method = {"hunyuan-paint": "hunyuan"}.get(prof.get("method"), prof.get("method"))
+        cmd = ["python", "/app/texture3d.py", mesh, out, "--method", method, "--seed", str(random.randrange(2**31))]
+        for v, f in refs.items(): cmd += ["--" + v, f]
+        full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
+        if full_prompt: cmd += ["--prompt", full_prompt]
+        if method == "hunyuan": cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo")]
+        for k, flag in (("faces", "--faces"), ("size", "--size")):
+            if prof.get(k): cmd += [flag, str(prof[k])]
+        try:
+            if method == "repaint": cmd += ["--sd-args", json.dumps(sd_edit_args(prof.get("t2i", m)))]
+        except Exception as e:
+            failures.append(f"{m}: {e}"); continue
+        t0 = time.time()
+        rc = run_logged(job, cmd, os.path.splitext(out)[0] + ".log")
+        if job.get("cancel"): return
+        if rc == 0 and os.path.exists(out):
+            with lock:
+                job["outputs"].append({"type": "model", "path": out, "method": m, "seconds": round(time.time() - t0)})
+                save()
+        else:
+            failures.append(f"{m} (exit {rc})")
+    if failures:
+        raise RuntimeError("texturing failed: " + ", ".join(failures))
+
+def run_texture_job(job):
+    p = job["params"]
+    run_texturing(job, p["mesh"], refs_for(job), p["texture"], p.get("tex_prompt", ""))
+
+# ---------------------------------------------------------------- worker
+def set_stage(job, stage):
+    with lock:
+        job["stage"] = stage
+        save()
+
+def run_logged(job, cmd, logfile):
+    with open(logfile, "w") as lf:
+        lf.write(" ".join(cmd) + "\n\n"); lf.flush()
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                start_new_session=True)
+        current["proc"] = proc
+        buf = ""
+        while True:
+            ch = proc.stdout.read(1)
+            if not ch: break
+            if ch in "\r\n":
+                line = buf.strip(); buf = ""
+                if not line: continue
+                lf.write(line + "\n")
+                if line.startswith("@@"):
+                    try:
+                        info = json.loads(line[2:])
+                        set_stage(job, info.get("stage"))
+                    except ValueError:
+                        pass
+                    continue
+                m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
+                with lock:
+                    if m and m.re.pattern.startswith("(Sampling"):
+                        job["progress"] = int(m.group(2))
+                    elif m:
+                        job["progress"] = round(100 * int(m.group(1)) / max(1, int(m.group(2))))
+                    job["log"] = (job["log"] + [line[:300]])[-40:]
+            else:
+                buf += ch
+        rc = proc.wait()
+        current["proc"] = None
+        return rc
+
+def worker():
+    while True:
+        with lock:
+            job = next((j for j in state["jobs"] if j["status"] == "queued"), None)
+            if job:
+                job.update(status="running", started=now(), stage="starting", progress=None, error=None, log=[])
+                job.pop("cancel", None)
+                current["job"] = job
+                save()
+        if not job:
+            fan_set(None if state["fan"].get("auto_when_idle", True) else state["fan"]["percent"])
+            wake.wait(5); wake.clear()
+            continue
+        fan_set(state["fan"]["percent"])
+        log(f"start {job['kind']} '{job['name']}'")
+        try:
+            {"t2i": run_t2i, "texture": run_texture_job}.get(job["kind"], run_3d)(job)
+            status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
+        except Exception as e:
+            status, err = "failed", str(e)
+        with lock:
+            job.update(status=status, error=err, finished=now(), stage=None)
+            current["job"] = None
+            save()
+        log(f"{status} {job['kind']} '{job['name']}'" + (f": {err}" if err else ""))
+
+# ---------------------------------------------------------------- folder watcher
+def stable(paths, checks=3, gap=2.0):
+    """True when every file keeps the same size and mtime across several checks."""
+    def snap():
+        try: return [(os.path.getsize(p), os.path.getmtime(p)) for p in paths]
+        except OSError: return None
+    first = snap()
+    for _ in range(checks - 1):
+        time.sleep(gap)
+        if first is None or snap() != first: return False
+    return first is not None
+
+def take(paths, kind):
+    """Move input files out of the watched folder into this job's own folder."""
+    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+    moved = {}
+    for key, p in paths.items():
+        moved[key] = shutil.move(p, os.path.join(d, os.path.basename(p)))
+    return moved
+
+def scan_t2i():
+    files = sorted((os.path.join(T2I_IN, f) for f in os.listdir(T2I_IN) if f.lower().endswith(".txt")
+                    and os.path.isfile(os.path.join(T2I_IN, f))), key=os.path.getmtime)
+    for f in files:
+        if not stable([f]): continue
+        base = os.path.splitext(os.path.basename(f))[0]
+        try:
+            params = parse_prompt_file(open(f, encoding="utf-8").read())
+        except Exception as e:
+            os.makedirs(os.path.join(T2I_IN, "failed"), exist_ok=True)
+            shutil.move(f, os.path.join(T2I_IN, "failed", os.path.basename(f)))
+            open(os.path.join(T2I_IN, "failed", os.path.basename(f) + ".error.txt"), "w").write(str(e) + "\n")
+            log(f"rejected {f}: {e}"); continue
+        name = unique_name(safe_name(base), T2I_OUT)
+        os.makedirs(os.path.join(T2I_IN, "done"), exist_ok=True)
+        shutil.move(f, os.path.join(T2I_IN, "done", os.path.basename(f)))
+        add_job("t2i", name, params, source="folder")
+
+def view_of(fname):
+    m = re.fullmatch(r"(.+?)[_-](front|back|left|right)", os.path.splitext(fname)[0], re.I)
+    return (m.group(1), m.group(2).lower()) if m else (None, None)
+
+def scan_hy3d():
+    entries = [f for f in os.listdir(HY_IN) if f.lower().endswith(IMG_EXT) and os.path.isfile(os.path.join(HY_IN, f))]
+    entries.sort(key=lambda f: os.path.getmtime(os.path.join(HY_IN, f)))
+    seen = set()
+    for f in entries:
+        if f in seen: continue
+        base, view = view_of(f)
+        if view:
+            members = {view_of(g)[1]: os.path.join(HY_IN, g) for g in entries if view_of(g)[0] == base}
+            seen.update(os.path.basename(p) for p in members.values())
+            if "front" not in members or "back" not in members:
+                continue          # still arriving, or missing a required view: look again next pass
+            newest = max(os.path.getmtime(p) for p in members.values())
+            if time.time() - newest < SETTLE or not stable(list(members.values())):
+                continue
+            name = unique_name(safe_name(base), HY_OUT, ".glb")
+            add_job("3dmv", name, folder_params(), take(members, "3dmv"), source="folder")
+        else:
+            p = os.path.join(HY_IN, f)
+            if time.time() - os.path.getmtime(p) < 5 or not stable([p]): continue
+            name = unique_name(safe_name(os.path.splitext(f)[0]), HY_OUT, ".glb")
+            add_job("3d", name, folder_params(), take({"image": p}, "3d"), source="folder")
+
+def folder_params():
+    names = tex_names()
+    t = [m for m in state.get("folder_texture", config()["m2t"].get("default_folder", [])) if m in names]
+    return {"texture": t} if t else {}
+
+def watcher():
+    for d in (T2I_IN, HY_IN): os.makedirs(d, exist_ok=True)
+    while True:
+        for fn in (scan_t2i, scan_hy3d):
+            try: fn()
+            except Exception as e: log(f"watcher error in {fn.__name__}: {e}")
+        time.sleep(POLL)
+
+# ---------------------------------------------------------------- API
+app = FastAPI()
+
+class T2IReq(BaseModel):
+    prompt: str
+    name: str = ""
+    models: list[str] = []
+    count: int = 1
+    seed: int = -1
+    width: int = 1024
+    height: int = 1024
+    steps: int | None = None
+    cfg: float | None = None
+    front: bool = False
+    then3d: bool = False
+    shape: list[str] = []
+    steps3d: int | None = None
+    texture: list[str] = []
+    tex_prompt: str = ""
+
+class Reorder(BaseModel):
+    ids: list[str]
+
+class Fan(BaseModel):
+    percent: int
+    auto_when_idle: bool = True
+
+class Send3D(BaseModel):
+    path: str
+    shape: list[str] = []
+    steps: int | None = None
+    front: bool = False
+    texture: list[str] = []
+    tex_prompt: str = ""
+
+class TexReq(BaseModel):
+    path: str
+    texture: list[str]
+    tex_prompt: str = ""
+    front: bool = False
+
+class FolderTex(BaseModel):
+    texture: list[str]
+
+def tex_params(methods, prompt=""):
+    m = [x.strip() for x in methods if x and x.strip()]
+    bad = [x for x in m if x not in tex_names()]
+    if bad: raise HTTPException(400, f"unknown texture method(s): {', '.join(bad)}")
+    return ({"texture": m} | ({"tex_prompt": prompt.strip()} if prompt.strip() else {})) if m else {}
+
+def find(jid):
+    j = next((j for j in state["jobs"] if j["id"] == jid), None)
+    if not j: raise HTTPException(404, "no such job")
+    return j
+
+def inside(path, roots):
+    rp = os.path.realpath(path)
+    return any(rp == r or rp.startswith(r + "/") for r in map(os.path.realpath, roots))
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return open("/app/static/index.html").read()
+
+@app.get("/api/state")
+def api_state():
+    with lock:
+        cfg, tex, shapes, err = {}, {}, {}, None
+        defaults, dshape = [], {}
+        try:
+            c = config()
+            cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items()}
+            defaults = c["t2i"].get("default_models", list(cfg))
+            tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items()}
+            shapes = {k: {"description": v.get("description", ""), "input": v.get("input", "single")}
+                      for k, v in c["i2m"]["profiles"].items()}
+            dshape = {"single": c["i2m"].get("default_single", []), "views": c["i2m"].get("default_views", [])}
+        except Exception as e:
+            err = f"config.json: {e}"
+        return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
+                "default_models": defaults, "folder_texture": state.get("folder_texture", []),
+                "tex_methods": tex, "shapes": shapes, "default_shapes": dshape, "config_error": err}
+
+@app.post("/api/t2i")
+def api_t2i(r: T2IReq):
+    if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "count": max(1, min(16, r.count)),
+              "seed": r.seed, "width": r.width, "height": r.height}
+    if r.steps: params["steps"] = r.steps
+    if r.cfg: params["cfg"] = r.cfg
+    if r.then3d or r.texture or r.shape:
+        try: check_shapes(r.shape, "single")
+        except ValueError as e: raise HTTPException(400, str(e))
+        params["then3d"] = ({"steps": r.steps3d} if r.steps3d else {}) | tex_params(r.texture, r.tex_prompt) \
+            | ({"shape": r.shape} if r.shape else {})
+    base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
+    return add_job("t2i", unique_name(base, T2I_OUT), params, front=r.front)
+
+@app.post("/api/3d")
+async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
+                 steps: str = Form(""), front: str = Form(""), texture: str = Form(""), tex_prompt: str = Form(""),
+                 shape: str = Form("")):
+    """One file = single image. Several = a view set; `views` lists the view for each file in order
+    (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
+    vlist = [v.strip().lower() for v in views.split(",")] if views else []
+    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+    saved = []
+    for i, f in enumerate(files):
+        fn = safe_name(f.filename or f"image{i}.png", f"image{i}.png")
+        p = os.path.join(d, fn)
+        with open(p, "wb") as o: shutil.copyfileobj(f.file, o)
+        saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
+    params = {"steps": int(steps)} if steps.strip() else {}
+    params.update(tex_params(texture.split(","), tex_prompt))
+    shapes = [x.strip() for x in shape.split(",") if x.strip()]
+    if shapes:
+        try: check_shapes(shapes, "single" if len(saved) == 1 and not saved[0][0] else "views")
+        except ValueError as e: raise HTTPException(400, str(e))
+        params["shape"] = shapes
+    if len(saved) == 1 and not saved[0][0]:
+        base = safe_name(name or os.path.splitext(saved[0][2])[0])
+        return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": saved[0][1]}, front=front == "1")
+    inputs = {}
+    for v, p, fn in saved:
+        if v not in VIEWS: raise HTTPException(400, f"{fn}: can't tell which view this is")
+        if v in inputs: raise HTTPException(400, f"two images for the {v} view")
+        inputs[v] = p
+    if "front" not in inputs or "back" not in inputs:
+        raise HTTPException(400, "a view set needs at least a front and a back image")
+    base = safe_name(name or view_of(saved[0][2])[0] or "views")
+    return add_job("3dmv", unique_name(base, HY_OUT, ".glb"), params, inputs, front=front == "1")
+
+def image_to_3d(path, params, front=False, source="ui", after=None):
+    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+    p = shutil.copy(path, d)
+    base = safe_name(os.path.splitext(os.path.basename(path))[0])
+    return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": p}, source=source, front=front, after=after)
+
+@app.post("/api/send3d")
+def api_send3d(r: Send3D):
+    if not inside(r.path, [T2I_OUT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
+    params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt)
+    if r.shape:
+        try: params["shape"] = check_shapes(r.shape, "single")
+        except ValueError as e: raise HTTPException(400, str(e))
+    return image_to_3d(r.path, params, front=r.front)
+
+@app.post("/api/texture")
+def api_texture(r: TexReq):
+    """Texture (or repaint) a model with the reference images of the job that made it. A textured
+    model is repainted from its untextured base mesh, so textures never stack; the result is a new
+    file next to the old one."""
+    if not inside(r.path, [HY_OUT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    params = tex_params(r.texture, r.tex_prompt)
+    if not params: raise HTTPException(400, "pick at least one texture method")
+    with lock:
+        src = next((j for j in state["jobs"] if any(o["path"] == r.path for o in j["outputs"])), None)
+    if not src: raise HTTPException(400, "can't find the job that made this model (its reference images are needed)")
+    refs = refs_for(src)
+    if not all(os.path.exists(f) for f in refs.values()): raise HTTPException(400, "the reference images are gone")
+    entry = next(o for o in src["outputs"] if o["path"] == r.path)
+    mesh = r.path
+    if entry.get("method"):                      # textured: go back to the bare mesh it was made from
+        mesh = src["params"].get("mesh") or next((o["path"] for o in src["outputs"]
+                                                  if o.get("type") == "model" and not o.get("method")), None)
+        if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
+    params["mesh"] = mesh
+    base = os.path.splitext(os.path.basename(mesh))[0]
+    return add_job("texture", base, params, refs, front=r.front)
+
+@app.post("/api/folder-texture")
+def api_folder_texture(r: FolderTex):
+    with lock:
+        names = tex_names()
+        state["folder_texture"] = [m for m in r.texture if m in names]; save()
+    return {"folder_texture": state["folder_texture"]}
+
+@app.post("/api/reorder")
+def api_reorder(r: Reorder):
+    with lock:
+        byid = {j["id"]: j for j in state["jobs"]}
+        queued = [byid[i] for i in r.ids if i in byid and byid[i]["status"] == "queued"]
+        rest = [j for j in state["jobs"] if j not in queued]
+        # running/finished jobs keep their places; queued ones take the new order
+        state["jobs"] = [j for j in rest if j["status"] != "queued"] + queued + [j for j in rest if j["status"] == "queued"]
+        save()
+    return {"ok": True}
+
+@app.post("/api/jobs/{jid}/cancel")
+def api_cancel(jid: str):
+    with lock:
+        j = find(jid)
+        if j["status"] == "queued":
+            j["status"] = "cancelled"
+        elif j["status"] == "running":
+            j["cancel"] = True
+            if current["proc"]:
+                os.killpg(current["proc"].pid, signal.SIGTERM)
+        save()
+    return {"ok": True}
+
+@app.post("/api/jobs/{jid}/retry")
+def api_retry(jid: str):
+    with lock:
+        j = find(jid)
+        if j["status"] in ("failed", "cancelled"):
+            state["jobs"].remove(j)
+            j.update(status="queued", error=None, stage=None, outputs=[], log=[])
+            state["jobs"].append(j); save()
+    wake.set()
+    return {"ok": True}
+
+@app.post("/api/jobs/{jid}/remove")
+def api_remove(jid: str):
+    with lock:
+        j = find(jid)
+        if j["status"] == "running": raise HTTPException(400, "cancel it first")
+        state["jobs"].remove(j); save()
+    return {"ok": True}
+
+@app.post("/api/clear-finished")
+def api_clear():
+    with lock:
+        state["jobs"] = [j for j in state["jobs"] if j["status"] in ("queued", "running")]; save()
+    return {"ok": True}
+
+@app.post("/api/fan")
+def api_fan(f: Fan):
+    with lock:
+        state["fan"] = {"percent": max(0, min(100, f.percent)), "auto_when_idle": f.auto_when_idle}; save()
+    fan_set(state["fan"]["percent"] if current["job"] or not f.auto_when_idle else None)
+    return state["fan"]
+
+@app.get("/api/meta")
+def api_meta(path: str):
+    if not inside(path, [T2I_OUT]): raise HTTPException(400)
+    m = os.path.splitext(path)[0] + ".json"
+    return json.load(open(m)) if os.path.exists(m) else {}
+
+@app.get("/file")
+def api_file(path: str):
+    if not inside(path, [T2I_OUT, HY_OUT, os.path.join(DATA, "inputs")]) or not os.path.isfile(path):
+        raise HTTPException(404)
+    return FileResponse(path, filename=os.path.basename(path) if path.endswith(".glb") else None)
+
+if __name__ == "__main__":
+    import uvicorn
+    os.makedirs(os.path.join(DATA, "inputs"), exist_ok=True)
+    load(); save()
+    try: config()
+    except Exception as e: log(f"config problem: {e}")
+    log(f"GPU: {gpu.name} ({gpu.family}), fan control {'on' if gpu.fan_controllable else 'not available'}")
+    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=watcher, daemon=True).start()
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8190")), log_level="warning")
