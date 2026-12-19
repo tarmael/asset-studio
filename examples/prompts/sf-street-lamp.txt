@@ -1,0 +1,11 @@
+models: klein, qwen
+count: 1
+seed: 777
+size: 832x1216
+shape3d: triposg
+texture: project
+height3d: 4.0
+---
+Stylised dystopian sci-fi game asset with a hand-painted look: grimy dark gunmetal and rusted iron with riveted plates, worn dark wood, yellow-and-black hazard stripes, glowing violet and cyan neon accents and warm amber lamps, chunky readable shapes.
+A tall wrought-iron street lamp post with a hexagonal amber lantern, a curled bracket, pipes and cables wrapped around the pole and a small violet neon strip near the base.
+A single isolated object, centred, whole object visible including its base, three-quarter view from slightly above, plain white background, soft even studio lighting, no cast shadow, no fog or smoke, no other objects.

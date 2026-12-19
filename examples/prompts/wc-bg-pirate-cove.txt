@@ -1,0 +1,8 @@
+models: klein
+count: 4
+seed: -1
+size: 1344x768
+---
+Soft storybook watercolour illustration with delicate brown ink outlines, gentle washes and visible paper texture, warm spring daylight, pastel palette of fresh yellow-green, sky blue, rose pink, lavender and buttery yellow, with wildflowers, daisies and rounded mossy grey stones.
+A wide game background with an empty open lawn of soft grass in the centre and foreground left clear for play, framed by trees and flowers at the edges.
+Scene: a sunny seaside meadow above a little pirate cove, a small wooden jetty and a striped lighthouse in the distance.

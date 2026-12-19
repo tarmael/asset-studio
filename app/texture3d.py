@@ -366,7 +366,7 @@ side_words = {"front": "front view", "back": "back view, seen from behind", "lef
               "right": "side view of its right side"}
 views = {}
 for i, v in enumerate(("front", "back", "left", "right")):
-    progress(f"painting {v}", n=i + 1, of=4)
+    progress(f"painting {v} view", n=i + 1, of=4)
     render = os.path.join(work, f"{v}_render.png"); clay_view(v).save(render)
     refs = [ref, render]
     if v in extra_refs: refs.append(extra_refs[v])

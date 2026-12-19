@@ -38,6 +38,7 @@ button.go,.btn{background:var(--acc);color:#1b1407;border:0;border-radius:7px;pa
 .btn.s{background:var(--panel2);color:var(--text);font-weight:500;padding:5px 9px;font-size:12px;border:1px solid var(--line)}
 .btn.s:hover{border-color:var(--acc)}
 button.go{width:100%;margin-top:14px}
+#adjcancel{width:100%;margin-top:8px}
 .inline{display:flex;align-items:center;gap:6px;margin-top:10px;color:var(--dim);font-size:13px}
 .drop{border:2px dashed var(--line);border-radius:9px;padding:18px;text-align:center;color:var(--dim);cursor:pointer;transition:.15s;position:relative;min-height:90px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;background-size:contain;background-repeat:no-repeat;background-position:center}
 .drop.over{border-color:var(--acc);color:var(--text)}
@@ -151,6 +152,7 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
     </div>
     <label class="inline"><input type="checkbox" id="t2ifront"> Put at the top of the queue</label>
     <button class="go" id="t2igo">Add to queue</button>
+    <button class="btn s" id="adjcancel" hidden title="Discard the adjusted prompt and put back what was in the form before">Cancel adjust</button>
   </div>
 
   <div id="tab-mat" hidden>
@@ -329,7 +331,7 @@ const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map
 function describe(j) {
   if (j.kind === "t2i") return esc(j.params.prompt);
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
-  if (j.kind === "texture") return esc(j.params.mesh.split("/").pop()) + tex;
+  if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split("/").pop()) + " with " + esc(j.params.texture.join(", "));
   if (j.kind === "3dmv") return "views: " + Object.keys(j.inputs).join(", ") + tex;
   return esc((j.inputs.image || "").split("/").pop()) + tex;
 }
@@ -354,7 +356,7 @@ function renderQueue() {
         ${!run ? `<button class="btn s" data-act="remove" title="Remove from the list">✕</button>` : ""}
       </span>
       <span class="d">${statusText(j)}</span>
-      ${run ? `<div class="bar"><i style="width:${j.progress ?? 3}%"></i></div>` : ""}
+      ${run ? `<div class="bar"><i style="width:${Math.max(3, j.overall ?? 0)}%"></i></div>` : ""}
       ${run || j.status === "failed" ? `<details class="log"><summary>log</summary><pre>${esc((j.log || []).slice(-15).join("\n"))}</pre></details>` : ""}
     </div>`;
   }).join("") : `<div class="empty">Nothing queued.</div>`;
@@ -386,7 +388,7 @@ function renderQueue() {
 const openLogs = new Set();
 let lastQueueSig = "";
 function statusText(j) {
-  const st = j.status === "running" ? (j.stage || "running") + (j.progress != null ? ` · ${j.progress}%` : "") :
+  const st = j.status === "running" ? (j.stage || "running") + (j.steps_total > 1 ? ` · step ${Math.min(j.step_i || 1, j.steps_total)} of ${j.steps_total}` : "") + (j.overall != null ? ` · ${j.overall}% overall` : "") :
     j.status === "done" ? `done${j.outputs.length ? " · " + j.outputs.map(o => o.seconds + "s").join(", ") : ""}` : j.status;
   return `${esc(st)} · ${j.error ? esc(j.error) : describe(j)}`;
 }
@@ -395,7 +397,7 @@ function patchQueue(shown) {
     const el = $(`#queue .job[data-id="${j.id}"]`); if (!el) return;
     const d = el.querySelector(".d"), html = statusText(j);
     if (d.innerHTML !== html) d.innerHTML = html;
-    const bar = el.querySelector(".bar i"); if (bar) bar.style.width = (j.progress ?? 3) + "%";
+    const bar = el.querySelector(".bar i"); if (bar) bar.style.width = Math.max(3, j.overall ?? 0) + "%";
     const pre = el.querySelector("pre"), txt = (j.log || []).slice(-15).join("\n");
     if (pre && pre.textContent !== txt) pre.textContent = txt;
   });
@@ -448,6 +450,9 @@ function renderResults() {
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
     showTab("t2i");
+    if (!adjustSaved) adjustSaved = {prompt: $("#prompt").value, name: $("#name").value, seed: $("#seed").value,
+      size: $("#size").value, models: $$("#models input").map(c => c.checked)};
+    $("#adjcancel").hidden = false;
     $("#prompt").value = m.prompt || ""; $("#name").value = m.name || "";
     $("#seed").value = m.seed ?? -1; $("#size").value = `${m.width}x${m.height}`;
     $$("#models input").forEach(c => c.checked = c.value === m.model);
@@ -455,6 +460,16 @@ function renderResults() {
     toast("Prompt loaded with the same seed and model: edit it and add to queue");
   });
 }
+let adjustSaved = null;   // the form as it was before "Adjust prompt", for Cancel
+function endAdjust(restore) {
+  const f = adjustSaved;
+  if (restore && f) {
+    $("#prompt").value = f.prompt; $("#name").value = f.name; $("#seed").value = f.seed; $("#size").value = f.size;
+    $$("#models input").forEach((c, i) => c.checked = f.models[i] ?? c.checked);
+  }
+  adjustSaved = null; $("#adjcancel").hidden = true;
+}
+$("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form restored") };
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
@@ -525,6 +540,7 @@ $("#t2igo").onclick = async () => {
       shape: $("#then3d").checked ? shapePicks("pipe") : [],
       steps3d: +$("#pipesteps").value || null, tex_prompt: $("#pipenotes").value,
       faces3d: $("#pipefaces").value, height3d: $("#pipeheight").value});
+    endAdjust(false);
     toast(`Queued: ${j.name}` + ($("#turnaround").checked ? " (turnaround → 3D)" : $("#then3d").checked ? " → 3D" + (picks("pipe").length ? " → texture" : "") : "")); refresh();
   } catch (e) { toast(e.message) }
 };

@@ -561,9 +561,52 @@ def finish_project(job, status, err):
         save()
 
 # ---------------------------------------------------------------- worker
+def plan_steps(job):
+    """How many set_stage() steps the job will take, for a whole-job progress bar. An estimate: if the
+    job takes more steps, the total grows to match."""
+    p, k = job["params"], job["kind"]
+    try:
+        if k == "t2i":
+            n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
+            return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
+        if k == "material": return 2 * max(1, len(p.get("models") or [1]))
+        t = len(p.get("texture") or [])
+        if k == "texture": return 2 * t or 1                  # each method, then finishing each result
+        faces = p["faces"] if p.get("faces") is not None else finish_cfg().get("faces") or 0
+        shapes = max(1, len(p.get("shape") or []))
+        return shapes * (1 + (1 if faces else 0) + t) + shapes * (1 + t)   # make, reduce, texture; finish each model
+    except Exception:
+        return 1
+
+def update_overall(job):
+    """Whole-job percentage (call with the lock held): finished steps, plus the share of the current
+    step done, from its sub-step count and the current percentage."""
+    n, i = max(1, job.get("steps_total") or 1), job.get("step_i") or 0
+    if i < 1: job["overall"] = 0; return
+    sub_i, sub_n, pct = job.get("sub_i"), job.get("sub_n"), (job.get("progress") or 0) / 100
+    frac = (sub_i - 1 + pct) / sub_n if sub_i and sub_n else pct
+    job["overall"] = min(99, round(100 * (i - 1 + min(1, frac)) / n))
+
 def set_stage(job, stage):
+    """The job's current step (e.g. "texture klein (1/2)"). A helper script's own stages are shown under it."""
     with lock:
-        job["stage"] = stage
+        job["step"] = job["stage"] = stage
+        job["step_i"] = (job.get("step_i") or 0) + 1
+        job["steps_total"] = max(job.get("steps_total") or 1, job["step_i"])
+        job["progress"] = job["sub_i"] = job["sub_n"] = None
+        update_overall(job)
+        save()
+
+def set_substage(job, info):
+    sub = info.get("stage")
+    if not sub or sub == "done": return
+    if info.get("n") and info.get("of"): sub += f" ({info['n']}/{info['of']})"
+    with lock:
+        step = job.get("step")
+        job["stage"] = f"{step} › {sub}" if step else sub
+        job["progress"] = None      # the previous sub-step's percentage no longer applies
+        job["sub_i"], job["sub_n"] = info.get("n"), info.get("of")
+        update_overall(job)
         save()
 
 def run_logged(job, cmd, logfile):
@@ -582,8 +625,7 @@ def run_logged(job, cmd, logfile):
                 lf.write(line + "\n")
                 if line.startswith("@@"):
                     try:
-                        info = json.loads(line[2:])
-                        set_stage(job, info.get("stage"))
+                        set_substage(job, json.loads(line[2:]))
                     except ValueError:
                         pass
                     continue
@@ -593,6 +635,7 @@ def run_logged(job, cmd, logfile):
                         job["progress"] = int(m.group(2))
                     elif m:
                         job["progress"] = round(100 * int(m.group(1)) / max(1, int(m.group(2))))
+                    if m: update_overall(job)
                     job["log"] = (job["log"] + [line[:300]])[-40:]
             else:
                 buf += ch
@@ -605,7 +648,8 @@ def worker():
         with lock:
             job = next((j for j in state["jobs"] if j["status"] == "queued"), None)
             if job:
-                job.update(status="running", started=now(), stage="starting", progress=None, error=None, log=[])
+                job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
+                           steps_total=plan_steps(job), error=None, log=[])
                 job.pop("cancel", None)
                 current["job"] = job
                 save()

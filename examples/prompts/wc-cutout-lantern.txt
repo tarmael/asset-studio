@@ -1,0 +1,8 @@
+models: klein, qwen
+count: 2
+seed: 4242
+size: 832x1216
+---
+Soft storybook watercolour illustration with delicate brown ink outlines and gentle washes, pastel palette of fresh yellow-green, sky blue, rose pink, lavender and buttery yellow.
+A small brass fairy lantern with a glowing warm candle inside and a little ring handle on top.
+Only the object itself, isolated and centred on a pure flat white background, filling most of the frame, with a clean continuous brown ink outline around the whole shape. No ground, no grass, no flowers, no rocks, no colour wash or splash behind it, no shadow, no border, no paper texture.

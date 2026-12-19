@@ -1,0 +1,11 @@
+models: klein, qwen
+count: 1
+seed: 777
+size: 1024x1024
+shape3d: triposg
+texture: project
+height3d: 5.0
+---
+Stylised dystopian sci-fi game asset with a hand-painted look: grimy dark gunmetal and rusted iron with riveted plates, worn dark wood, yellow-and-black hazard stripes, glowing violet and cyan neon accents and warm amber lamps, chunky readable shapes.
+A massive industrial robotic loading arm on a bolted square base, thick hydraulic pistons, cable bundles, round joints with cyan glowing rings.
+A single isolated object, centred, whole object visible including its base, three-quarter view from slightly above, plain white background, soft even studio lighting, no cast shadow, no fog or smoke, no other objects.
