@@ -116,7 +116,7 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 <main>
 <section>
   <h2>New job</h2>
-  <div class="tabs"><button data-tab="t2i" class="on">Text → image</button><button data-tab="i3d">Image → 3D</button></div>
+  <div class="tabs"><button data-tab="t2i" class="on">Text → image</button><button data-tab="i3d">Image → 3D</button><button data-tab="mat">Material</button></div>
 
   <div id="tab-t2i">
     <label for="prompt">Prompt</label>
@@ -134,6 +134,7 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
     </div>
     <div class="hint">Seed −1 = random. Keep a seed to tweak a prompt while keeping the composition.</div>
     <div class="stage3d">
+      <label class="inline" title="Draws a front view from your prompt, then a side and a back view of the same character using the front as a reference, then builds one model from all three (view-set 3D, textured with Project unless you tick others)."><input type="checkbox" id="turnaround"> <b>Turnaround</b>: front + side + back views → one view-set 3D model per image model</label>
       <label class="inline"><input type="checkbox" id="then3d"> <b>Auto generate 3D model</b> from each image</label>
       <label>3D model <span class="hint" style="display:inline">(tick several to compare; each makes its own model)</span></label>
       <div class="checks shapechecks" data-group="pipe" data-kind="single"></div>
@@ -142,11 +143,31 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
       <div class="row">
         <div><label for="pipesteps">3D steps (optional)</label><input type="number" id="pipesteps" placeholder="default" min="1" max="100"></div>
         <div><label for="pipenotes">Texture notes (klein/qwen)</label><input type="text" id="pipenotes" placeholder="optional"></div>
+        <div><label for="pipefaces">Faces</label><input type="number" class="facesIn" id="pipefaces" min="0" step="1000" title="Reduce the shape to this many faces before texturing; the full detail is baked into a normal map. 0 = keep every face."></div>
+        <div><label for="pipeheight">Height (m)</label><input type="number" class="heightIn" id="pipeheight" min="0" step="0.1" title="Scale the model to this many metres tall. Blank = keep the generator size. The origin always goes to the centre of the base."></div>
       </div>
       <div class="hint" id="pipesum"></div>
     </div>
     <label class="inline"><input type="checkbox" id="t2ifront"> Put at the top of the queue</label>
     <button class="go" id="t2igo">Add to queue</button>
+  </div>
+
+  <div id="tab-mat" hidden>
+    <label for="matprompt">Material</label>
+    <textarea id="matprompt" placeholder="Mossy cobblestone path, rounded grey stones with moss in the gaps, hand-painted game style."></textarea>
+    <div class="hint">Makes a seamless tiling colour texture, then height, normal, roughness and ambient-occlusion maps from it, plus a 2&times;2 tile check and a preview panel in the 3D viewer. "Seamless tileable texture, top-down, even lighting..." is added for you (config.json → material).</div>
+    <label>Models</label>
+    <div class="checks" id="matmodels"></div>
+    <div class="row">
+      <div><label for="matname">Name (optional)</label><input type="text" id="matname" placeholder="from the prompt"></div>
+      <div><label for="matsize">Size</label><select id="matsize"><option>1024x1024</option><option>768x768</option><option>512x512</option></select></div>
+    </div>
+    <div class="row">
+      <div><label for="matseed">Seed</label><input type="number" id="matseed" value="-1"></div>
+      <div><label for="matstrength">Normal strength</label><input type="number" id="matstrength" min="0.5" max="20" step="0.5" placeholder="4"></div>
+    </div>
+    <label class="inline"><input type="checkbox" id="matfront"> Put at the top of the queue</label>
+    <button class="go" id="matgo">Add to queue</button>
   </div>
 
   <div id="tab-i3d" hidden>
@@ -170,6 +191,8 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
       <div><label for="name3d">Name (optional)</label><input type="text" id="name3d" placeholder="from the file name"></div>
       <div><label for="steps3d">Steps (optional)</label><input type="number" id="steps3d" placeholder="default" min="1" max="100"></div>
       <div><label for="seed3d">Seed (optional)</label><input type="number" id="seed3d" placeholder="1234" min="0" title="Same images + same seed = same shape. Change it for a different shape."></div>
+      <div><label for="faces3d">Faces</label><input type="number" class="facesIn" id="faces3d" min="0" step="1000" title="Reduce the shape to this many faces before texturing; the full detail is baked into a normal map. 0 = keep every face."></div>
+      <div><label for="height3d">Height (m)</label><input type="number" class="heightIn" id="height3d" min="0" step="0.1" title="Scale the model to this many metres tall. Blank = keep the generator size. The origin always goes to the centre of the base."></div>
     </div>
     <div class="stage3d">
       <label>3D model <span class="hint" style="display:inline">(tick several to compare)</span></label>
@@ -224,7 +247,7 @@ function tabs(attr, show) {
     show(b.dataset[attr]);
   });
 }
-tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t !== "i3d" });
+tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t !== "i3d"; $("#tab-mat").hidden = t !== "mat" });
 let mode = "single";
 tabs("mode", m => { mode = m; $("#mode-single").hidden = m !== "single"; $("#mode-views").hidden = m !== "views";
   const el = $('.shapechecks[data-group="job"]'); el.dataset.kind = m; if (S.shapes) shapeBoxes(el) });
@@ -236,6 +259,9 @@ function showTab(t) { $(`[data-tab="${t}"]`).click() }
 let S = {jobs: [], profiles: {}}, modelsBuilt = false, dragId = null;
 async function refresh() {
   try { S = await api("api/state") } catch { return }
+  const fin = S.finish || {};
+  $$(".facesIn").forEach(el => el.placeholder = fin.faces ? fin.faces : "keep all");
+  $$(".heightIn").forEach(el => el.placeholder = fin.height ? fin.height : "keep size");
   const g = S.gpu || {};
   $("#busy").textContent = g.busy != null ? g.busy + "%" : (g.family === "none" ? "none" : "–");
   $("#gpuname").title = `${g.name || ""} (${g.family || "?"})`;
@@ -254,6 +280,8 @@ async function refresh() {
   if (!modelsBuilt && Object.keys(S.profiles).length) {
     $("#models").innerHTML = Object.entries(S.profiles).map(([k, d]) =>
       `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${S.default_models.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
+    $("#matmodels").innerHTML = Object.entries(S.profiles).map(([k, d], i) =>
+      `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${i === 0 ? "checked" : ""}> ${k}</label>`).join("");
     modelsBuilt = true;
   }
   buildTex();
@@ -397,7 +425,8 @@ function renderResults() {
   $$("button[data-zoom3d]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.zoom3d)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
   $$("[data-send]").forEach(b => b.onclick = async () => {
     const sh = JSON.parse(localStorage[shapeKey("job", "single")] || "null") || (S.default_shapes || {}).single || [];
-    try { const j = await api("api/send3d", {path: b.dataset.send, shape: sh, texture: picks("job"), tex_prompt: $("#texprompt3d").value});
+    try { const j = await api("api/send3d", {path: b.dataset.send, shape: sh, texture: picks("job"), tex_prompt: $("#texprompt3d").value,
+      faces: $("#faces3d").value, height: $("#height3d").value});
       toast(`Queued 3D: ${j.name}` + (picks("job").length ? ` (texture: ${picks("job").join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
   });
   $$("[data-tex]").forEach(b => b.onclick = () => {
@@ -450,8 +479,13 @@ $("#modal").onclick = e => { if (e.target.id === "modal") { e.target.classList.r
 // ---------- new t2i
 function pipeSum() {
   const el = $("#pipesum"); if (!el) return;
+  const nm = $$("#models input:checked").length, tex = picks("pipe").length;
+  if ($("#turnaround").checked) {
+    el.textContent = `${nm * 3} images (front, side, back) → ${nm} view-set model${nm == 1 ? "" : "s"}` +
+      ` → ${nm * Math.max(1, tex)} textured .glb file${nm * Math.max(1, tex) == 1 ? "" : "s"}` + (tex ? "" : " (Project)");
+    return }
   if (!$("#then3d").checked) { el.textContent = "Images only."; return }
-  const imgs = $$("#models input:checked").length * (+$("#count").value || 1), tex = picks("pipe").length;
+  const imgs = nm * (+$("#count").value || 1);
   const mods = imgs * Math.max(1, shapePicks("pipe").length);
   el.textContent = `${imgs} image${imgs == 1 ? "" : "s"} → ${mods} model${mods == 1 ? "" : "s"}` +
     (tex ? ` → ${mods * tex} textured .glb file${mods * tex == 1 ? "" : "s"}` : " (untextured)");
@@ -462,6 +496,18 @@ $("#then3d").onchange = () => {
   if (!$("#then3d").checked) { $$('.texchecks[data-group="pipe"] input').forEach(c => c.checked = false); localStorage.texPipe = JSON.stringify([]) }
   pipeSum() };
 $("#count").oninput = pipeSum; $("#models").onchange = pipeSum;
+$("#turnaround").checked = localStorage.turnaround === "1";
+$("#turnaround").onchange = () => { localStorage.turnaround = $("#turnaround").checked ? "1" : "0"; pipeSum() };
+$("#matgo").onclick = async () => {
+  const [w, h] = $("#matsize").value.split("x").map(Number);
+  const models = $$("#matmodels input:checked").map(c => c.value);
+  if (!models.length) return toast("Pick at least one model");
+  try {
+    const j = await api("api/material", {prompt: $("#matprompt").value, name: $("#matname").value, models,
+      seed: +$("#matseed").value, width: w, height: h, normal_strength: +$("#matstrength").value || null, front: $("#matfront").checked});
+    toast(`Queued material: ${j.name}`); refresh();
+  } catch (e) { toast(e.message) }
+};
 $("#t2igo").onclick = async () => {
   const [w, h] = $("#size").value.split("x").map(Number);
   const models = $$("#models input:checked").map(c => c.value);
@@ -469,10 +515,12 @@ $("#t2igo").onclick = async () => {
   try {
     const j = await api("api/t2i", {prompt: $("#prompt").value, name: $("#name").value, models,
       count: +$("#count").value || 1, seed: +$("#seed").value, width: w, height: h, front: $("#t2ifront").checked,
-      then3d: $("#then3d").checked, texture: $("#then3d").checked ? picks("pipe") : [],
+      turnaround: $("#turnaround").checked,
+      then3d: $("#then3d").checked, texture: ($("#then3d").checked || $("#turnaround").checked) ? picks("pipe") : [],
       shape: $("#then3d").checked ? shapePicks("pipe") : [],
-      steps3d: +$("#pipesteps").value || null, tex_prompt: $("#pipenotes").value});
-    toast(`Queued: ${j.name}` + ($("#then3d").checked ? " → 3D" + (picks("pipe").length ? " → texture" : "") : "")); refresh();
+      steps3d: +$("#pipesteps").value || null, tex_prompt: $("#pipenotes").value,
+      faces3d: $("#pipefaces").value, height3d: $("#pipeheight").value});
+    toast(`Queued: ${j.name}` + ($("#turnaround").checked ? " (turnaround → 3D)" : $("#then3d").checked ? " → 3D" + (picks("pipe").length ? " → texture" : "") : "")); refresh();
   } catch (e) { toast(e.message) }
 };
 
@@ -519,6 +567,7 @@ $("#i3dgo").onclick = async () => {
     fd.append("views", vs.join(","));
   }
   fd.append("name", $("#name3d").value); fd.append("steps", $("#steps3d").value); fd.append("seed", $("#seed3d").value);
+  fd.append("faces", $("#faces3d").value); fd.append("height", $("#height3d").value);
   fd.append("front", $("#i3dfront").checked ? "1" : "");
   fd.append("texture", picks("job").join(",")); fd.append("tex_prompt", $("#texprompt3d").value);
   fd.append("shape", shapePicks("job").join(","));

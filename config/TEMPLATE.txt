@@ -18,6 +18,18 @@
 #           Implies to3d. Each makes its own .glb.
 # texture_notes: extra words for the klein/qwen repaint, e.g. weathered leather, bright colours.
 # steps3d:  Hunyuan3D-2.1 steps (default 30; 10 is faster and usually fine).
+# faces3d:  reduce each model to this many faces before texturing (default from config.json's finish
+#           section, 20000). The full detail is baked into a normal map. 0 = keep every face.
+# height3d: scale each model to this many metres tall. Leave out to keep the generator's size.
+#           The origin always goes to the centre of the base; front is +Z, up is +Y.
+#
+# Turnaround (optional): draw a front view, then a side and back view of the same character
+# (using the front as a reference), and build ONE model from all three (view-set 3D).
+# turnaround: yes   (texture: defaults to project; count is ignored)
+#
+# Material (optional): a seamless tiling texture plus height/normal/roughness/AO maps.
+# The file goes to asset-studio/material/ instead. Use models: to pick the image model.
+# material: yes
 
 models: klein, qwen
 count: 1
@@ -32,6 +44,9 @@ size: 1024x1024
 # texture: project, hunyuan
 # texture_notes: weathered leather
 # steps3d: 10
+# faces3d: 20000
+# height3d: 1.2
+# turnaround: yes
 ---
 A full-body fantasy game character concept: a stocky kobold scout with a
 short spear and leather armour, three-quarter view, neutral standing pose,

@@ -55,7 +55,7 @@ and seed.
 
 `default_models` sets which boxes start ticked.
 
-## i2m: image → 3D (Hunyuan3D)
+## i2m: image → 3D (Hunyuan3D, TripoSG)
 
 ```json
 "hy21": {"input": "single", "code": "hy3dshape", "model": "Hunyuan3D-2.1", "load_args": {},
@@ -63,13 +63,24 @@ and seed.
 ```
 
 - `input`: `single` (one image) or `views` (front + back, optional left/right).
-- `code`: `hy3dshape` for Hunyuan3D-2.1, `hy3dgen` for 2.0 / 2mv.
-- `model`: a folder under `/models/Hunyuan`, or a Hugging Face repo id; `load_args` go to
-  `from_pretrained` (subfolder, variant…).
+- `code`: `hy3dshape` for Hunyuan3D-2.1, `hy3dgen` for 2.0 / 2mv, `triposg` for TripoSG.
+- `model`: a folder under `/models/Hunyuan` (TripoSG: under `/models`), or a Hugging Face repo id;
+  `load_args` go to `from_pretrained` (subfolder, variant…).
+- `rotate`: if a model comes out facing the wrong way, turn it to front +Z / up +Y, e.g. `"y:90"`.
+  Texturing and finishing assume that frame.
 - `steps` (fewer = faster, rougher), `guidance`, `octree` (mesh resolution; 256 is plenty).
 
 Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder` to
 `hunyuan3d-dit-v2-mv` and `steps` to 30. `default_single` / `default_views` set the starting ticks.
+
+## finish, turnaround, material
+
+- `finish`: `faces` (reduce before texturing, default 20000, 0 = off), `height` (metres, null = keep),
+  `roughness`, `roughness_variation`, `normal_size`, `normal_map`.
+- `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`.
+- `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
+
+All three are optional in `config.json`; missing keys use the built-in defaults.
 
 ## m2t: texturing
 

@@ -24,9 +24,11 @@ ap.add_argument("--octree", type=int, default=int(os.environ.get("OCTREE", "256"
 ap.add_argument("--guidance", type=float, default=5.0)
 ap.add_argument("--seed", type=int, default=1234)
 # which model: normally filled in from an "i2m" profile in config.json
-ap.add_argument("--code", choices=["hy3dshape", "hy3dgen"], help="hy3dshape = Hunyuan3D-2.1 code, hy3dgen = Hunyuan3D-2.0/2mv code")
+ap.add_argument("--code", choices=["hy3dshape", "hy3dgen", "triposg"],
+                help="hy3dshape = Hunyuan3D-2.1 code, hy3dgen = Hunyuan3D-2.0/2mv code, triposg = TripoSG (MIT licence)")
 ap.add_argument("--model", help="model folder under $HY3DGEN_MODELS (or a Hugging Face repo id)")
 ap.add_argument("--load-args", default="{}", help="JSON: extra from_pretrained arguments, e.g. subfolder/variant")
+ap.add_argument("--rotate", default="", help="rotate the result to the app's frame (front +Z, up +Y), e.g. 'y:90' or 'y:-90,x:90'")
 a = ap.parse_args()
 
 views = {v: getattr(a, v) for v in ("front", "back", "left", "right") if getattr(a, v)}
@@ -58,6 +60,79 @@ else:
     CODE, MODEL, KW, STEPS = "hy3dshape", "Hunyuan3D-2.1", {}, 30
 if a.model:
     CODE, MODEL, KW = a.code or CODE, a.model, json.loads(a.load_args)
+
+
+def progress(stage, **kw):
+    print("@@" + json.dumps({"stage": stage, **kw}), flush=True)
+
+
+_rembg = None
+def cutout(path):
+    """Cut out the background (rembg, MIT) unless the image already has real transparency."""
+    global _rembg
+    img = Image.open(path)
+    if img.mode != "RGBA" or img.getextrema()[3][0] == 255:
+        if _rembg is None:
+            from rembg import new_session
+            _rembg = new_session(os.environ.get("REMBG_MODEL", "u2net"))
+        from rembg import remove
+        img = remove(img.convert("RGB"), session=_rembg)
+    return img
+
+
+def rotate_mesh(mesh):
+    import numpy as np, trimesh
+    for part in filter(None, a.rotate.split(",")):
+        axis, deg = part.split(":")
+        vec = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}[axis.strip().lower()]
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(np.radians(float(deg)), vec))
+    return mesh
+
+
+def run_triposg():
+    """TripoSG (VAST, MIT licence): one image -> untextured mesh. The CPU marching-cubes decoder is
+    used (the fast one needs a CUDA-only extension); background removal uses rembg (TripoSG's own
+    remover, BRIA RMBG-1.4, is non-commercial)."""
+    import numpy as np, trimesh
+    sys.path.insert(0, "/app/triposg")
+    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
+    root = os.environ.get("TRIPOSG_MODELS", "/models")
+    path = MODEL if os.path.isabs(MODEL) or not os.path.isdir(os.path.join(root, MODEL)) else os.path.join(root, MODEL)
+    t0 = time.time()
+    progress("loading", model=MODEL)
+    pipe = TripoSGPipeline.from_pretrained(path).to("cuda", torch.float16)
+    print(f"loaded in {time.time()-t0:.0f}s", flush=True)
+    progress("background")
+    img = cutout(a.image)
+    rgba = np.asarray(img.convert("RGBA"))
+    ys, xs = np.nonzero(rgba[..., 3] > 16)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    crop = img.convert("RGBA").crop((x0, y0, x1, y1))
+    side = int(max(crop.size) * 1.2)                         # 10% margin all round, square, white background
+    canvas = Image.new("RGBA", (side, side), (255, 255, 255, 255))
+    canvas.alpha_composite(crop, ((side - crop.size[0]) // 2, (side - crop.size[1]) // 2))
+    image = canvas.convert("RGB").resize((512, 512), Image.LANCZOS)
+    progress("sampling")
+    steps_ = a.steps or int(os.environ.get("STEPS", "30"))
+    depth = max(7, min(10, int(round(np.log2(max(a.octree, 128))))))   # octree 256 -> 256^3 grid, 512 -> 512^3
+    out = pipe(image=image, generator=torch.Generator(device="cuda").manual_seed(a.seed),
+               num_inference_steps=steps_, guidance_scale=a.guidance,
+               use_flash_decoder=False, dense_octree_depth=depth - 1, hierarchical_octree_depth=depth)
+    v, f = out.samples[0]
+    if v is None: sys.exit("TripoSG: the decoder found no surface")
+    progress("exporting")
+    mesh = rotate_mesh(trimesh.Trimesh(np.asarray(v, np.float32), np.ascontiguousarray(f)))
+    mesh.export(a.output)
+    peak = torch.cuda.max_memory_allocated() / 2**30
+    print(f"generated {a.output} in {time.time()-t0:.0f}s ({len(mesh.faces)} faces), peak VRAM {peak:.2f} GiB", flush=True)
+    progress("done", seconds=round(time.time() - t0), faces=len(mesh.faces))
+
+
+if CODE == "triposg":
+    if multiview: sys.exit("TripoSG takes one image, not a view set")
+    run_triposg()
+    sys.exit(0)
+
 if CODE == "hy3dgen":
     sys.path.insert(0, "/app/hy3d2")
     from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
@@ -65,10 +140,6 @@ else:
     sys.path.insert(0, "/app/hy3dshape")
     from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
 steps = a.steps or int(os.environ.get("STEPS", STEPS))
-
-
-def progress(stage, **kw):
-    print("@@" + json.dumps({"stage": stage, **kw}), flush=True)
 
 t0 = time.time()
 progress("loading", model=MODEL + ("/" + KW["subfolder"] if KW.get("subfolder") else ""))
@@ -119,17 +190,7 @@ for m in parts:
 pipe.device = torch.device("cuda")
 
 # ---- inputs: cut out the background unless the image already has real transparency ----
-_rembg = None
-def prep(path):
-    global _rembg
-    img = Image.open(path)
-    if img.mode != "RGBA" or img.getextrema()[3][0] == 255:
-        if _rembg is None:
-            from rembg import new_session
-            _rembg = new_session(os.environ.get("REMBG_MODEL", "u2net"))
-        from rembg import remove
-        img = remove(img.convert("RGB"), session=_rembg)
-    return img
+prep = cutout
 
 progress("background")
 image = {v: prep(p) for v, p in views.items()} if multiview else prep(a.image)
@@ -138,7 +199,7 @@ mesh = pipe(image=image, num_inference_steps=steps, octree_resolution=a.octree, 
             num_chunks=int(os.environ.get("CHUNKS", "20000")), generator=torch.manual_seed(a.seed),
             output_type="trimesh")[0]
 progress("exporting")
-mesh.export(a.output)
+rotate_mesh(mesh).export(a.output)
 peak = torch.cuda.max_memory_allocated() / 2**30
 print(f"generated {a.output} in {time.time()-t0:.0f}s ({len(mesh.faces)} faces), peak VRAM {peak:.2f} GiB", flush=True)
 progress("done", seconds=round(time.time() - t0), faces=len(mesh.faces))
