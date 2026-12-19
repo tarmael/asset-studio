@@ -3,10 +3,14 @@
 A local web app with one GPU queue for game assets:
 
 - **Text → image** with FLUX.2 klein 4B and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
-- **Image → 3D** with Hunyuan3D-2.1 (one image) or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
+- **Image → 3D** with Hunyuan3D-2.1 or TripoSG (one image), or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint
 - **Full pipeline**: one prompt → an image per model → a 3D model per image → textured `.glb` files
+- **Turnaround**: one prompt → front, side and back views of the same character → one view-set model
+- **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
+  map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
+- **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
 - Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
   discrete Radeons
 
@@ -95,9 +99,15 @@ The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs 
 
 ## Licences, read before selling anything
 
-- FLUX.2 klein 4B: Apache-2.0, commercial use OK.
-- Qwen-Image-2.1: **non-commercial** (research and evaluation).
-- Hunyuan3D-2.1, 2mv and 2.0 Paint: Tencent Hunyuan community licence. **Not licensed in the EU, UK or
-  South Korea**, and has its own use limits.
+| Model | Licence | Selling assets made with it |
+|---|---|---|
+| FLUX.2 klein 4B | Apache-2.0 | Yes, anywhere |
+| TripoSG | MIT | Yes, anywhere |
+| Project texturing, finishing, materials | this repo (MIT) | Yes, anywhere |
+| Hunyuan3D-2.1, 2mv, 2.0 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
+| Qwen-Image-2.1 | Qwen Research | **No**: research and evaluation only |
+
+For a game sold worldwide, the clear route is klein → TripoSG (or a turnaround with the Hunyuan
+view-set model, if you'll never sell in those regions) → Project texturing.
 
 This repository's own code is MIT licensed (see `LICENSE`); the models keep their own licences above.

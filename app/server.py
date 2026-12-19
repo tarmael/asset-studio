@@ -14,7 +14,7 @@ DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-s
 ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
-STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture"}   # job kind -> stage folder
+STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material"}   # job kind -> stage folder
 SUBS = ("input", "processing", "done", "failed", "output")
 def sdir(kind_or_stage, sub): return os.path.join(ROOT, STAGE.get(kind_or_stage, kind_or_stage), sub)
 T2I_IN, T2I_OUT = sdir("t2i", "input"), sdir("t2i", "output")
@@ -25,7 +25,7 @@ SETTLE = int(os.environ.get("SETTLE_SECONDS", "30"))   # a view set must be unto
 POLL = int(os.environ.get("POLL", "10"))
 VIEWS = ("front", "back", "left", "right")
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
-T2I_KEYS = {"to3d", "shape3d", "texture", "texture_notes", "steps3d", "models", "count", "seed", "size", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative"}
+T2I_KEYS = {"turnaround", "material", "to3d", "shape3d", "texture", "texture_notes", "steps3d", "faces3d", "height3d", "models", "count", "seed", "size", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative"}
 
 lock = threading.RLock()
 wake = threading.Event()
@@ -119,7 +119,7 @@ def gpu_stats():
 # config.json has one section per stage, each with named profiles; it is re-read for every job,
 # so a new model is a new profile (no restart). See the _help keys in the file.
 DEFAULT_I2M = {
-    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code) or hy3dgen (2.0/2mv code). model: folder under /models/Hunyuan (or a HF repo id). load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
+    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code), hy3dgen (2.0/2mv code) or triposg. model: folder under /models/Hunyuan (TripoSG: under /models), or a HF repo id. rotate: turn the result to front +Z, up +Y, e.g. 'y:90'. load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
     "default_single": ["hy21"],
     "default_views": ["hy2mv-turbo"],
     "profiles": {
@@ -128,7 +128,9 @@ DEFAULT_I2M = {
         "hy2mv-turbo": {"description": "Hunyuan3D-2mv turbo, view set (front+back, optional left/right). ~7 min.", "input": "views",
                         "code": "hy3dgen", "model": "tencent/Hunyuan3D-2mv",
                         "load_args": {"subfolder": "hunyuan3d-dit-v2-mv-turbo", "variant": "fp16", "use_safetensors": True},
-                        "steps": 10, "guidance": 5.0, "octree": 256}}}
+                        "steps": 10, "guidance": 5.0, "octree": 256},
+        "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
+                    "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
     "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
@@ -157,6 +159,35 @@ def config():
 
 def profiles():
     return config()["t2i"]
+
+DEFAULT_FINISH = {
+    "_help": "Game-ready finishing, applied to every model. faces: reduce shapes to this many faces before texturing (0 = keep full detail; the full mesh is kept as <name>_high.glb and baked into a normal map). height: scale to this many metres tall (null = keep the generator's size). Origin always goes to the centre of the base; front is +Z, up is +Y. roughness / roughness_variation: the roughness map's base value and how much the colour texture varies it. normal_size: normal map size in pixels (0 = same as the colour texture). A job's own Faces/Height settings win over these.",
+    "faces": 20000, "height": None, "normal_map": True, "normal_size": 0, "roughness": 0.8, "roughness_variation": 0.3}
+
+DEFAULT_MATERIAL = {
+    "_help": "Material jobs: a seamless tiling colour image from a t2i model (sd-cli --circular), then height, normal, roughness and ambient-occlusion maps worked out from it. prompt_suffix is added to every material prompt. normal_strength: how deep the normal map looks.",
+    "model": "klein", "width": 1024, "height": 1024, "normal_strength": 4.0, "roughness": 0.8,
+    "prompt_suffix": "Seamless tileable texture filling the whole frame, flat top-down orthographic view, even diffuse lighting, no shadows, no perspective, no objects, no border, no text."}
+
+DEFAULT_TURNAROUND = {
+    "_help": "Turnaround mode: one prompt -> a front image, then a side and a back image drawn by the same t2i model with the front as a reference image, then a view-set 3D model. Each suffix is added to your prompt for that view; {prompt} in side/back is replaced by your prompt.",
+    "front": "Full body, standing straight and facing the viewer, front view, arms held slightly away from the body, centred, plain white background, soft even lighting.",
+    "side": "The exact same character as in the reference image, now seen from its side: a full-body profile view with the face pointing to the left of the picture. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}",
+    "back": "The exact same character as in the reference image, now seen from directly behind: a full-body back view. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}",
+    "texture": ["project"]}
+
+def material_cfg(): return {**DEFAULT_MATERIAL, **config().get("material", {})}
+def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **config().get("turnaround", {})}
+
+def finish_cfg():
+    return {**DEFAULT_FINISH, **config().get("finish", {})}
+
+def finish_params(faces="", height=""):
+    """Per-job overrides from a form/prompt file: '' = use config.json."""
+    out = {}
+    if str(faces).strip() != "": out["faces"] = max(0, int(float(faces)))
+    if str(height).strip() != "": out["height"] = float(height) if float(height) > 0 else None
+    return out
 
 
 def tex_names():
@@ -196,9 +227,13 @@ def parse_prompt_file(text):
         settings["width"], settings["height"] = m.groups()
     if "models" in settings:
         settings["models"] = [m.strip() for m in settings["models"].split(",") if m.strip()]
-    to3d = settings.pop("to3d", "").lower() in ("yes", "true", "1", "on")
+    yes = lambda k: settings.pop(k, "").lower() in ("yes", "true", "1", "on")
+    if yes("material"): settings["material"] = True
+    if yes("turnaround"): settings["turnaround"] = True
+    to3d = yes("to3d")
     tex = [t.strip().lower() for t in settings.pop("texture", "").split(",") if t.strip()]
     notes = settings.pop("texture_notes", ""); steps3d = settings.pop("steps3d", "")
+    fin = finish_params(settings.pop("faces3d", ""), settings.pop("height3d", ""))
     shapes = [x.strip() for x in settings.pop("shape3d", "").split(",") if x.strip()]
     if (tex or shapes) and not to3d: to3d = True          # asking for a texture/3D model implies making it
     if to3d:
@@ -207,18 +242,122 @@ def parse_prompt_file(text):
         if bad: raise ValueError(f"unknown texture method(s): {', '.join(bad)} (have: {', '.join(names)})")
         check_shapes(shapes, "single")
         settings["then3d"] = ({"steps": int(steps3d)} if steps3d else {}) | ({"texture": tex} if tex else {}) \
-            | ({"tex_prompt": notes} if notes else {}) | ({"shape": shapes} if shapes else {})
+            | ({"tex_prompt": notes} if notes else {}) | ({"shape": shapes} if shapes else {}) | fin
     settings["prompt"] = prompt
     return settings
 
-def run_t2i(job):
+def sd_cmd(prof, s, prompt, out, seed, refs=(), extra=()):
+    """sd-cli command for one image with a t2i profile and merged settings `s`."""
+    cmd = ["sd-cli", "-p", prompt, "-o", out, "-W", str(s["width"]), "-H", str(s["height"]),
+           "--steps", str(s["steps"]), "--cfg-scale", str(s["cfg"]), "-s", str(seed)]
+    if s.get("sampler"): cmd += ["--sampling-method", s["sampler"]]
+    if s.get("scheduler"): cmd += ["--scheduler", s["scheduler"]]
+    if s.get("negative"): cmd += ["-n", s["negative"]]
+    files = dict(prof["files"])
+    if refs: files.update(prof.get("edit_files", {}))
+    for flag, f in files.items(): cmd += [flag, f]
+    for r in refs: cmd += ["-r", r]
+    return cmd + list(extra) + prof.get("args", [])
+
+def t2i_models(p):
     cfg = profiles()
-    p = job["params"]
     names = list(cfg["profiles"])
     models = p.get("models") or cfg.get("default_models", names)
     if models == ["all"]: models = names
     bad = [m for m in models if m not in cfg["profiles"]]
     if bad: raise ValueError(f"no profile named {', '.join(bad)} (have: {', '.join(names)})")
+    return cfg, models
+
+def t2i_settings(cfg, model, p):
+    prof = cfg["profiles"][model]
+    s = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **{k: v for k, v in p.items() if v not in (None, "")}}
+    seed = int(s.get("seed", -1))
+    return prof, s, (seed if seed >= 0 else random.randrange(2**31))
+
+def gen_image(job, model, meta_extra, cmd, out, logname):
+    t0 = time.time()
+    rc = run_logged(job, cmd, os.path.join(job["dir"], logname + ".log"))
+    if rc != 0 or not os.path.exists(out): return None, rc
+    meta = {"model": model, "name": job["name"], "seconds": round(time.time() - t0)} | meta_extra
+    json.dump(meta, open(os.path.splitext(out)[0] + ".json", "w"), indent=1)
+    with lock:
+        job["outputs"].append({"type": "image", "path": out, "model": model, "seed": meta.get("seed"),
+                               "seconds": meta["seconds"], "meta": meta} | ({"view": meta["view"]} if "view" in meta else {}))
+        save()
+    return out, rc
+
+def run_turnaround(job):
+    """Front image from the prompt, then side and back drawn with the front as a reference image,
+    then one view-set 3D model per t2i model."""
+    p = job["params"]; tc = turnaround_cfg()
+    cfg, models = t2i_models(p)
+    failures = []
+    for mi, model in enumerate(models):
+        prof, s, seed = t2i_settings(cfg, model, p)
+        views = {}
+        for vi, (view, slot) in enumerate((("front", "front"), ("side", "left"), ("back", "back"))):
+            if job.get("cancel"): return
+            set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
+            prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"])
+            fname = f"{job['name']}_{model}_{slot}"
+            out = os.path.join(job["dir"], fname + ".png")
+            refs = [views["front"]] if view != "front" else []
+            img, rc = gen_image(job, model, {"prompt": prompt, "seed": seed, "view": slot, "width": s["width"],
+                                             "height": s["height"], "steps": s["steps"], "cfg": s["cfg"]},
+                                sd_cmd(prof, s, prompt, out, seed, refs), out, fname)
+            if not img:
+                if job.get("cancel"): return
+                failures.append(f"{model} {view} (exit {rc})"); break
+            views[slot] = img
+        if len(views) == 3:
+            then = dict(p.get("then3d") or {})
+            then.setdefault("texture", tc.get("texture") or [])
+            views_to_3d(job, model, views, then)
+    if failures: raise RuntimeError("failed: " + ", ".join(failures))
+
+def views_to_3d(job, model, views, params):
+    name, d = new_project("3dmv", f"{job['name']}_{model}")
+    inputs = {v: shutil.copy(f, os.path.join(d, f"{name}_{v}.png")) for v, f in views.items()}
+    params.pop("shape", None)                  # single-image shape profiles don't apply to a view set
+    return add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
+                   parent=job["id"], folder=d)
+
+def run_material(job):
+    p = job["params"]; mc = material_cfg()
+    cfg, models = t2i_models({"models": p.get("models") or [mc["model"]]})
+    failures = []
+    for model in models:
+        prof, s, seed = t2i_settings(cfg, model, {k: v for k, v in p.items() if k in ("seed", "width", "height", "steps", "cfg")})
+        s.setdefault("width", mc["width"]); s.setdefault("height", mc["height"])
+        prompt = f"{p['prompt']} {mc['prompt_suffix']}".strip()
+        stem = f"{job['name']}_{model}" if len(models) > 1 else job["name"]
+        out = os.path.join(job["dir"], stem + "_basecolor.png")
+        set_stage(job, f"{model} colour")
+        img, rc = gen_image(job, model, {"prompt": prompt, "seed": seed, "width": s["width"], "height": s["height"],
+                                         "steps": s["steps"], "cfg": s["cfg"], "map": "basecolor"},
+                            sd_cmd(prof, s, prompt, out, seed, extra=["--circular"]), out, stem + "_basecolor")
+        if not img:
+            if job.get("cancel"): return
+            failures.append(f"{model} (exit {rc})"); continue
+        set_stage(job, f"{model} maps")
+        prefix = os.path.join(job["dir"], stem)
+        rc = run_logged(job, ["python", "/app/material.py", out, prefix, "--normal-strength",
+                              str(p.get("normal_strength") or mc["normal_strength"]), "--roughness", str(mc["roughness"])],
+                        prefix + "_maps.log")
+        if rc != 0: failures.append(f"{model} maps (exit {rc})"); continue
+        with lock:
+            for m in ("height", "normal", "roughness", "ao", "tiled"):
+                if os.path.exists(f"{prefix}_{m}.png"):
+                    job["outputs"].append({"type": "image", "path": f"{prefix}_{m}.png", "model": model, "map": m})
+            if os.path.exists(prefix + "_preview.glb"):
+                job["outputs"].append({"type": "model", "path": prefix + "_preview.glb", "model": model, "material": True})
+            save()
+    if failures: raise RuntimeError("failed: " + ", ".join(failures))
+
+def run_t2i(job):
+    p = job["params"]
+    if p.get("turnaround"): return run_turnaround(job)
+    cfg, models = t2i_models(p)
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
     for model in models:
@@ -231,13 +370,7 @@ def run_t2i(job):
             set_stage(job, f"{model} {n}/{total}")
             fname = f"{job['name']}_{model}_{seed + i}"
             out = os.path.join(outdir, fname + ".png")
-            cmd = ["sd-cli", "-p", s["prompt"], "-o", out, "-W", str(s["width"]), "-H", str(s["height"]),
-                   "--steps", str(s["steps"]), "--cfg-scale", str(s["cfg"]), "-s", str(seed + i)]
-            if s.get("sampler"): cmd += ["--sampling-method", s["sampler"]]
-            if s.get("scheduler"): cmd += ["--scheduler", s["scheduler"]]
-            if s.get("negative"): cmd += ["-n", s["negative"]]
-            for flag, f in prof["files"].items(): cmd += [flag, f]
-            cmd += prof.get("args", [])
+            cmd = sd_cmd(prof, s, s["prompt"], out, seed + i)
             t0 = time.time()
             rc = run_logged(job, cmd, os.path.join(outdir, fname + ".log"))
             if rc == 0 and os.path.exists(out):
@@ -273,6 +406,7 @@ def run_3d(job):
         set_stage(job, f"3D {sname}" + (f" ({si + 1}/{len(shapes)})" if len(shapes) > 1 else ""))
         cmd = ["python", "/app/gen3d.py", out, "--code", prof.get("code", "hy3dshape"), "--model", prof["model"],
                "--load-args", json.dumps(prof.get("load_args", {}))]
+        if prof.get("rotate"): cmd += ["--rotate", prof["rotate"]]
         if kind == "views":
             for v, f in job["inputs"].items(): cmd += ["--" + v, f]
         else:
@@ -285,12 +419,22 @@ def run_3d(job):
         if job.get("cancel"): return
         if rc != 0 or not os.path.exists(out):
             failures.append(f"{sname} (exit {rc})"); continue
+        faces = p["faces"] if p.get("faces") is not None else finish_cfg().get("faces") or 0
+        high = None
+        if faces:
+            set_stage(job, f"reducing to {faces} faces")
+            run_logged(job, ["python", "/app/finish3d.py", "reduce", out, "--faces", str(faces)],
+                       os.path.join(outdir, name + "_reduce.log"))
+            high = os.path.splitext(out)[0] + "_high.glb"
+            if not os.path.exists(high): high = None
         with lock:
-            job["outputs"].append({"type": "model", "path": out, "shape": sname, "seconds": round(time.time() - t0)})
+            job["outputs"].append({"type": "model", "path": out, "shape": sname, "seconds": round(time.time() - t0)}
+                                  | ({"high": high} if high else {}))
             save()
         if p.get("texture"):
             try: run_texturing(job, out, refs_for(job), p["texture"], p.get("tex_prompt", ""))
             except RuntimeError as e: failures.append(str(e))
+    finish_models(job)
     if failures:
         raise RuntimeError("failed: " + "; ".join(failures))
 
@@ -339,8 +483,10 @@ def run_texturing(job, mesh, refs, methods, prompt):
         rc = run_logged(job, cmd, os.path.splitext(out)[0] + ".log")
         if job.get("cancel"): return
         if rc == 0 and os.path.exists(out):
+            high = os.path.splitext(mesh)[0] + "_high.glb"
             with lock:
-                job["outputs"].append({"type": "model", "path": out, "method": m, "seconds": round(time.time() - t0)})
+                job["outputs"].append({"type": "model", "path": out, "method": m, "seconds": round(time.time() - t0)}
+                                      | ({"high": high} if os.path.exists(high) else {}))
                 save()
         else:
             failures.append(f"{m} (exit {rc})")
@@ -349,7 +495,31 @@ def run_texturing(job, mesh, refs, methods, prompt):
 
 def run_texture_job(job):
     p = job["params"]
-    run_texturing(job, p["mesh"], refs_for(job), p["texture"], p.get("tex_prompt", ""))
+    try:
+        run_texturing(job, p["mesh"], refs_for(job), p["texture"], p.get("tex_prompt", ""))
+    finally:
+        finish_models(job)
+
+def finish_models(job):
+    """Game-ready copies of every model the job made, in <project>/final/: normal + roughness maps
+    baked for textured models, origin at the feet, optional scale. output/ gets these copies."""
+    if job.get("cancel"): return
+    fc = finish_cfg(); p = job["params"]
+    height = p["height"] if "height" in p else fc.get("height")
+    fdir = os.path.join(job["dir"], "final"); os.makedirs(fdir, exist_ok=True)
+    models = [o for o in job["outputs"] if o.get("type") == "model" and not o.get("final")]
+    for i, o in enumerate(models):
+        set_stage(job, f"finishing ({i + 1}/{len(models)})")
+        dst = os.path.join(fdir, os.path.basename(o["path"]))
+        cmd = ["python", "/app/finish3d.py", "final", o["path"], dst, "--roughness", str(fc.get("roughness", 0.8)),
+               "--roughness-variation", str(fc.get("roughness_variation", 0.3)), "--normal-size", str(fc.get("normal_size") or 0)]
+        if o.get("high") and fc.get("normal_map", True): cmd += ["--high", o["high"]]
+        if height: cmd += ["--height", str(height)]
+        rc = run_logged(job, cmd, os.path.splitext(dst)[0] + ".log")
+        if rc == 0 and os.path.exists(dst):
+            with lock: o["final"] = dst; save()
+        else:
+            log(f"finishing {o['path']} failed (exit {rc}); the unfinished model is used")
 
 # ---------------------------------------------------------------- project folders
 def _repath(job, old, new):
@@ -358,8 +528,8 @@ def _repath(job, old, new):
     job["inputs"] = {k: fix(v) for k, v in job["inputs"].items()}
     if "mesh" in job["params"]: job["params"]["mesh"] = fix(job["params"]["mesh"])
     for o in job["outputs"]:
-        o["path"] = fix(o["path"])
-        if "work" in o: o["work"] = fix(o["work"])
+        for k in ("path", "work", "final", "high"):
+            if k in o: o[k] = fix(o[k])
     job["dir"] = fix(job["dir"])
 
 def move_project(job, sub):
@@ -382,10 +552,11 @@ def finish_project(job, status, err):
     with lock:
         for o in job["outputs"]:
             if not os.path.isfile(o["path"]): continue
+            src = o["final"] if o.get("final") and os.path.isfile(o["final"]) else o["path"]
             base, ext = os.path.splitext(os.path.basename(o["path"]))
             dst, i = os.path.join(out_root, base + ext), 2
             while os.path.exists(dst): dst, i = os.path.join(out_root, f"{base}-{i}{ext}"), i + 1
-            shutil.copy2(o["path"], dst)
+            shutil.copy2(src, dst)
             o["work"], o["path"] = o["path"], dst
         save()
 
@@ -445,7 +616,7 @@ def worker():
         fan_set(state["fan"]["percent"])
         log(f"start {job['kind']} '{job['name']}'")
         try:
-            {"t2i": run_t2i, "texture": run_texture_job}.get(job["kind"], run_3d)(job)
+            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material}.get(job["kind"], run_3d)(job)
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
             status, err = "failed", str(e)
@@ -490,9 +661,10 @@ def scan_t2i():
             shutil.move(f, os.path.join(d, os.path.basename(f)))
             open(os.path.join(d, "error.txt"), "w").write(str(e) + "\n")
             log(f"rejected {f}: {e}"); continue
-        name, d = new_project("t2i", base)
+        kind = "material" if params.pop("material", False) else "t2i"
+        name, d = new_project(kind, base)
         shutil.move(f, os.path.join(d, os.path.basename(f)))
-        add_job("t2i", name, params, source="folder", folder=d)
+        add_job(kind, name, params, source="folder", folder=d)
 
 def view_of(fname):
     m = re.fullmatch(r"(.+?)[_-](front|back|left|right|side)", os.path.splitext(fname)[0], re.I)
@@ -528,7 +700,9 @@ def scan_texture():
     files = [f for f in os.listdir(TEX_IN) if os.path.isfile(os.path.join(TEX_IN, f))]
     for g in sorted((f for f in files if f.lower().endswith(".glb")), key=lambda f: os.path.getmtime(os.path.join(TEX_IN, f))):
         base = os.path.splitext(g)[0]
+        if base.endswith("_high") and os.path.exists(os.path.join(TEX_IN, base[:-5] + ".glb")): continue
         members = {"mesh": os.path.join(TEX_IN, g)}
+        if os.path.exists(os.path.join(TEX_IN, base + "_high.glb")): members["high"] = os.path.join(TEX_IN, base + "_high.glb")
         for f in files:
             b, v = view_of(f)
             if b == base and v and f.lower().endswith(IMG_EXT): members[v] = os.path.join(TEX_IN, f)
@@ -542,7 +716,7 @@ def scan_texture():
             continue
         if time.time() - newest < SETTLE or not stable(list(members.values())): continue
         name, d = new_project("texture", base)
-        moved = take(members, d)
+        moved = take(members, d); moved.pop("high", None)
         methods = [m for m in state.get("folder_texture") or ["project"] if m in tex_names()] or ["project"]
         add_job("texture", name, {"texture": methods, "mesh": moved.pop("mesh")}, moved, source="folder", folder=d)
 
@@ -573,10 +747,23 @@ class T2IReq(BaseModel):
     cfg: float | None = None
     front: bool = False
     then3d: bool = False
+    turnaround: bool = False
     shape: list[str] = []
     steps3d: int | None = None
     texture: list[str] = []
     tex_prompt: str = ""
+    faces3d: str = ""
+    height3d: str = ""
+
+class MaterialReq(BaseModel):
+    prompt: str
+    name: str = ""
+    models: list[str] = []
+    seed: int = -1
+    width: int | None = None
+    height: int | None = None
+    normal_strength: float | None = None
+    front: bool = False
 
 class Reorder(BaseModel):
     ids: list[str]
@@ -592,12 +779,15 @@ class Send3D(BaseModel):
     front: bool = False
     texture: list[str] = []
     tex_prompt: str = ""
+    faces: str = ""
+    height: str = ""
 
 class TexReq(BaseModel):
     path: str
     texture: list[str]
     tex_prompt: str = ""
     front: bool = False
+    height: str | None = None
 
 class FolderTex(BaseModel):
     texture: list[str]
@@ -673,9 +863,10 @@ def ideas():
 def api_state():
     with lock:
         cfg, tex, shapes, err = {}, {}, {}, None
-        defaults, dshape = [], {}
+        defaults, dshape, fin = [], {}, {}
         try:
             c = config()
+            f = finish_cfg(); fin = {"faces": f.get("faces"), "height": f.get("height")}
             cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items()}
             defaults = c["t2i"].get("default_models", list(cfg))
             tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items()}
@@ -686,7 +877,8 @@ def api_state():
             err = f"config.json: {e}"
         return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
-                "tex_methods": tex, "shapes": shapes, "default_shapes": dshape, "config_error": err}
+                "tex_methods": tex, "shapes": shapes, "default_shapes": dshape, "config_error": err,
+                "finish": fin}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
@@ -695,20 +887,31 @@ def api_t2i(r: T2IReq):
               "seed": r.seed, "width": r.width, "height": r.height}
     if r.steps: params["steps"] = r.steps
     if r.cfg: params["cfg"] = r.cfg
-    if r.then3d or r.texture or r.shape:
+    if r.turnaround: params["turnaround"] = True
+    if r.then3d or r.texture or r.shape or r.turnaround:
         try: check_shapes(r.shape, "single")
         except ValueError as e: raise HTTPException(400, str(e))
         params["then3d"] = ({"steps": r.steps3d} if r.steps3d else {}) | tex_params(r.texture, r.tex_prompt) \
-            | ({"shape": r.shape} if r.shape else {})
+            | ({"shape": r.shape} if r.shape else {}) | finish_params(r.faces3d, r.height3d)
     base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
     name, d = new_project("t2i", base)
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
     return add_job("t2i", name, params, front=r.front, folder=d)
 
+@app.post("/api/material")
+def api_material(r: MaterialReq):
+    if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "seed": r.seed}
+    for k in ("width", "height", "normal_strength"):
+        if getattr(r, k): params[k] = getattr(r, k)
+    name, d = new_project("material", safe_name(r.name or " ".join(r.prompt.split()[:4]), "material"))
+    open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
+    return add_job("material", name, params, front=r.front, folder=d)
+
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
                  steps: str = Form(""), front: str = Form(""), texture: str = Form(""), tex_prompt: str = Form(""),
-                 shape: str = Form(""), seed: str = Form("")):
+                 shape: str = Form(""), seed: str = Form(""), faces: str = Form(""), height: str = Form("")):
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
@@ -725,6 +928,7 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
     params = {"steps": int(steps)} if steps.strip() else {}
     params.update(tex_params(texture.split(","), tex_prompt))
+    params.update(finish_params(faces, height))
     def reject(msg): shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, msg)
     if seed.strip(): params["seed"] = int(seed)
     shapes = [x.strip() for x in shape.split(",") if x.strip()]
@@ -752,7 +956,7 @@ def image_to_3d(path, params, front=False, source="ui", after=None, parent=None)
 @app.post("/api/send3d")
 def api_send3d(r: Send3D):
     if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
-    params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt)
+    params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt) | finish_params(r.faces, r.height)
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
         except ValueError as e: raise HTTPException(400, str(e))
@@ -766,19 +970,24 @@ def api_texture(r: TexReq):
     if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
     params = tex_params(r.texture, r.tex_prompt)
     if not params: raise HTTPException(400, "pick at least one texture method")
+    hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
     with lock:
-        src = next((j for j in state["jobs"] if any(o["path"] == r.path for o in j["outputs"])), None)
+        src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
     if not src: raise HTTPException(400, "can't find the job that made this model (its reference images are needed)")
     refs = refs_for(src)
     if not all(os.path.exists(f) for f in refs.values()): raise HTTPException(400, "the reference images are gone")
-    entry = next(o for o in src["outputs"] if o["path"] == r.path)
-    mesh = r.path
+    entry = next(o for o in src["outputs"] if hit(o))
+    mesh = entry.get("work") or entry["path"]     # the unfinished working copy (finishing moves and scales it)
     if entry.get("method"):                      # textured: go back to the bare mesh it was made from
-        mesh = src["params"].get("mesh") or next((o["path"] for o in src["outputs"]
+        mesh = src["params"].get("mesh") or next((o.get("work") or o["path"] for o in src["outputs"]
                                                   if o.get("type") == "model" and not o.get("method")), None)
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
     name, d = new_project("texture", os.path.splitext(os.path.basename(mesh))[0])
     params["mesh"] = shutil.copy(mesh, os.path.join(d, name + ".glb"))
+    high = os.path.splitext(mesh)[0] + "_high.glb"
+    if os.path.exists(high): shutil.copy(high, os.path.join(d, name + "_high.glb"))
+    if r.height is not None: params.update(finish_params("", r.height))
+    elif "height" in src["params"]: params["height"] = src["params"]["height"]
     refs = {v: shutil.copy(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}")) for v, f in refs.items()}
     return add_job("texture", name, params, refs, front=r.front, parent=src["id"], folder=d)
 
@@ -913,7 +1122,7 @@ def api_file(path: str):
 
 if __name__ == "__main__":
     import uvicorn
-    for st in ("t2i", "hy3d", "texture"):
+    for st in ("t2i", "hy3d", "texture", "material"):
         for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
     load(); save()
     try: config()

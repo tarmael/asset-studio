@@ -65,6 +65,67 @@ A misspelt setting fails the prompt with a clear error instead of being silently
 
 The seed is in every filename. To refine an image you like, put `seed: <that number>` in a new prompt file and change one thing at a time. The same seed with a slightly different prompt usually keeps the composition and changes the details.
 
+## Game-ready models
+
+Every model gets finished before it's copied to `output/` (the `finish` section of `config.json`):
+
+- **Fewer faces.** Shapes are reduced to `faces` (default 20,000) before texturing. The full-detail
+  mesh stays in the project folder as `<name>_high.glb`.
+- **Normal map.** For textured models, the full-detail shape is baked into a normal map, so the
+  20k-face model shades like the 400k one. There's also a roughness map worked out from the colours.
+- **Placed.** The origin goes to the centre of the base (the feet), front faces +Z and up is +Y,
+  the glTF convention that Three.js, Blender and Godot all expect. Set `height` (metres) to scale
+  every model to a real size, or set it per job.
+- Per job: the **Faces** and **Height (m)** boxes in the web UI, or `faces3d:` and `height3d:` in a
+  prompt file. Faces 0 keeps every face (and skips the normal map).
+- `done/<project>/` keeps the unfinished working files (used by Texture/Repaint); `done/<project>/final/`
+  and `output/` have the finished ones.
+
+## Turnaround: one prompt to a model that's right on every side
+
+Tick **Turnaround** in the Text → image tab (or `turnaround: yes` in a prompt file). For each image
+model it draws:
+
+1. a front view from your prompt,
+2. a side view (face pointing left) of the same character, using the front as a reference image,
+3. a back view, the same way,
+
+then builds one model from all three with the view-set 3D model, textured with Project unless you
+pick other methods. Side and back views from an image model don't always match the front perfectly,
+so check the three images in `t2i/done/<project>/` if the model looks odd. The wording used for each
+view is in the `turnaround` section of `config.json`.
+
+## Materials: seamless textures for buildings and scenery
+
+The **Material** tab (or `material: yes` in a prompt file) makes a tiling texture set in
+`material/done/<project>/` and `material/output/`:
+
+| File | What it is |
+|---|---|
+| `<name>_basecolor.png` | the colour texture, drawn with wrap-around edges so it tiles |
+| `<name>_normal.png` | normal map (OpenGL / glTF convention, green = up) |
+| `<name>_roughness.png` | roughness (white = rough) |
+| `<name>_height.png` | height / displacement (white = raised) |
+| `<name>_ao.png` | ambient occlusion |
+| `<name>_tiled.png` | 2×2 copies side by side, to check for seams |
+| `<name>_preview.glb` | a panel with the material on it, for the 3D viewer |
+
+Describe the surface, not a scene: "mossy cobblestone, rounded grey stones with moss in the gaps".
+"Seamless tileable texture, top-down, even lighting..." is added for you (`material.prompt_suffix`).
+The maps are worked out from the colours, so they suit stylised and painted textures best.
+
+## Licences for what you make
+
+| Model | Licence | Selling assets made with it |
+|---|---|---|
+| FLUX.2 klein | Apache-2.0 | Yes, anywhere |
+| TripoSG (`triposg`) | MIT | Yes, anywhere |
+| Project texturing, finishing, materials | this app's own code (MIT) | Yes, anywhere |
+| Hunyuan3D 2.1 / 2mv / Paint | Tencent Hunyuan Community | Yes, royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: their output can't be used, distributed or displayed there |
+| Qwen-Image-2.1 | non-commercial | No |
+
+For a game sold worldwide, the fully clear route is klein → TripoSG → Project texturing.
+
 ## How stable-diffusion.cpp works
 
 Every model here has three parts, and each profile names all three:

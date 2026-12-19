@@ -29,8 +29,10 @@ unified memory on Strix Halo). If short on any of these, tell the user before do
 
 Before downloading, tell the user:
 - Qwen-Image-2.1 is **non-commercial**. Offer `SKIP_QWEN=1` if they might sell what they make.
-- Hunyuan3D (all 3D and Paint models) uses Tencent's community licence, which **excludes the EU, UK and
-  South Korea**. Ask where they are; if in one of those, stop and say so.
+- Hunyuan3D (all 3D and Paint models) uses Tencent's community licence: commercial use is allowed under
+  1M monthly users, but **not in the EU, UK or South Korea**, and their output can't be distributed or
+  displayed there (which rules it out for a game sold worldwide). Ask where they are and where they'll
+  sell. TripoSG (MIT) + klein (Apache-2.0) + Project texturing has no such limits.
 - `SKIP_PAINT_FULL=1` saves ~5 GB (the full Paint model is slow and rarely better than turbo).
 
 ## 3. Download models and build

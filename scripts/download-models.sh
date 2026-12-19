@@ -36,6 +36,12 @@ for p in hunyuan3d-vae-v2-0/config.yaml hunyuan3d-vae-v2-0/model.fp16.safetensor
          hunyuan3d-vae-v2-0-turbo/config.yaml hunyuan3d-vae-v2-0-turbo/model.fp16.safetensors; do
   get tencent/Hunyuan3D-2 "$p" "$H/tencent/Hunyuan3D-2/$p"; done
 
+# ---- image to 3D: TripoSG (MIT licence, ~8 GB), the "triposg" profile: safe for assets sold anywhere
+for p in model_index.json feature_extractor_dinov2/preprocessor_config.json image_encoder_dinov2/config.json \
+         image_encoder_dinov2/model.safetensors scheduler/scheduler_config.json transformer/config.json \
+         transformer/diffusion_pytorch_model.safetensors vae/config.json vae/diffusion_pytorch_model.safetensors; do
+  get VAST-AI/TripoSG "$p" "TripoSG/$p"; done
+
 # ---- texturing: Hunyuan3D-2.0 Paint turbo + delight (the 7 GB unet .bin is skipped: the .safetensors copy is used)
 for p in model_index.json feature_extractor/preprocessor_config.json image_encoder/config.json image_encoder/model.safetensors \
          image_encoder/preprocessor_config.json scheduler/scheduler_config.json text_encoder/config.json text_encoder/pytorch_model.bin \
@@ -60,6 +66,7 @@ if [ -z "${SKIP_PAINT_FULL:-}" ]; then
 fi
 
 # ---- work folders + config
-mkdir -p data work/t2i/input work/t2i/output work/hy3d/input work/hy3d/output
-[ -e work/t2i/config ] || cp -r config work/t2i/config
+for st in t2i hy3d texture material; do for sub in input processing done failed output; do
+  mkdir -p "asset-studio/$st/$sub"; done; done
+mkdir -p asset-studio/system
 echo "done. Models are in ./$M"
