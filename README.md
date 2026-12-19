@@ -72,9 +72,17 @@ The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs 
 - klein and Qwen model files are 4-bit/6-bit quantised to fit 8 GB. With more VRAM you can download a Q8_0
   file and point `config.json` at it.
 
+## More docs
+
+- [docs/MODELS.md](docs/MODELS.md): which models fit your GPU, and adding or comparing models in `config.json`
+- [AGENTS.md](AGENTS.md): step-by-step build instructions for an AI agent setting this up for someone
+- `config/GUIDE.md`: how stable-diffusion.cpp works and how to write prompts; `config/IDEAS.md`: prompt ideas
+
 ## Licences, read before selling anything
 
 - FLUX.2 klein 4B: Apache-2.0, commercial use OK.
 - Qwen-Image-2.1: **non-commercial** (research and evaluation).
 - Hunyuan3D-2.1, 2mv and 2.0 Paint: Tencent Hunyuan community licence. **Not licensed in the EU, UK or
   South Korea**, and has its own use limits.
+
+This repository's own code is MIT licensed (see `LICENSE`); the models keep their own licences above.

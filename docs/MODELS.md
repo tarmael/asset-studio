@@ -1,0 +1,93 @@
+# Fitting models and using config.json
+
+Everything the app can run is listed in `work/t2i/config/config.json`. It's re-read before every job, so
+edit it while the app runs; new profiles appear as tick boxes after a page refresh. If the file has an
+error, the UI shows it and keeps using the last good version.
+
+Three sections, one per stage. Each has named `profiles`; tick several to get one result from each.
+
+## Will it fit my GPU?
+
+Rough guide for the model weights on the GPU at once:
+
+| VRAM | Text → image | Image → 3D | Texture |
+|---|---|---|---|
+| 8 GB | klein Q6_K, Qwen Q4_K_S, text encoder on CPU | 2.1 with `RESIDENT_GB=3.5`, 2mv turbo | Paint turbo (5 GB peak) |
+| 12–16 GB | Q8_0 files, text encoder on GPU | 2.1 fully resident | Paint turbo or full (6.3 GB peak) |
+| 24 GB+ / Strix Halo | anything here, F16 if you like | everything resident | everything |
+
+Rules of thumb:
+- A GGUF quant uses about its file size in VRAM, plus 1–2 GB to work in at 1024×1024.
+- On AMD with Vulkan, keep each model file under 4 GiB.
+- Run out of memory? Use a smaller quant, add `"--backend", "te=cpu"` to a t2i profile's `args`, or
+  lower `RESIDENT_GB` for 3D.
+
+## t2i: text → image (stable-diffusion.cpp)
+
+```json
+"klein": {
+  "description": "Shown in the UI.",
+  "files": {
+    "--diffusion-model": "/models/FLUX2-klein-4B/flux-2-klein-4b-Q6_K.gguf",
+    "--llm": "/models/FLUX2-klein-4B/Qwen3-4B-Q4_K_M.gguf",
+    "--vae": "/models/FLUX2-klein-4B/flux2-vae.safetensors"
+  },
+  "defaults": {"steps": 4, "cfg": 1.0, "sampler": "euler"},
+  "args": ["--backend", "te=cpu", "--attn-type", "off,diffusion=flash"],
+  "edit_files": {}
+}
+```
+
+- `files`: sd-cli flag → file. Paths are inside the container (`/models` = your models folder). Which
+  flags a model needs is in stable-diffusion.cpp's `docs/models/` page for it.
+- `defaults`: what the model is tuned for. Distilled/Turbo models want few steps and cfg 1.
+- `args`: any other sd-cli flags.
+- `edit_files`: extra flags only used when this model repaints textures from a reference image
+  (Qwen needs its vision projector here).
+
+**Compare a new model with an old one:** copy a profile under a new name, change `files` (and
+`defaults` to what the new model's card says), tick both. You get one image from each, same prompt
+and seed.
+
+```json
+"qwen3": { ...copy of "qwen"..., "files": { "--diffusion-model": "/models/Qwen-Image-3/....gguf", ... } }
+```
+
+`default_models` sets which boxes start ticked.
+
+## i2m: image → 3D (Hunyuan3D)
+
+```json
+"hy21": {"input": "single", "code": "hy3dshape", "model": "Hunyuan3D-2.1", "load_args": {},
+         "steps": 30, "guidance": 5.0, "octree": 256}
+```
+
+- `input`: `single` (one image) or `views` (front + back, optional left/right).
+- `code`: `hy3dshape` for Hunyuan3D-2.1, `hy3dgen` for 2.0 / 2mv.
+- `model`: a folder under `/models/Hunyuan`, or a Hugging Face repo id; `load_args` go to
+  `from_pretrained` (subfolder, variant…).
+- `steps` (fewer = faster, rougher), `guidance`, `octree` (mesh resolution; 256 is plenty).
+
+Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder` to
+`hunyuan3d-dit-v2-mv` and `steps` to 30. `default_single` / `default_views` set the starting ticks.
+
+## m2t: texturing
+
+| `method` | Extra keys | What it does |
+|---|---|---|
+| `project` | none | Fits your reference image(s) to the model and paints them on. Fast; best with a view set. |
+| `hunyuan-paint` | `paint_model`: `hunyuan3d-paint-v2-0-turbo` or `hunyuan3d-paint-v2-0` | Hunyuan Paint fills every side; uses your back/side images when you have them. |
+| `repaint` | `t2i`: a t2i profile name | That image model repaints renders of the model to match the reference. Slow; some seams. |
+
+Optional on any: `prompt` (always added for this method), `faces` (mesh is reduced to this before
+painting, default 40000), `size` (texture size, default 2048).
+
+A new image model can texture models with no code: add a `t2i` profile for it, then an `m2t` profile
+with `"method": "repaint", "t2i": "<its name>"`.
+
+`default_folder` lists the methods applied to images dropped in the 3D input folder.
+
+## Prompt files and the UI use the same names
+
+In a prompt `.txt`: `models: klein, qwen3`, `shape3d: hy21`, `texture: project, hunyuan`. Unknown names
+send the file to `failed/` with a note saying which name was wrong.
