@@ -98,6 +98,7 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 <body>
 <header>
   <h1>Asset Studio</h1>
+  <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
   <span class="stat" id="gpuname" title="">GPU <b id="busy">–</b></span>
   <span class="stat"><span id="memkind">VRAM</span> <b id="vram">–</b></span>
   <span class="stat">Clock <b id="clock">–</b></span>
@@ -305,10 +306,11 @@ function describe(j) {
   return esc((j.inputs.image || "").split("/").pop()) + tex;
 }
 function renderQueue() {
-  const order = {running: 0, queued: 1, failed: 2, cancelled: 2, done: 2};
-  const jobs = [...S.jobs].map((j, i) => [j, i]).sort((a, b) => order[a[0].status] - order[b[0].status] ||
-      (order[a[0].status] >= 2 ? (b[0].finished || "").localeCompare(a[0].finished || "") : a[1] - b[1])).map(x => x[0]);
-  const shown = jobs.filter(j => j.status !== "done").concat(jobs.filter(j => j.status === "done").slice(0, 8));
+  // newest change first: finished, else started, else queued time
+  const modified = j => j.finished || j.started || j.created || "";
+  const jobs = [...S.jobs].sort((a, b) => modified(b).localeCompare(modified(a)));
+  const keep = new Set(jobs.filter(j => j.status === "done").slice(0, 8));
+  const shown = jobs.filter(j => j.status !== "done" || keep.has(j));
   const sig = shown.map(j => [j.id, j.status, j.error, j.outputs.length].join(":")).join("|");
   if (sig === lastQueueSig) return patchQueue(shown);
   lastQueueSig = sig;
@@ -375,7 +377,10 @@ function patchQueue(shown) {
 let lastResKey = "";
 function renderResults() {
   const imgs = [], models = [];
-  [...S.jobs].reverse().forEach(j => j.outputs.forEach(o => (o.type === "image" ? imgs : models).push({...o, job: j})));
+  // newest first by finish time (queue order puts texture jobs next to their source, not by recency);
+  // a running job's outputs are the newest of all
+  const when = j => j.status === "running" ? "~" : (j.finished || j.created || "");
+  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse().forEach(o => (o.type === "image" ? imgs : models).push({...o, job: j})));
   const key = imgs.map(o => o.path).join() + "|" + models.map(o => o.path).join();
   if (key === lastResKey) return; lastResKey = key;
   $("#res-images").innerHTML = imgs.length ? imgs.map(o => `<div class="card">

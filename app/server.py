@@ -621,6 +621,54 @@ def inside(path, roots):
 def index():
     return open("/app/static/index.html").read()
 
+def md_to_html(md):
+    """Small Markdown converter for IDEAS.md: headings, lists, quotes, tables, rules, bold, code, links."""
+    import html as H
+    def inline(s):
+        s = H.escape(s, quote=False)
+        s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+        s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+        s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r'<a href="\2">\1</a>', s)
+        return s
+    def slug(t):
+        return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", t.lower()).strip())
+    out, para, lst, quote, table = [], [], None, [], []
+    def flush():
+        nonlocal lst
+        if para: out.append("<p>" + inline(" ".join(para)) + "</p>"); para.clear()
+        if lst: out.append(f"</{lst}>"); lst = None
+        if quote: out.append("<blockquote>" + inline(" ".join(quote)) + "</blockquote>"); quote.clear()
+        if table:
+            rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in table if not re.match(r"^\|[\s|:-]+\|$", r.strip())]
+            out.append("<table><tr>" + "".join(f"<th>{inline(c)}</th>" for c in rows[0]) + "</tr>" +
+                       "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:]) + "</table>")
+            table.clear()
+    for line in md.splitlines():
+        s = line.strip()
+        m = re.match(r"^(#{1,6})\s+(.*)", s)
+        if not s: flush()
+        elif m:
+            flush(); n, t = len(m.group(1)), m.group(2)
+            out.append(f'<h{n} id="{slug(t)}">{inline(t)}</h{n}>')
+        elif s == "---": flush(); out.append("<hr>")
+        elif s.startswith("|"): table.append(s)
+        elif s.startswith(">"): quote.append(s.lstrip("> "))
+        elif re.match(r"^([-*]|\d+\.)\s", s):
+            kind = "ol" if s[0].isdigit() else "ul"
+            if lst != kind: flush(); out.append(f"<{kind}>"); lst = kind
+            out.append("<li>" + inline(re.sub(r"^([-*]|\d+\.)\s+", "", s)) + "</li>")
+        else:
+            if lst or table: flush()
+            para.append(s)
+    flush()
+    return "\n".join(out)
+
+@app.get("/ideas", response_class=HTMLResponse)
+def ideas():
+    path = os.path.join(ROOT, "config", "IDEAS.md")
+    body = md_to_html(open(path, encoding="utf-8").read()) if os.path.exists(path) else "<p>IDEAS.md not found.</p>"
+    return open("/app/static/ideas.html").read().replace("<!--BODY-->", body)
+
 @app.get("/api/state")
 def api_state():
     with lock:
