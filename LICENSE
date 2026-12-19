@@ -20,6 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The MIT licence covers this repository's own code and docs only. The models it
-downloads (FLUX.2 klein, Qwen-Image, Hunyuan3D) and the Tencent code fetched
-at build time keep their own licences: see README.md.
