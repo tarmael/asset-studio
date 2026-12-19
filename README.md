@@ -39,16 +39,31 @@ The first build takes a while (it compiles stable-diffusion.cpp and two small CU
 
 ## Folders
 
-- `work/t2i/input/` drop prompt `.txt` files (copy `work/t2i/config/TEMPLATE.txt`); images land in `work/t2i/output/`
-- `work/hy3d/input/` drop images, or view sets named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`);
-  models land in `work/hy3d/output/`
-- `work/t2i/config/` `config.json` (every model and texture method, re-read every job), `GUIDE.md` (how
-  stable-diffusion.cpp works), `IDEAS.md` (a big searchable list of prompt descriptors)
-- `data/` the queue and caches
+Everything the app reads and writes is under `asset-studio/` (plus `config/` from this repo):
+
+```
+asset-studio/
+  t2i/        text -> image
+  hy3d/       image -> 3D model
+  texture/    model -> textured model
+  system/     queue state and caches
+```
+
+Each stage has the same subfolders:
+
+- `input/`: drop files here and they join the queue. `t2i/input/` takes prompt `.txt` files (copy
+  `config/TEMPLATE.txt`); `hy3d/input/` takes an image, or a view set named `name_front.png`, `name_back.png`
+  (+ optional `_left`, `_right`); `texture/input/` takes `name.glb` with `name_front.png` (+ optional views).
+- `processing/<project>/`: a queued or running project with its inputs, logs and work files.
+- `done/<project>/` / `failed/<project>/`: where that folder moves when it finishes (failed ones get `error.txt`).
+- `output/`: just the finished images and models, copied here.
+
+`config/` holds `config.json` (every model and texture method, re-read every job), `GUIDE.md` (folders, the
+queue, how stable-diffusion.cpp works) and `IDEAS.md` (a big searchable list of prompt descriptors).
 
 ## Adding or comparing models: config.json
 
-`work/t2i/config/config.json` is re-read before every job, so no restart is needed. It has one section per
+`config/config.json` is re-read before every job, so no restart is needed. It has one section per
 stage, each a set of named profiles that appear as tick boxes in the UI:
 
 - `t2i`: text → image models (stable-diffusion.cpp). To test a new model next to an old one, copy a

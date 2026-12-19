@@ -1,4 +1,4 @@
-# Copy this file into the input folder, rename it (e.g. kobold-spearman.txt) and edit it.
+# Copy this file into asset-studio/t2i/input/, rename it (e.g. kobold-spearman.txt) and edit it.
 # Lines starting with # are comments. Everything above the --- line is settings;
 # everything below it is the prompt. Delete any setting to use the default from config.json.
 # A file with no --- line is treated as all prompt, with every setting at its default.

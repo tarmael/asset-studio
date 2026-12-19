@@ -10,11 +10,16 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-DATA = os.environ.get("DATA", "/data")
-T2I_IN, T2I_OUT = "/t2i/input", "/t2i/output"
-CONFIG = os.environ.get("CONFIG", "/t2i/config/config.json")
-OLD_T2I_CFG = "/t2i/config/profiles.json"
-HY_IN, HY_OUT = "/hy3d/input", "/hy3d/output"
+DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-studio/system)
+ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
+CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
+OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
+STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture"}   # job kind -> stage folder
+SUBS = ("input", "processing", "done", "failed", "output")
+def sdir(kind_or_stage, sub): return os.path.join(ROOT, STAGE.get(kind_or_stage, kind_or_stage), sub)
+T2I_IN, T2I_OUT = sdir("t2i", "input"), sdir("t2i", "output")
+HY_IN, HY_OUT = sdir("hy3d", "input"), sdir("hy3d", "output")
+TEX_IN, TEX_OUT = sdir("texture", "input"), sdir("texture", "output")
 GPU = os.environ.get("GPU_SYSFS", "/gpu")
 SETTLE = int(os.environ.get("SETTLE_SECONDS", "30"))   # a view set must be untouched this long
 POLL = int(os.environ.get("POLL", "10"))
@@ -45,10 +50,19 @@ def load():
         if j["status"] == "running":
             j["status"], j["stage"] = "queued", None
 
-def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None, parent=None):
+def new_project(kind, base):
+    """Reserve a project name for this stage and create <stage>/processing/<name>/."""
+    with lock:
+        name = unique_name(safe_name(base), kind)
+        d = os.path.join(sdir(kind, "processing"), name); os.makedirs(d)
+    return name, d
+
+def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None, parent=None, folder=None):
+    """`folder` is the project's processing folder (made by new_project); inputs should already be in it."""
+    if folder is None: name, folder = new_project(kind, name)
     j = {"id": uuid.uuid4().hex[:10], "kind": kind, "name": name, "params": params, "inputs": inputs or {},
          "status": "queued", "source": source, "created": now(), "outputs": [], "stage": None, "error": None,
-         "log": []}
+         "log": [], "dir": folder}
     if parent: j["parent"] = parent
     with lock:
         if after:   # keep a pipeline's follow-up jobs together, after the job (and its earlier follow-ups)
@@ -72,9 +86,18 @@ def safe_name(s, fallback="job"):
     s = re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-._")[:60]
     return s or fallback
 
-def unique_name(base, folder, ext=""):
+def unique_name(base, kind, ext=""):
+    """A project name not used yet in this stage (processing, done, failed, output or the queue)."""
+    taken = set()
+    for sub in ("processing", "done", "failed"):
+        d = sdir(kind, sub)
+        if os.path.isdir(d): taken.update(os.listdir(d))
+    od = sdir(kind, "output")
+    outs = os.listdir(od) if os.path.isdir(od) else []
+    st = STAGE.get(kind, kind)
+    taken.update(j["name"] for j in state["jobs"] if STAGE.get(j["kind"]) == st)
     n, i = base, 2
-    while os.path.exists(os.path.join(folder, n + ext)):
+    while n in taken or any(f.startswith(n + ".") or f.startswith(n + "_") for f in outs):
         n, i = f"{base}-{i}", i + 1
     return n
 
@@ -196,7 +219,7 @@ def run_t2i(job):
     if models == ["all"]: models = names
     bad = [m for m in models if m not in cfg["profiles"]]
     if bad: raise ValueError(f"no profile named {', '.join(bad)} (have: {', '.join(names)})")
-    outdir = os.path.join(T2I_OUT, job["name"]); os.makedirs(outdir, exist_ok=True)
+    outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
     for model in models:
         prof = cfg["profiles"][model]
@@ -223,7 +246,7 @@ def run_t2i(job):
                 json.dump(meta, open(os.path.join(outdir, fname + ".json"), "w"), indent=1)
                 with lock:
                     job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed + i,
-                                           "seconds": meta["seconds"]})
+                                           "seconds": meta["seconds"], "meta": meta})
                     save()
                 if isinstance(p.get("then3d"), dict):    # full pipeline: each image becomes its own model
                     image_to_3d(out, dict(p["then3d"]), source=f"pipeline:{job['id']}", after=job["id"])
@@ -241,11 +264,11 @@ def run_3d(job):
     kind = "views" if job["kind"] == "3dmv" else "single"
     cfg = config()["i2m"]
     shapes = check_shapes(p.get("shape") or cfg.get(f"default_{kind}") or list(shape_profiles(kind))[:1], kind)
-    outdir = HY_OUT; os.makedirs(outdir, exist_ok=True)
+    outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     failures = []
     for si, sname in enumerate(shapes):
         prof = cfg["profiles"][sname]
-        name = job["name"] if len(shapes) == 1 else unique_name(f"{job['name']}_{sname}", outdir, ".glb")
+        name = job["name"] if len(shapes) == 1 else f"{job['name']}_{sname}"
         out = os.path.join(outdir, name + ".glb")
         set_stage(job, f"3D {sname}" + (f" ({si + 1}/{len(shapes)})" if len(shapes) > 1 else ""))
         cmd = ["python", "/app/gen3d.py", out, "--code", prof.get("code", "hy3dshape"), "--model", prof["model"],
@@ -290,15 +313,14 @@ def sd_edit_args(model):
     return args + prof.get("args", [])
 
 def run_texturing(job, mesh, refs, methods, prompt):
-    base = os.path.splitext(mesh)[0]
-    folder, stem = os.path.split(base)
+    folder, stem = job["dir"], os.path.splitext(os.path.basename(mesh))[0]
     failures = []
     m2t = config()["m2t"]["profiles"]
     for i, m in enumerate(methods):
         prof = m2t.get(m)
         if not prof: failures.append(f"{m}: no such texture profile"); continue
         if job.get("cancel"): return
-        out = os.path.join(folder, unique_name(f"{stem}_{m}", folder, ".glb") + ".glb")   # a repaint never overwrites
+        out = os.path.join(folder, f"{stem}_{m}.glb")
         set_stage(job, f"texture {m} ({i + 1}/{len(methods)})")
         with lock: job["progress"] = None
         method = {"hunyuan-paint": "hunyuan"}.get(prof.get("method"), prof.get("method"))
@@ -328,6 +350,44 @@ def run_texturing(job, mesh, refs, methods, prompt):
 def run_texture_job(job):
     p = job["params"]
     run_texturing(job, p["mesh"], refs_for(job), p["texture"], p.get("tex_prompt", ""))
+
+# ---------------------------------------------------------------- project folders
+def _repath(job, old, new):
+    """Point every path in a job that lives under `old` at `new` instead."""
+    def fix(p): return new + p[len(old):] if isinstance(p, str) and (p == old or p.startswith(old + "/")) else p
+    job["inputs"] = {k: fix(v) for k, v in job["inputs"].items()}
+    if "mesh" in job["params"]: job["params"]["mesh"] = fix(job["params"]["mesh"])
+    for o in job["outputs"]:
+        o["path"] = fix(o["path"])
+        if "work" in o: o["work"] = fix(o["work"])
+    job["dir"] = fix(job["dir"])
+
+def move_project(job, sub):
+    """Move the job's project folder to <stage>/<sub>/<name> (a free name if that's taken)."""
+    src = job.get("dir")
+    if not src or not os.path.isdir(src): return
+    dst_root = sdir(job["kind"], sub); os.makedirs(dst_root, exist_ok=True)
+    dst, i = os.path.join(dst_root, job["name"]), 2
+    while os.path.exists(dst): dst, i = os.path.join(dst_root, f"{job['name']}-{i}"), i + 1
+    shutil.move(src, dst)
+    with lock: _repath(job, src, dst)
+
+def finish_project(job, status, err):
+    """done -> done/<project>/ and copy the finished images/models to output/;
+    failed or cancelled -> failed/<project>/ with error.txt (finished files still copied to output/)."""
+    move_project(job, "done" if status == "done" else "failed")
+    if status != "done":
+        open(os.path.join(job["dir"], "error.txt"), "w").write(f"{status}: {err or 'cancelled'}\n")
+    out_root = sdir(job["kind"], "output"); os.makedirs(out_root, exist_ok=True)
+    with lock:
+        for o in job["outputs"]:
+            if not os.path.isfile(o["path"]): continue
+            base, ext = os.path.splitext(os.path.basename(o["path"]))
+            dst, i = os.path.join(out_root, base + ext), 2
+            while os.path.exists(dst): dst, i = os.path.join(out_root, f"{base}-{i}{ext}"), i + 1
+            shutil.copy2(o["path"], dst)
+            o["work"], o["path"] = o["path"], dst
+        save()
 
 # ---------------------------------------------------------------- worker
 def set_stage(job, stage):
@@ -389,6 +449,8 @@ def worker():
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
             status, err = "failed", str(e)
+        try: finish_project(job, status, err)
+        except Exception as e: log(f"couldn't file away '{job['name']}': {e}")
         with lock:
             job.update(status=status, error=err, finished=now(), stage=None)
             current["job"] = None
@@ -407,9 +469,8 @@ def stable(paths, checks=3, gap=2.0):
         if first is None or snap() != first: return False
     return first is not None
 
-def take(paths, kind):
-    """Move input files out of the watched folder into this job's own folder."""
-    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+def take(paths, d):
+    """Move input files out of the watched folder into the project's processing folder."""
     moved = {}
     for key, p in paths.items():
         moved[key] = shutil.move(p, os.path.join(d, os.path.basename(p)))
@@ -424,18 +485,19 @@ def scan_t2i():
         try:
             params = parse_prompt_file(open(f, encoding="utf-8").read())
         except Exception as e:
-            os.makedirs(os.path.join(T2I_IN, "failed"), exist_ok=True)
-            shutil.move(f, os.path.join(T2I_IN, "failed", os.path.basename(f)))
-            open(os.path.join(T2I_IN, "failed", os.path.basename(f) + ".error.txt"), "w").write(str(e) + "\n")
+            with lock: name = unique_name(safe_name(base), "t2i")
+            d = os.path.join(sdir("t2i", "failed"), name); os.makedirs(d)
+            shutil.move(f, os.path.join(d, os.path.basename(f)))
+            open(os.path.join(d, "error.txt"), "w").write(str(e) + "\n")
             log(f"rejected {f}: {e}"); continue
-        name = unique_name(safe_name(base), T2I_OUT)
-        os.makedirs(os.path.join(T2I_IN, "done"), exist_ok=True)
-        shutil.move(f, os.path.join(T2I_IN, "done", os.path.basename(f)))
-        add_job("t2i", name, params, source="folder")
+        name, d = new_project("t2i", base)
+        shutil.move(f, os.path.join(d, os.path.basename(f)))
+        add_job("t2i", name, params, source="folder", folder=d)
 
 def view_of(fname):
-    m = re.fullmatch(r"(.+?)[_-](front|back|left|right)", os.path.splitext(fname)[0], re.I)
-    return (m.group(1), m.group(2).lower()) if m else (None, None)
+    m = re.fullmatch(r"(.+?)[_-](front|back|left|right|side)", os.path.splitext(fname)[0], re.I)
+    if not m: return (None, None)
+    return (m.group(1), {"side": "left"}.get(m.group(2).lower(), m.group(2).lower()))   # _side = facing left
 
 def scan_hy3d():
     entries = [f for f in os.listdir(HY_IN) if f.lower().endswith(IMG_EXT) and os.path.isfile(os.path.join(HY_IN, f))]
@@ -452,13 +514,37 @@ def scan_hy3d():
             newest = max(os.path.getmtime(p) for p in members.values())
             if time.time() - newest < SETTLE or not stable(list(members.values())):
                 continue
-            name = unique_name(safe_name(base), HY_OUT, ".glb")
-            add_job("3dmv", name, folder_params(), take(members, "3dmv"), source="folder")
+            name, d = new_project("3dmv", base)
+            add_job("3dmv", name, folder_params(), take(members, d), source="folder", folder=d)
         else:
             p = os.path.join(HY_IN, f)
             if time.time() - os.path.getmtime(p) < 5 or not stable([p]): continue
-            name = unique_name(safe_name(os.path.splitext(f)[0]), HY_OUT, ".glb")
-            add_job("3d", name, folder_params(), take({"image": p}, "3d"), source="folder")
+            name, d = new_project("3d", os.path.splitext(f)[0])
+            add_job("3d", name, folder_params(), take({"image": p}, d), source="folder", folder=d)
+
+def scan_texture():
+    """texture/input: <name>.glb plus <name>_front.png (and optional _back/_left/_right). Waits for the
+    front image; a model still without one after 10 minutes goes to failed/ with a note."""
+    files = [f for f in os.listdir(TEX_IN) if os.path.isfile(os.path.join(TEX_IN, f))]
+    for g in sorted((f for f in files if f.lower().endswith(".glb")), key=lambda f: os.path.getmtime(os.path.join(TEX_IN, f))):
+        base = os.path.splitext(g)[0]
+        members = {"mesh": os.path.join(TEX_IN, g)}
+        for f in files:
+            b, v = view_of(f)
+            if b == base and v and f.lower().endswith(IMG_EXT): members[v] = os.path.join(TEX_IN, f)
+        newest = max(os.path.getmtime(p) for p in members.values())
+        if "front" not in members:
+            if time.time() - newest > 600:
+                name, d = new_project("texture", base)
+                take(members, d); shutil.move(d, os.path.join(sdir("texture", "failed"), name))
+                open(os.path.join(sdir("texture", "failed"), name, "error.txt"), "w").write(
+                    f"no {base}_front image next to {g}: texturing needs at least a front reference\n")
+            continue
+        if time.time() - newest < SETTLE or not stable(list(members.values())): continue
+        name, d = new_project("texture", base)
+        moved = take(members, d)
+        methods = [m for m in state.get("folder_texture") or ["project"] if m in tex_names()] or ["project"]
+        add_job("texture", name, {"texture": methods, "mesh": moved.pop("mesh")}, moved, source="folder", folder=d)
 
 def folder_params():
     names = tex_names()
@@ -466,9 +552,8 @@ def folder_params():
     return {"texture": t} if t else {}
 
 def watcher():
-    for d in (T2I_IN, HY_IN): os.makedirs(d, exist_ok=True)
     while True:
-        for fn in (scan_t2i, scan_hy3d):
+        for fn in (scan_t2i, scan_hy3d, scan_texture):
             try: fn()
             except Exception as e: log(f"watcher error in {fn.__name__}: {e}")
         time.sleep(POLL)
@@ -568,7 +653,9 @@ def api_t2i(r: T2IReq):
         params["then3d"] = ({"steps": r.steps3d} if r.steps3d else {}) | tex_params(r.texture, r.tex_prompt) \
             | ({"shape": r.shape} if r.shape else {})
     base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
-    return add_job("t2i", unique_name(base, T2I_OUT), params, front=r.front)
+    name, d = new_project("t2i", base)
+    open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
+    return add_job("t2i", name, params, front=r.front, folder=d)
 
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
@@ -577,7 +664,11 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
-    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+    first = safe_name(files[0].filename or "image.png", "image.png")
+    if name.strip(): base = name
+    elif len(files) == 1 and not (vlist and vlist[0]) and not view_of(first)[1]: base = os.path.splitext(first)[0]
+    else: base = view_of(first)[0] or os.path.splitext(first)[0] or "views"
+    pname, d = new_project("3d", base)
     saved = []
     for i, f in enumerate(files):
         fn = safe_name(f.filename or f"image{i}.png", f"image{i}.png")
@@ -586,35 +677,33 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
     params = {"steps": int(steps)} if steps.strip() else {}
     params.update(tex_params(texture.split(","), tex_prompt))
+    def reject(msg): shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, msg)
     if seed.strip(): params["seed"] = int(seed)
     shapes = [x.strip() for x in shape.split(",") if x.strip()]
     if shapes:
         try: check_shapes(shapes, "single" if len(saved) == 1 and not saved[0][0] else "views")
-        except ValueError as e: raise HTTPException(400, str(e))
+        except ValueError as e: reject(str(e))
         params["shape"] = shapes
     if len(saved) == 1 and not saved[0][0]:
-        base = safe_name(name or os.path.splitext(saved[0][2])[0])
-        return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": saved[0][1]}, front=front == "1")
+        return add_job("3d", pname, params, {"image": saved[0][1]}, front=front == "1", folder=d)
     inputs = {}
     for v, p, fn in saved:
-        if v not in VIEWS: raise HTTPException(400, f"{fn}: can't tell which view this is")
-        if v in inputs: raise HTTPException(400, f"two images for the {v} view")
+        if v not in VIEWS: reject(f"{fn}: can't tell which view this is")
+        if v in inputs: reject(f"two images for the {v} view")
         inputs[v] = p
     if "front" not in inputs or "back" not in inputs:
-        raise HTTPException(400, "a view set needs at least a front and a back image")
-    base = safe_name(name or view_of(saved[0][2])[0] or "views")
-    return add_job("3dmv", unique_name(base, HY_OUT, ".glb"), params, inputs, front=front == "1")
+        reject("a view set needs at least a front and a back image")
+    return add_job("3dmv", pname, params, inputs, front=front == "1", folder=d)
 
 def image_to_3d(path, params, front=False, source="ui", after=None, parent=None):
-    d = os.path.join(DATA, "inputs", uuid.uuid4().hex[:10]); os.makedirs(d)
+    name, d = new_project("3d", os.path.splitext(os.path.basename(path))[0])
     p = shutil.copy(path, d)
-    base = safe_name(os.path.splitext(os.path.basename(path))[0])
-    return add_job("3d", unique_name(base, HY_OUT, ".glb"), params, {"image": p}, source=source, front=front, after=after,
-                   parent=parent or after or job_that_made(path))
+    return add_job("3d", name, params, {"image": p}, source=source, front=front, after=after,
+                   parent=parent or after or job_that_made(path), folder=d)
 
 @app.post("/api/send3d")
 def api_send3d(r: Send3D):
-    if not inside(r.path, [T2I_OUT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
+    if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
     params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt)
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
@@ -626,7 +715,7 @@ def api_texture(r: TexReq):
     """Texture (or repaint) a model with the reference images of the job that made it. A textured
     model is repainted from its untextured base mesh, so textures never stack; the result is a new
     file next to the old one."""
-    if not inside(r.path, [HY_OUT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
     params = tex_params(r.texture, r.tex_prompt)
     if not params: raise HTTPException(400, "pick at least one texture method")
     with lock:
@@ -640,9 +729,10 @@ def api_texture(r: TexReq):
         mesh = src["params"].get("mesh") or next((o["path"] for o in src["outputs"]
                                                   if o.get("type") == "model" and not o.get("method")), None)
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
-    params["mesh"] = mesh
-    base = os.path.splitext(os.path.basename(mesh))[0]
-    return add_job("texture", base, params, refs, front=r.front, parent=src["id"])
+    name, d = new_project("texture", os.path.splitext(os.path.basename(mesh))[0])
+    params["mesh"] = shutil.copy(mesh, os.path.join(d, name + ".glb"))
+    refs = {v: shutil.copy(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}")) for v, f in refs.items()}
+    return add_job("texture", name, params, refs, front=r.front, parent=src["id"], folder=d)
 
 @app.post("/api/folder-texture")
 def api_folder_texture(r: FolderTex):
@@ -712,6 +802,8 @@ def api_cancel(jid: str):
         j = find(jid)
         if j["status"] == "queued":
             j["status"] = "cancelled"
+            try: finish_project(j, "cancelled", None)
+            except Exception as e: log(f"couldn't file away '{j['name']}': {e}")
         elif j["status"] == "running":
             j["cancel"] = True
             if current["proc"]:
@@ -724,6 +816,12 @@ def api_retry(jid: str):
     with lock:
         j = find(jid)
         if j["status"] in ("failed", "cancelled"):
+            if j.get("dir") and os.path.isdir(j["dir"]) and "/processing/" not in j["dir"]:
+                for o in j["outputs"]:          # copies already in output/ from the failed run
+                    if o.get("work") and os.path.isfile(o["path"]): os.remove(o["path"])
+                move_project(j, "processing")
+                try: os.remove(os.path.join(j["dir"], "error.txt"))
+                except OSError: pass
             state["jobs"].remove(j)
             j.update(status="queued", error=None, stage=None, outputs=[], log=[])
             state["jobs"].append(j); save()
@@ -753,19 +851,22 @@ def api_fan(f: Fan):
 
 @app.get("/api/meta")
 def api_meta(path: str):
-    if not inside(path, [T2I_OUT]): raise HTTPException(400)
-    m = os.path.splitext(path)[0] + ".json"
-    return json.load(open(m)) if os.path.exists(m) else {}
+    with lock:
+        for j in state["jobs"]:
+            for o in j["outputs"]:
+                if o["path"] == path or o.get("work") == path: return o.get("meta", {})
+    return {}
 
 @app.get("/file")
 def api_file(path: str):
-    if not inside(path, [T2I_OUT, HY_OUT, os.path.join(DATA, "inputs")]) or not os.path.isfile(path):
+    if not inside(path, [ROOT]) or not os.path.isfile(path):
         raise HTTPException(404)
     return FileResponse(path, filename=os.path.basename(path) if path.endswith(".glb") else None)
 
 if __name__ == "__main__":
     import uvicorn
-    os.makedirs(os.path.join(DATA, "inputs"), exist_ok=True)
+    for st in ("t2i", "hy3d", "texture"):
+        for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
     load(); save()
     try: config()
     except Exception as e: log(f"config problem: {e}")

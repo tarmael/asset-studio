@@ -1,6 +1,6 @@
 # Fitting models and using config.json
 
-Everything the app can run is listed in `work/t2i/config/config.json`. It's re-read before every job, so
+Everything the app can run is listed in `config/config.json`. It's re-read before every job, so
 edit it while the app runs; new profiles appear as tick boxes after a page refresh. If the file has an
 error, the UI shows it and keeps using the last good version.
 

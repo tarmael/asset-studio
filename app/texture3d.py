@@ -93,8 +93,13 @@ def mesh_mask(view):
     return (np.abs(n - 255).sum(-1) > 6)      # background renders pure white
 
 CONF = {}          # view image id -> per-pixel confidence (0..1), used by the bake
+MIRRORED = {}      # view image id -> azimuth of the real side it was mirrored from
+VIEW_MIRROR = []   # same by view position, for Paint
 VIEW_CONF = []     # same, by view position, for Paint (it resizes the views, which makes new images)
-BAKE_EXP = float(os.environ.get("BAKE_EXP", "6"))   # higher = each texel taken from its most face-on view (less ghosting)
+BAKE_EXP = float(os.environ.get("BAKE_EXP", "6"))
+# front priority: reference side/back views fade out where the front faces the surface (cos above LO..HI)
+FRONT_LO, FRONT_HI = float(os.environ.get("FRONT_LO", "0.35")), float(os.environ.get("FRONT_HI", "0.6"))
+FRONT_TRUST = float(os.environ.get("FRONT_TRUST", "0.65"))   # where the front is reliable enough to align other views to   # higher = each texel taken from its most face-on view (less ghosting)
 
 def _sdf(m):
     m = m.astype(np.uint8)
@@ -170,21 +175,98 @@ def fit_to_mesh(img_rgba, view, warp=True):
     CONF[id(out)] = conf
     return out
 
+def _view_of_texture(render, tex, el, az, R):
+    """What a texture looks like from a camera (Tencent's own render() is broken: it passes wrong arguments)."""
+    from hy3dgen.texgen.differentiable_renderer.camera_utils import get_mv_matrix, transform_pos
+    r_mv = get_mv_matrix(elev=el, azim=az, camera_distance=render.camera_distance, center=None)
+    clip = transform_pos(render.camera_proj_mat, transform_pos(r_mv, render.vtx_pos, keepdim=True))
+    rast, _ = render.raster_rasterize(clip, render.pos_idx, resolution=(R, R))
+    uv, _ = render.raster_interpolate(render.vtx_uv[None, ...], rast, render.uv_idx)
+    vis = torch.clamp(rast[..., -1:], 0, 1)[0]
+    out = F.grid_sample(tex.permute(2, 0, 1)[None].float(), (uv[0] * 2 - 1)[None].float(), align_corners=True)
+    return (out[0].permute(1, 2, 0) * vis).cpu().numpy(), vis[..., 0].cpu().numpy() > 0
+
+def _feature_align(img, conf, ref, ref_ok, name, given=None):
+    """Warp a reference drawing so its features (eye, mouth, ear) land where the front image already painted
+    them on the model. Flow is measured only where the front is trusted, spread smoothly elsewhere, and
+    smoothed until it never folds. img/ref: HxWx3 floats, conf: HxW, ref_ok: HxW bool."""
+    R = img.shape[0]; S = 512
+    if given is not None:                       # mirrored side: reuse the real side's correction, flipped
+        flow = given[:, ::-1].copy(); flow[..., 0] *= -1
+        print(f"  {name}: mirrored side, using the other side's feature alignment", flush=True)
+        return _apply_flow(img, conf, flow, R, ref, name) + (None,)
+    def g8(x): return cv2.resize((cv2.cvtColor((np.clip(x, 0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY)), (S, S))
+    a, b = g8(ref), g8(img)
+    ok = cv2.resize(ref_ok.astype(np.uint8), (S, S), interpolation=cv2.INTER_NEAREST).astype(np.float32)
+    ok = cv2.erode(ok, np.ones((9, 9), np.uint8))
+    if ok.sum() < 500: return img, conf, None
+    clahe = cv2.createCLAHE(2.0, (8, 8)); a, b = clahe.apply(a), clahe.apply(b)
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM); dis.setFinestScale(1)
+    raw = dis.calc(a, b, None)
+    for sigma in (6, 9, 14, 20, 30, 45):
+        wb = cv2.GaussianBlur(ok, (0, 0), sigma)
+        fl = cv2.GaussianBlur(raw * ok[..., None], (0, 0), sigma) / np.maximum(wb, 1e-3)[..., None]
+        fl *= np.clip(wb / 0.15, 0, 1)[..., None]            # fade to no change far from trusted areas
+        dux, duy = np.gradient(fl[..., 0], axis=1), np.gradient(fl[..., 0], axis=0)
+        dvx, dvy = np.gradient(fl[..., 1], axis=1), np.gradient(fl[..., 1], axis=0)
+        det = (1 + dux) * (1 + dvy) - duy * dvx
+        if det.min() > 0.5 and det.max() < 2.0: break
+    mag = np.linalg.norm(fl, axis=-1)
+    print(f"  {name}: features aligned to the front (smoothing {sigma}, mean shift {mag[ok > 0].mean() * R / S:.1f}px, "
+          f"max {mag.max() * R / S:.1f}px)", flush=True)
+    flow = cv2.resize(fl * (R / S), (R, R))
+    return _apply_flow(img, conf, flow, R, ref, name) + (flow,)
+
+def _apply_flow(img, conf, flow, R, ref, name):
+    gx, gy = np.meshgrid(np.arange(R, dtype=np.float32), np.arange(R, dtype=np.float32))
+    mx, my = gx + flow[..., 0], gy + flow[..., 1]
+    img2 = cv2.remap(img.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    conf2 = cv2.remap(conf.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderValue=0)
+    if os.environ.get("ALIGN_DEBUG"):
+        d = os.environ["ALIGN_DEBUG"]; os.makedirs(d, exist_ok=True)
+        for k, im in (("front_seen", ref), ("before", img), ("after", img2)):
+            Image.fromarray((np.clip(im, 0, 1) * 255).astype(np.uint8)).save(f"{d}/{name}_{k}.png")
+    return img2, conf2
+
 def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method="fast"):
     """Tencent's bake, but each view's texels are weighted by that view's confidence, so model areas
     a reference doesn't cover (gaps, mismatched pose) are left to other views or the inpaint."""
     texs, coss = [], []
-    for i, (view, el, az, w) in enumerate(zip(views, camera_elevs, camera_azims, view_weights)):
+    # The front image matches the model best (the shape was built mostly from it). Your side/back drawings
+    # often put features elsewhere (a bigger eye further back), so where the front sees the surface well,
+    # those reference views are faded out and the front's features win. They still fill everything the front
+    # can't see properly (far side of the head, ears, back).
+    fcos = ftex = None
+    for view, el, az in zip(views, camera_elevs, camera_azims):
+        if el == 0 and az % 360 == 0:
+            ftex, fcos, _ = self.render.back_project(view, el, az)
+            break
+    flows = {}
+    order = sorted(range(len(views)), key=lambda i: (MIRRORED.get(id(views[i])) is not None) or
+                   (i < len(VIEW_MIRROR) and VIEW_MIRROR[i] is not None))
+    res = [None] * len(views)
+    for i in order:
+        view, el, az, w = views[i], camera_elevs[i], camera_azims[i], view_weights[i]
+        mirror_of = MIRRORED.get(id(view), VIEW_MIRROR[i] if i < len(VIEW_MIRROR) else None)
         conf = CONF.get(id(view))
         if conf is None and i < len(VIEW_CONF): conf = VIEW_CONF[i]
         if conf is not None:
-            im = np.concatenate([np.asarray(view.resize(conf.shape[::-1])).astype(np.float32) / 255,
-                                 conf[..., None]], -1)
+            rgb = np.asarray(view.resize(conf.shape[::-1])).astype(np.float32) / 255
+            if ftex is not None and not (el == 0 and az % 360 == 0):
+                trusted = torch.cat([ftex, (fcos > FRONT_TRUST).float()], -1)
+                seen, vis = _view_of_texture(self.render, trusted, el, az, conf.shape[0])
+                rgb, conf, fl = _feature_align(rgb, conf, seen[..., :3], vis & (seen[..., 3] > 0.5), f"view{int(az)}",
+                                               given=flows.get(mirror_of) if mirror_of is not None else None)
+                if fl is not None: flows[int(az) % 360] = fl
+            im = np.concatenate([rgb, conf[..., None]], -1)
             t, c, _ = self.render.back_project(im, el, az)
             c = c * t[..., 3:4]; t = t[..., :3]
+            if fcos is not None and not (el == 0 and az % 360 == 0):
+                c = c * torch.clamp((FRONT_HI - fcos) / (FRONT_HI - FRONT_LO), 0, 1)
         else:
             t, c, _ = self.render.back_project(view, el, az)
-        texs.append(t); coss.append(w * c ** BAKE_EXP)
+        res[i] = (t, w * c ** BAKE_EXP)
+    texs, coss = [r[0] for r in res], [r[1] for r in res]      # back in the caller's view order
     texture, trust = self.render.fast_bake_texture(texs, coss)
     return texture, trust > 1e-8
 tp.Hunyuan3DPaintPipeline.bake_from_multiview = confident_bake
@@ -200,7 +282,7 @@ def reference_views():
     for v, other in (("left", "right"), ("right", "left")):
         if v not in out and getattr(a, other):
             f = fit_to_mesh(cutout(Image.open(getattr(a, other))).transpose(Image.FLIP_LEFT_RIGHT), v)
-            if f: out[v], weight[v] = f, 0.4
+            if f: out[v], weight[v] = f, 0.4; MIRRORED[id(f)] = AZIM[other]
     return out, weight
 
 if a.method == "hunyuan":
@@ -232,6 +314,7 @@ if a.method == "hunyuan":
             for v, img in real.items():
                 i = ORDER.index(v)
                 VIEW_CONF.extend([None] * (len(ORDER) - len(VIEW_CONF))); VIEW_CONF[i] = CONF.get(id(img))
+                VIEW_MIRROR.extend([None] * (len(ORDER) - len(VIEW_MIRROR))); VIEW_MIRROR[i] = MIRRORED.get(id(img))
                 views[i] = img.resize(views[i].size, Image.LANCZOS); weights[i] = w[v]
             print(f"using your own {', '.join(real)} view(s) in place of Paint's", flush=True)
         if os.environ.get("PAINT_SAVE_VIEWS"):

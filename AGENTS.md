@@ -54,8 +54,8 @@ curl -s localhost:29995/api/state | python3 -m json.tool | head -40   # gpu.fami
 ```
 
 Then run one job of each kind and **read each log**, not just the status:
-1. Text → image with `klein`: an image in `work/t2i/output/<name>/` in about 1 minute (longer on first load).
-2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `work/hy3d/output/`.
+1. Text → image with `klein`: an image in `asset-studio/t2i/output/` in about 1 minute (longer on first load).
+2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `asset-studio/hy3d/output/`.
 3. Texture it with `project` and `hunyuan`: two more `.glb` files.
 
 In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of memory, lower
@@ -71,7 +71,7 @@ added (see `docs/MODELS.md`), what you tested and what you didn't.
 
 ## Things that will trip you up
 
-- `config.json` lives at `work/t2i/config/config.json`, re-read before every job; restart not needed.
+- `config.json` lives at `config/config.json`, re-read before every job; restart not needed.
 - stable-diffusion.cpp on Vulkan/AMD: a single model file over 4 GiB can fail to load (driver allocation
   limit). Use a smaller quant.
 - Hunyuan Paint 2.0 takes **one** reference image; passing more runs out of memory. The app already handles

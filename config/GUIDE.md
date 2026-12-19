@@ -1,14 +1,43 @@
-# Text-to-image: the queue and stable-diffusion.cpp
+# Asset Studio: folders, the queue and stable-diffusion.cpp
 
-## Using the queue
+## Folders
 
-1. Copy `config/TEMPLATE.txt` into `input/` and give it a name, for example `kobold-scout.txt`.
+Everything lives in one `asset-studio/` folder:
+
+```
+asset-studio/
+  config/     config.json, TEMPLATE.txt, GUIDE.md (this file), IDEAS.md
+  t2i/        text -> image
+  hy3d/       image -> 3D model
+  texture/    model -> textured model
+  system/     the queue and caches (leave alone)
+```
+
+Each stage folder has the same five subfolders:
+
+| Folder | What's in it |
+|---|---|
+| `input/` | Drop files here and they join the queue (see below) |
+| `processing/<project>/` | A queued or running project: its inputs, logs and work files |
+| `done/<project>/` | The same folder once it finished: inputs, every log, every file it made |
+| `failed/<project>/` | Same, for projects that failed or were cancelled, with `error.txt` saying why |
+| `output/` | Just the finished images and models, copied here so they're easy to grab |
+
+What each `input/` folder takes:
+- `t2i/input/`: a prompt `.txt` file (copy `config/TEMPLATE.txt`).
+- `hy3d/input/`: one image, or a view set named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`).
+- `texture/input/`: `name.glb` with `name_front.png` (+ optional `_back`, `_left`, `_right`). Uses the methods ticked
+  under "Models from the input folders get textured with" in the web UI, or Project if none are ticked.
+
+## Using the text-to-image queue
+
+1. Copy `config/TEMPLATE.txt` into `t2i/input/` and give it a name, for example `kobold-scout.txt`.
 2. Edit the settings above the `---` line and the prompt below it.
-3. Results appear in `output/kobold-scout/`:
-   - `kobold-scout_klein_<seed>.png` and `kobold-scout_qwen_<seed>.png`
-   - `kobold-scout.prompt.txt`, a copy of exactly what you asked for
-   - one `.log` per image, which starts with the full `sd-cli` command that was run
-4. The prompt file then moves to `input/done/`, or to `input/failed/` with an `.error.txt` beside it.
+3. While it runs, everything is in `t2i/processing/kobold-scout/`. When it finishes, that folder moves to
+   `t2i/done/kobold-scout/` (your prompt file, one `.log` per image starting with the full `sd-cli` command,
+   the images and their settings), and the images are copied to `t2i/output/`:
+   `kobold-scout_klein_<seed>.png`, `kobold-scout_qwen_<seed>.png`.
+4. A prompt file that can't be read goes to `t2i/failed/<name>/` with an `error.txt` beside it.
 
 Prompts run oldest first, one at a time. Within a prompt, each model runs in turn.
 `config/config.json` is re-read before every job, so changes apply without restarting the app. It has three
@@ -16,7 +45,7 @@ sections, each a list of named profiles: `t2i` (text → image models), `i2m` (i
 (texturing methods). Every profile shows up as a tick box in the web UI. Tick several in one stage to
 compare them side by side; each makes its own output file.
 
-All the paths here are inside the app's t2i data folder (mounted at `/t2i`). Models live in the models folder (mounted at `/models`), ideally on an SSD.
+The models stay in the models folder on the SSD, outside `asset-studio/`.
 
 ### Prompt file settings
 
