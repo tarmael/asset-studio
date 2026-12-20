@@ -30,6 +30,9 @@ ap.add_argument("--attn-mb", type=float, default=0,
                      "Paint 2.1 attends across all its views at once and needs this on an 8 GB card (about 192)")
 for v in ("front", "back", "left", "right"):
     ap.add_argument("--" + v)
+ap.add_argument("--use-refs", choices=["all", "front", "none"], default="all",
+                help="hunyuan: which of your pictures replace Paint's own views in the bake: all (front, back, sides), "
+                     "front only, or none (keep the model's own views: Paint 2.1's clean albedo, no baked-in lighting)")
 ap.add_argument("--offload", choices=["model", "sequential", "none"], default="model",
                 help="Paint: model = whole parts swap between RAM and GPU (default); sequential = layer by layer "
                      "(least VRAM, slowest); none = everything on the GPU (fastest, needs the most VRAM)")
@@ -685,7 +688,7 @@ if a.method == "hunyuan":
         made = [upscale(v, RS) for v in views]
         # The front: your own reference at full resolution, fitted to the model, instead of Paint's 512 px
         # redraw of it. Paint's front fills only where the reference doesn't reach (thin gaps, edges).
-        ref_fit = fit_to_mesh(cutout(Image.open(a.front)), "front")
+        ref_fit = fit_to_mesh(cutout(Image.open(a.front)), "front") if a.use_refs != "none" else None
         if ref_fit is not None:
             conf = cv2.resize(CONF[id(ref_fit)], (RS, RS))[..., None]
             comp = np.asarray(ref_fit.resize((RS, RS), Image.LANCZOS)).astype(np.float32) * conf + \
@@ -702,7 +705,9 @@ if a.method == "hunyuan":
         views[:] = made
         # Paint only sees the front image and invents the rest (the back comes out as a flat silhouette).
         # With a view set, use the user's real back/side images instead, at full resolution, with proper weight.
-        real, w = reference_views()
+        real, w = reference_views() if a.use_refs == "all" else ({}, {})
+        if a.use_refs != "all": print(f"use_refs {a.use_refs}: keeping Paint's own "
+                                      + ("views" if a.use_refs == "none" else "back, side, top and bottom views"), flush=True)
         if real:
             weights = pipe.config.candidate_view_weights   # same list object Paint already holds: edit in place
             for v, img in list(real.items()):

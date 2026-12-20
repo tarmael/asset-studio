@@ -186,7 +186,7 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
@@ -590,6 +590,7 @@ def run_texturing(job, mesh, refs, methods, prompt):
                     "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
             if prof.get("steps"): cmd += ["--steps", str(prof["steps"])]
             if prof.get("attn_mb"): cmd += ["--attn-mb", str(prof["attn_mb"])]
+            if prof.get("use_refs"): cmd += ["--use-refs", prof["use_refs"]]
         for k, flag in (("faces", "--faces"), ("size", "--size")):
             if prof.get(k): cmd += [flag, str(prof[k])]
         try:
@@ -1195,6 +1196,8 @@ def check_config(cfg):
                     errs.append(f"m2t.{name}: offload must be model, sequential or none")
                 if not isinstance(p.get("min_free_gb", 0), (int, float)):
                     errs.append(f"m2t.{name}: min_free_gb must be a number")
+                if p.get("use_refs", "all") not in ("all", "front", "none"):
+                    errs.append(f"m2t.{name}: use_refs must be all, front or none")
                 st = p.get("steps", 0)
                 if st and (not isinstance(st, int) or isinstance(st, bool) or st < 1):
                     errs.append(f"m2t.{name}: steps must be a whole number of 1 or more")

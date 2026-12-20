@@ -97,7 +97,8 @@ stage, each a set of named profiles that appear as tick boxes in the UI:
   `hy3dgen` (2.0/2mv); `model`/`load_args` say which weights. Tick several to get one model each.
 - `m2t`: texturing. `method` is `project`, `hunyuan-paint` (with `paint_model`: the turbo or full Paint
   2.0 folder, or `hunyuan3d-paintpbr-v2-1` for Paint 2.1, which also paints a metal/roughness map; on an
-  8 GB card it needs `attn_mb` ~192 and takes ~20 min) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
+  8 GB card it needs `attn_mb` ~192 and takes ~40 min at 30 steps; `use_refs` = `all`, `front` or `none` says which
+  of your pictures replace the model's own views in the bake: Paint 2.1's profile uses `none`, its own clean colour) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
   textures just by adding an `m2t` profile that names it.
 
 Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:` (m2t).
