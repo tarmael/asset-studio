@@ -115,7 +115,15 @@
         "steps": 30
       },
       "hunyuan21": {
-        "description": "Hunyuan3D-2.1 Paint: its own clean colour plus a metal/roughness map (PBR), 30 steps. ~40 min on an 8 GB card (RX 5500 XT).",
+        "description": "Hunyuan3D-2.1 Paint, PBR (colour plus metal/roughness), 30 steps, ~40 min on an 8 GB card. Your front picture is baked over the front (keeps faces exact); back and sides are Paint's own clean colour.",
+        "method": "hunyuan-paint",
+        "paint_model": "hunyuan3d-paintpbr-v2-1",
+        "min_free_gb": 12,
+        "steps": 30,
+        "use_refs": "front"
+      },
+      "hunyuan21-own": {
+        "description": "Hunyuan3D-2.1 Paint, PBR, 30 steps, ~40 min on an 8 GB card. Paint's own clean colour everywhere: brightest, no baked-in shading, but a looser redraw of your picture (faces hidden in hair or fur can get lost).",
         "method": "hunyuan-paint",
         "paint_model": "hunyuan3d-paintpbr-v2-1",
         "min_free_gb": 12,
