@@ -25,7 +25,7 @@ Open it at `http://<host>:29995`.
 | NVIDIA (RTX 30/40/50) | `compose.nvidia.yaml` | **untested**: written for CUDA 12.8, not yet run |
 | AMD Strix Halo (Ryzen AI Max) | `compose.rocm.yaml` (default `GFX=gfx1151`) | **untested** |
 | AMD RX 7000 / RX 9000 | `compose.rocm.yaml` with `GFX=gfx110X-all` / `gfx120X-all` | **untested** |
-| AMD RX 5500 XT (gfx1012) | the original development build | tested; needs PyTorch built from source, not included here |
+| AMD RX 5000 / RX 6000 (RDNA1/2) | `compose.rocm.yaml` with `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030` etc. | tested on an RX 5500 XT (gfx1012); uses AMD's development builds (PyTorch 2.17, ROCm 10.4) |
 
 The app itself detects the GPU family at start-up (see `app/gpuinfo.py`) and adapts its stats and fan
 control; the Dockerfile is what differs per vendor.
@@ -45,6 +45,9 @@ docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
 
 For an RX 7000 card: `GFX=gfx110X-all docker compose -f compose.rocm.yaml up -d --build`.
+For an RX 5000/6000 card: `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012 docker compose -f compose.rocm.yaml up -d --build`
+(`gfx1030` for an RX 6800/6900; the GPU names are listed in `docker/Dockerfile.rocm-dev`). This uses AMD's nightly
+development builds of PyTorch and ROCm; the first build compiles torchvision, about 20 minutes more.
 
 The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
 

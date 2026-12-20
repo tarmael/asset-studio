@@ -574,6 +574,10 @@ class Paint21:
             if len(args) > 1: args[1] = "cpu"
             return tuple(t.to("cuda", torch.float16) if torch.is_tensor(t) else t for t in _enc(*args, **kw))
         p.encode_prompt = enc_cpu
+        # diffusers takes the pipeline's device from the first of its parts it looks at, in an order that
+        # changes from run to run (a set); when that is the text encoder it decides everything runs on the
+        # CPU and fails ("Cannot generate a cpu tensor from a generator of type cuda"). It runs on the GPU.
+        type(p)._execution_device = property(lambda self: torch.device("cuda"))
         p.vae.enable_slicing()
         self.pipe, self.dino = p, model_dir("dinov2-giant", "facebook/dinov2-giant")
 

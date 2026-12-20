@@ -1,10 +1,12 @@
 # docker compose -f compose.rocm.yaml up -d --build        then open http://localhost:29995
 # Strix Halo by default; set GFX (see docker/Dockerfile.rocm) for an RDNA3/RDNA4 card.
+# RX 5000/6000 (and anything else AMD's dev builds cover): DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012
+#   (see that file for the GFX names)
 services:
   studio:
     build:
       context: .
-      dockerfile: docker/Dockerfile.rocm
+      dockerfile: ${DOCKERFILE:-docker/Dockerfile.rocm}
       args: {GFX: "${GFX:-gfx1151}"}
     image: asset-studio:rocm
     ports: ["29995:8190"]

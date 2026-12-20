@@ -1,0 +1,112 @@
+# syntax=docker/dockerfile:1
+# Asset Studio for AMD GPUs on AMD's development builds of ROCm and PyTorch (https://dev.repo.amd.com/rocm):
+# PyTorch 2.17 on ROCm 10.4, Python 3.14, Debian 13. These builds cover far more cards than the release
+# wheels Dockerfile.rocm uses, including RDNA1/RDNA2 (RX 5000/6000: gfx1010-gfx1036), so no PyTorch has to be
+# compiled from source. They are unreleased nightlies: test a new build before relying on it.
+# Build from the project root:
+#   docker build -f docker/Dockerfile.rocm-dev -t asset-studio:rocm-dev .                       (RX 5500/5600/5700, gfx1012)
+#   docker build -f docker/Dockerfile.rocm-dev --build-arg GFX=gfx1030 -t asset-studio:rocm-dev .   (RX 6800/6900)
+# GFX is a folder name under https://dev.repo.amd.com/rocm/pytorch/whl-next/ minus "amd-torch-device-"
+# (gfx1010 ... gfx1036, gfx110x, gfx1151, gfx12-0, ...). ROCM_BUILD and TORCH pick one nightly: every
+# package (torch, triton, ROCm runtime) must come from the same build hash, which fetch-rocm-wheels.py does.
+# Audio is a separate layer on top:  docker build -f docker/Dockerfile.audio --build-arg BASE=asset-studio:rocm-dev ...
+ARG GFX=gfx1012
+ARG PY=3.14
+ARG ROCM_BUILD=9afcee3a3269261377fabd414ed1488d91afa0a4
+ARG TORCH=2.17.0a0+gitc9373e99
+# torchvision has no build for this torch on AMD's server (its 0.29 builds pin torch 2.14), so it's compiled
+ARG VISION_REF=4174d08e42fb04453a373a1208bb086913347adf
+
+# ---- stable-diffusion.cpp with Vulkan (needs no ROCm)
+FROM debian:13 AS sd
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates libvulkan-dev glslc spirv-headers && rm -rf /var/lib/apt/lists/*
+RUN git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp /src
+WORKDIR /src
+RUN cmake -B build -DSD_VULKAN=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)"
+
+# ---- source code the image uses (pinned)
+FROM debian:13 AS src
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1 /src/h21 && git -C /src/h21 checkout 82920d6 \
+ && git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2 /src/h20 && git -C /src/h20 checkout f8db630 \
+ && git clone https://github.com/VAST-AI-Research/TripoSG /src/tsg && git -C /src/tsg checkout fc5c409
+
+# ---- Python + PyTorch (shared by the build and final stages)
+FROM debian:13 AS torch
+ARG GFX PY ROCM_BUILD TORCH
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git libgomp1 libgl1 libglib2.0-0 \
+      libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
+# Debian 13 ships Python 3.13; uv installs a standalone 3.14 build into /opt/python
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
+ && UV_PYTHON_INSTALL_DIR=/opt/python uv python install ${PY} \
+ && UV_PYTHON_INSTALL_DIR=/opt/python uv venv --seed -p ${PY} /venv
+ENV PATH=/venv/bin:$PATH
+COPY docker/fetch-rocm-wheels.py /tmp/
+RUN python /tmp/fetch-rocm-wheels.py /wheels-torch --build ${ROCM_BUILD} --python cp$(echo ${PY} | tr -d .) --gfx ${GFX} --torch ${TORCH} \
+ && pip install --no-cache-dir --extra-index-url https://dev.repo.amd.com/rocm/core/whl-next/ /wheels-torch/*.whl numpy \
+ && rm -rf /wheels-torch /tmp/fetch-rocm-wheels.py
+# Lock torch and triton to this build: any later pip install that would swap them (for example for a CUDA
+# torch from PyPI, which is how a running container lost its GPU once) fails instead.
+COPY <<"EOF" /usr/local/bin/pin-packages
+#!/venv/bin/python
+"""pin-packages <regex>: append name==version for installed packages matching it to /etc/pip-constraints.txt"""
+import re, sys
+from importlib.metadata import distributions
+with open("/etc/pip-constraints.txt", "a") as f:
+    for d in sorted(distributions(), key=lambda d: d.metadata["Name"].lower()):
+        if re.fullmatch(sys.argv[1], d.metadata["Name"].lower()):
+            line = f'{d.metadata["Name"]}=={d.version}'; f.write(line + "\n"); print("pinned", line)
+EOF
+RUN chmod +x /usr/local/bin/pin-packages && pin-packages "torch|triton|rocm|rocm[-_]sdk[-_].*|amd[-_]torch[-_]device[-_].*"
+ENV PIP_CONSTRAINT=/etc/pip-constraints.txt
+
+# ---- compiled parts: torchvision and the texture baker's two extensions, against this torch
+FROM torch AS build
+ARG GFX ROCM_BUILD VISION_REF
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build && rm -rf /var/lib/apt/lists/*
+# the ROCm compiler (hipcc) of the same build; only this stage carries it
+RUN pip install --no-cache-dir --extra-index-url https://dev.repo.amd.com/rocm/core/whl-next/ "rocm[devel]==10.4.0.dev0+${ROCM_BUILD}" \
+ && pip install --no-cache-dir pybind11 setuptools wheel
+RUN git clone -q https://github.com/pytorch/vision /vision && git -C /vision checkout -q ${VISION_REF}
+RUN export ROCM_HOME=$(rocm-sdk path --root) ROCM_PATH=$(rocm-sdk path --root) PYTORCH_ROCM_ARCH=${GFX} \
+ && cd /vision && FORCE_CUDA=1 MAX_JOBS=$(nproc) pip wheel --no-build-isolation --no-deps -w /out . > /vision.log 2>&1 \
+ || (grep -nE "error" /vision.log | head -30; tail -40 /vision.log; exit 1)
+COPY --from=src /src/h20/hy3dgen/texgen/custom_rasterizer /b/cr
+COPY --from=src /src/h20/hy3dgen/texgen/differentiable_renderer /b/dr
+RUN export ROCM_HOME=$(rocm-sdk path --root) ROCM_PATH=$(rocm-sdk path --root) PYTORCH_ROCM_ARCH=${GFX} \
+ && cd /b/cr && pip wheel --no-build-isolation --no-deps -w /out . \
+ && cd /b/dr && pip wheel --no-build-isolation --no-deps -w /out .
+
+# ---- app
+FROM torch
+COPY --from=sd /src/build/bin/ /usr/local/bin/
+COPY --from=build /out /wheels-built
+RUN pip install --no-cache-dir /wheels-built/*.whl && rm -rf /wheels-built && pin-packages torchvision
+# transformers 4.48.3, not the 4.46.0 the other builds use: 4.46 needs tokenizers <0.21, which has no Python 3.14
+# build and can't be compiled for it (it uses CPython internals outside the stable ABI); 4.48.3 is the first
+# release that takes tokenizers 0.21, whose abi3 wheel runs on 3.14.
+# libopengl0/libegl1/libxkbcommon0: pymeshlab's plugins (its remeshing and file filters) won't load without them
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake libopengl0 libegl1 libxkbcommon0 \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.48.3" accelerate einops omegaconf trimesh pymeshlab pygltflib \
+      opencv-python-headless scikit-image timm peft torchdiffeq matplotlib tqdm "rembg[cpu]" onnxruntime xatlas \
+      fastapi "uvicorn[standard]" python-multipart jaxtyping typeguard \
+ && apt-get purge -y build-essential cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+COPY --from=src /src/h21/hy3dshape /app/hy3dshape
+COPY --from=src /src/h20/hy3dgen /app/hy3d2/hy3dgen
+COPY --from=src /src/h21/hy3dpaint/hunyuanpaintpbr /app/hy3dpaint21/hunyuanpaintpbr
+COPY --from=src /src/tsg/triposg /app/triposg/triposg
+# gfx10/11 cards have no flash or memory-efficient attention kernels: allow the math fallback (both code bases).
+# TripoSG's fast decoder needs a CUDA-only extension (diso); the app uses the marching-cubes one.
+RUN sed -i "s/enable_math=False/enable_math=True/" /app/hy3dshape/hy3dshape/models/denoisers/hunyuandit.py /app/hy3d2/hy3dgen/shapegen/models/denoisers/*.py \
+ && sed -i "s/^from diso import DiffDMC/try:\\n    from diso import DiffDMC\\nexcept ImportError:\\n    DiffDMC = None/" /app/triposg/triposg/inference_utils.py
+# spandrel (MIT) runs RealESRGAN on Paint's views; --no-deps keeps this torch
+RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2" && pip install --no-cache-dir "mcp==2.4.0"
+COPY app/ /app/
+COPY scripts/mcp_server.py /app/mcp_server.py
+# TORCH_BLAS_PREFER_HIPBLASLT=0: hipBLASLt has no kernels for older cards, so use rocBLAS
+ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 TORCH_BLAS_PREFER_HIPBLASLT=0 \
+    MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen
+WORKDIR /app
+CMD ["python", "/app/server.py"]

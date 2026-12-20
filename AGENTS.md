@@ -20,7 +20,8 @@ Pick the build:
 | Strix Halo (Radeon 8050S/8060S, gfx1151) | `compose.rocm.yaml` | default `GFX=gfx1151` |
 | RX 7000 (gfx110x) | `compose.rocm.yaml` | `GFX=gfx110X-all` |
 | RX 9000 (gfx120x) | `compose.rocm.yaml` | `GFX=gfx120X-all` |
-| Older AMD (RX 5000/6000), Intel, no GPU | none here | tell the user: not supported by these builds |
+| RX 5000/6000 (gfx101x/gfx103x) | `compose.rocm.yaml` | `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030`/`gfx1031`/`gfx1032`: AMD's dev builds, nightly, tell the user |
+| Older AMD, Intel, no GPU | none here | tell the user: not supported by these builds |
 
 Needs: about 60 GB free disk for models (SSD preferred), 32 GB RAM recommended, 8 GB+ VRAM (or 32 GB+
 unified memory on Strix Halo). If short on any of these, tell the user before downloading.
