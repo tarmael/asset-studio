@@ -10,7 +10,7 @@ services:
     ports: ["29995:8190"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8190/api/state', timeout=10)"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8190/api/health', timeout=10)"]
       interval: 30s
       timeout: 15s
       start_period: 60s

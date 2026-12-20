@@ -56,6 +56,9 @@ for p in model_index.json feature_extractor/preprocessor_config.json scheduler/s
 # Paint's unet loader, patched to read the .safetensors copy
 cp scripts/paint_unet_modules.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0-turbo/unet/modules.py"
 
+# ---- texturing: RealESRGAN x4 (BSD-3, 64 MB) upscales the 512 px views Paint draws before they are baked
+get lllyasviel/Annotators          RealESRGAN_x4plus.pth                            upscale/RealESRGAN_x4plus.pth
+
 # ---- texturing: Hunyuan3D-2.0 Paint full (non-turbo), the "hunyuan-full" texture profile (~5.3 GB)
 if [ -z "${SKIP_PAINT_FULL:-}" ]; then
   for p in model_index.json feature_extractor/preprocessor_config.json scheduler/scheduler_config.json text_encoder/config.json \

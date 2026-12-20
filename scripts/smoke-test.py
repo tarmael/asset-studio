@@ -5,9 +5,12 @@ Queues one full pipeline: text -> image (klein) -> 3D (hy21, 10 steps) -> textur
 waits until no job is queued or running, then reports every job it started, with errors, outputs and
 peak VRAM lines from the logs. Exits non-zero if any job failed or an expected output is missing.
 
-    python3 scripts/smoke-test.py [--url http://localhost:29995] [--timeout 7200]
+    python3 scripts/smoke-test.py [--url http://localhost:29995] [--timeout 7200] [--key as_...]
+
+From this computer the default auto-login answers; otherwise pass an API key (Settings > My account),
+or set ASSET_STUDIO_KEY.
 """
-import argparse, json, sys, time, urllib.request
+import argparse, json, os, sys, time, urllib.request
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--url", default="http://localhost:29995")
@@ -15,11 +18,12 @@ ap.add_argument("--timeout", type=int, default=7200, help="seconds to wait for t
 ap.add_argument("--model", default="klein")
 ap.add_argument("--shape", default="hy21")
 ap.add_argument("--texture", default="project,hunyuan")
+ap.add_argument("--key", default=os.environ.get("ASSET_STUDIO_KEY", ""), help="API key, if auto-login doesn't cover this computer")
 a = ap.parse_args()
 
 def call(path, body=None):
     req = urllib.request.Request(a.url + path, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json"} | ({"Authorization": "Bearer " + a.key} if a.key else {}))
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 

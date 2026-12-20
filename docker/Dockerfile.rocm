@@ -41,7 +41,12 @@ RUN pip install --no-cache-dir jaxtyping typeguard scikit-image \
  && git clone https://github.com/VAST-AI-Research/TripoSG /src/tsg && git -C /src/tsg checkout fc5c409 \
  && mkdir -p /app/triposg && cp -r /src/tsg/triposg /app/triposg/triposg \
  && sed -i "s/^from diso import DiffDMC/try:\\n    from diso import DiffDMC\\nexcept ImportError:\\n    DiffDMC = None/" /app/triposg/triposg/inference_utils.py
+# spandrel (MIT) runs RealESRGAN on Paint's 512 px views; --no-deps keeps the GPU build of torch
+RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2"
+# MCP endpoint for agents at /mcp (its own layer, so changing it doesn't rebuild the steps above)
+RUN pip install --no-cache-dir "mcp==2.4.0"
 COPY app/ /app/
+COPY scripts/mcp_server.py /app/mcp_server.py
 # Strix Halo shares system RAM with the GPU (up to ~96 GB): keep the whole shape model resident
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 RESIDENT_GB=64 \
     MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen

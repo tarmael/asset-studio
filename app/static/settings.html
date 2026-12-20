@@ -38,6 +38,16 @@ input[type=checkbox]{accent-color:var(--acc);margin-top:8px}
 #msg{font-size:13px}
 #msg.ok{color:var(--ok)} #msg.err{color:var(--bad)}
 .dirty{color:var(--acc)}
+.tree{list-style:none;margin:0;padding-left:18px}
+.tree.top{padding-left:0}
+.tree label{display:flex;gap:6px;align-items:flex-start;padding:1px 0;font-size:13px}
+.tree input{margin-top:3px}
+.tree .off{color:var(--dim)}
+.key{font:13px ui-monospace,monospace;background:var(--bg);border:1px solid var(--acc);border-radius:7px;padding:8px;word-break:break-all;margin:6px 0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.ok{color:var(--ok)} .err{color:var(--bad)}
+details summary{cursor:pointer;color:var(--dim);font-size:12px;margin:6px 0}
+input[type=password]{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px}
 </style>
 </head>
 <body>
@@ -45,8 +55,10 @@ input[type=checkbox]{accent-color:var(--acc);margin-top:8px}
   <h1>Asset Studio</h1><span class="dim">Settings · <code id="path">config.json</code></span>
   <span class="sp"></span>
   <span id="msg"></span>
+  <span class="dim" id="who"></span>
   <button class="btn s" id="reload" title="Throw away unsaved edits and load config.json again">Reload</button>
   <button class="btn" id="save">Save</button>
+  <button class="btn s" id="signout" title="Sign out of this browser (it won't be auto-logged-in again until someone signs in)">Sign out</button>
   <a class="btn s" href="/">← Studio</a>
 </header>
 <main>
@@ -56,7 +68,7 @@ input[type=checkbox]{accent-color:var(--acc);margin-top:8px}
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const TITLES = {t2i: "Text → image", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", turnaround: "Turnaround", audio: "Audio"};
+const TITLES = {t2i: "Text → image", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", turnaround: "Turnaround", audio: "Audio", system: "System"};
 // fields with a fixed set of values get a dropdown; notes explain the tuning ones
 const CHOICES = {
   "m2t.method": ["project", "hunyuan-paint", "repaint"],
@@ -66,19 +78,33 @@ const CHOICES = {
 };
 const NOTES = {
   "m2t.offload": "model: parts swap between RAM and GPU (default). sequential: layer by layer, least VRAM, slowest. none: all on the GPU, fastest, most VRAM.",
-  "m2t.min_free_gb": "Refuse to start unless this much system RAM is free (ZFS cache counted as free), instead of being killed mid-load.",
+  "m2t.steps": "Paint only: diffusion steps for the full model (Tencent's default 30; fewer is faster, rougher). Turbo always runs 10 and ignores this.",
+  "m2t.min_free_gb": "Refuse to start unless this much system RAM is free, instead of being killed mid-load. 0 = don't check. See System → free_ram_extra_gb if your system keeps RAM in a cache it frees on demand.",
+  "system.free_ram_extra_gb": "GiB your system frees on demand that Linux doesn't report as available (some filesystem caches). Added to free RAM before the min_free_gb check. 0 = believe the kernel.",
 };
-let cfg = null, tab = null, dirty = false;
+let cfg = null, tab = null, dirty = false, ME = null;
+const ACCOUNT_TABS = {_me: "My account", _users: "Users", _access: "Access"};
 
 function setMsg(t, cls = "") { $("#msg").textContent = t; $("#msg").className = cls; }
 function markDirty() { dirty = true; setMsg("Unsaved changes", "dirty"); }
 
 async function load() {
-  const r = await fetch("/api/config"); const d = await r.json();
-  cfg = d.config; $("#path").textContent = d.path; dirty = false; setMsg("");
-  const secs = Object.keys(cfg).filter(k => !k.startsWith("_") && typeof cfg[k] === "object" && cfg[k] && !Array.isArray(cfg[k]));
-  if (!tab || !(tab in cfg) && tab !== "_raw") tab = secs.includes("m2t") ? "m2t" : secs[0];
-  $("#tabs").innerHTML = secs.map(s => `<button data-t="${s}">${esc(TITLES[s] || s)}</button>`).join("") + `<button data-t="_raw">Raw JSON</button>`;
+  ME = await (await fetch("/api/me")).json();
+  $("#who").textContent = `${ME.name} (${ME.how})`;
+  let secs = [];
+  if (ME.can.system) {
+    const r = await fetch("/api/config"); const d = await r.json();
+    cfg = d.config; $("#path").textContent = d.path;
+    secs = Object.keys(cfg).filter(k => !k.startsWith("_") && typeof cfg[k] === "object" && cfg[k] && !Array.isArray(cfg[k]));
+  } else { cfg = {}; $("#path").textContent = "your account"; }
+  dirty = false; setMsg("");
+  const acct = ["_me", ...(ME.can.users ? ["_users", "_access"] : [])];
+  const params = new URLSearchParams(location.search).get("tab");
+  if (params && !tab) tab = params;
+  if (!tab || !(tab in cfg) && tab !== "_raw" && !acct.includes(tab)) tab = secs.includes("m2t") ? "m2t" : secs[0] || "_me";
+  if (tab === "_raw" && !ME.can.system) tab = "_me";
+  $("#tabs").innerHTML = secs.map(s => `<button data-t="${s}">${esc(TITLES[s] || s)}</button>`).join("") +
+    (ME.can.system ? `<button data-t="_raw">Raw JSON</button>` : "") + acct.map(t => `<button data-t="${t}">${ACCOUNT_TABS[t]}</button>`).join("");
   render();
 }
 
@@ -98,6 +124,9 @@ function field(sec, obj, key, path) {
 
 function render() {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  const acct = tab in ACCOUNT_TABS;
+  $("#save").style.display = $("#reload").style.display = acct ? "none" : "";
+  if (acct) return ({_me: renderMe, _users: renderUsers, _access: renderAccess})[tab]();
   if (tab === "_raw") {
     $("#body").innerHTML = `<section><h2>config.json</h2><p class="help">The whole file. Edits here replace everything when you save.</p>
       <textarea class="raw" id="raw">${esc(JSON.stringify(cfg, null, 2))}</textarea></section>`;
@@ -139,7 +168,7 @@ function syncRaw() {
 }
 
 $("#body").addEventListener("input", e => {
-  const el = e.target, p = el.dataset.p; if (!p) return;
+  const el = e.target, p = el.dataset.p; if (!p || tab in ACCOUNT_TABS) return;
   const path = p.split("|"), k = el.dataset.k;
   if (k === "bool") setAt(path, el.checked);
   else if (k === "num") { if (el.value === "" || isNaN(+el.value)) { el.classList.add("bad-in"); return; } setAt(path, +el.value); }
@@ -150,7 +179,7 @@ $("#body").addEventListener("input", e => {
 $("#body").addEventListener("change", e => { if (e.target.type === "checkbox" || e.target.tagName === "SELECT") e.target.dispatchEvent(new Event("input", {bubbles: true})); });
 
 $("#body").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button"); if (!b || tab in ACCOUNT_TABS) return;
   const pr = cfg[tab].profiles;
   if (b.dataset.del !== undefined) {
     if (!confirm(`Delete profile "${b.dataset.del}"? (Not saved until you press Save.)`)) return;
@@ -175,6 +204,166 @@ $("#save").onclick = async () => {
   else { const d = await r.json().catch(() => ({})); setMsg("Not saved: " + (d.detail || r.statusText), "err"); }
 };
 $("#reload").onclick = () => { if (!dirty || confirm("Discard unsaved changes?")) load(); };
+$("#signout").onclick = async () => { await fetch("/api/logout", {method: "POST"}); location.href = "/login?next=/settings"; };
+
+// ---------------------------------------------------------------- accounts
+const call = async (method, url, body) => {
+  const r = await fetch(url, {method, headers: {"Content-Type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || r.statusText);
+  return d;
+};
+const flash = (el, t, ok = true) => { el.textContent = t; el.className = ok ? "ok" : "err"; };
+const showKey = (box, key) => { box.innerHTML = `<div class="key">${esc(key)}</div><div class="row"><button class="btn s" data-copy>Copy</button>
+  <span class="dim">Shown once: store it now. Send it as <code>Authorization: Bearer &lt;key&gt;</code>.</span></div>`;
+  box.querySelector("[data-copy]").onclick = () => navigator.clipboard.writeText(key); };
+
+function renderMe() {
+  const m = ME;
+  $("#body").innerHTML = `<section><h2>Signed in as ${esc(m.name)}</h2>
+    <p class="help">How: ${esc(m.how)} from ${esc(m.ip)}. Roles: ${esc(m.roles.join(", ") || "none")}.</p></section>
+    <section><h2>Password</h2>
+      ${m.has_password ? `<label class="f"><span>Current</span><input type="password" id="pwcur" autocomplete="current-password"></label>` :
+        `<p class="help">No password set: this account can only be used through auto-login or the API. Set one to be able to sign in from anywhere else.</p>`}
+      <label class="f"><span>New</span><input type="password" id="pwnew" autocomplete="new-password"></label>
+      <label class="f"><span>Again</span><input type="password" id="pwnew2" autocomplete="new-password"></label>
+      <div class="row"><button class="btn s" id="pwsave">Change password</button><span id="pwmsg"></span></div>
+      <p class="help">Changing it signs this account out everywhere else. Leave both blank to remove the password.</p></section>
+    <section><h2>API access</h2>
+      <p class="help">For scripts and agents. With a key, send <code>Authorization: Bearer &lt;key&gt;</code> from anywhere that can reach the studio.
+Without a key, send the header <code>X-User: ${esc(m.name)}</code>; that only works from addresses on the auto-login allow list.</p>
+      <label class="row"><input type="checkbox" id="apion"${m.api_enabled ? " checked" : ""}> API access on</label>
+      <div class="row">Key: <b>${m.has_key ? esc(m.key_hint) : "none (no key needed from the allow list)"}</b></div>
+      <div class="row"><button class="btn s" id="keynew">${m.has_key ? "Replace key" : "Generate key"}</button>
+        ${m.has_key ? `<button class="btn s bad" id="keyclr">Remove key</button>` : ""}<span id="apimsg"></span></div>
+      <div id="keybox"></div></section>`;
+  $("#pwsave").onclick = async () => {
+    if ($("#pwnew").value !== $("#pwnew2").value) return flash($("#pwmsg"), "the two new passwords differ", false);
+    try { await call("POST", "/api/me/password", {current: $("#pwcur")?.value || "", new: $("#pwnew").value});
+          flash($("#pwmsg"), "Saved"); ME = await (await fetch("/api/me")).json(); }
+    catch (e) { flash($("#pwmsg"), e.message, false); }
+  };
+  $("#apion").onchange = async e => { try { await call("POST", "/api/me/api", {enabled: e.target.checked}); flash($("#apimsg"), e.target.checked ? "API on" : "API off"); }
+    catch (err) { flash($("#apimsg"), err.message, false); } };
+  $("#keynew").onclick = async () => {
+    if (ME.has_key && !confirm("Replace the key? The old one stops working now.")) return;
+    try { const d = await call("POST", "/api/me/api-key"); ME = await (await fetch("/api/me")).json(); renderMe(); showKey($("#keybox"), d.key); }
+    catch (e) { flash($("#apimsg"), e.message, false); } };
+  if ($("#keyclr")) $("#keyclr").onclick = async () => { if (!confirm("Remove the key? Then the API works without one, from the allow list only.")) return;
+    await call("DELETE", "/api/me/api-key"); ME = await (await fetch("/api/me")).json(); renderMe(); };
+}
+
+let AUTH = null;
+async function loadAuth() { AUTH = await call("GET", "/api/auth"); }
+
+function treeHtml(nodes, roles, top = true) {
+  return `<ul class="tree${top ? " top" : ""}">` + nodes.map(n => `<li><label><input type="checkbox" data-role="${esc(n.id)}"${roles.includes(n.id) ? " checked" : ""}>
+    <span>${esc(n.label)}</span></label>${n.children && n.children.length ? treeHtml(n.children, roles, false) : ""}</li>`).join("") + "</ul>";
+}
+// a ticked role covers everything under it (and Admin covers everything): show those ticked and greyed
+function syncTree(box) {
+  const admin = box.querySelector('[data-role="admin"]').checked;
+  box.querySelectorAll("[data-role]").forEach(cb => {
+    if (cb.dataset.role === "admin") return;
+    const covered = admin || [...box.querySelectorAll("[data-role]")].some(o => o !== cb && o.checked && !o.disabled && cb.dataset.role.startsWith(o.dataset.role + "."));
+    if (covered) { if (!cb.disabled) cb.dataset.was = cb.checked ? "1" : ""; cb.checked = true; cb.disabled = true; }
+    else if (cb.disabled) { cb.disabled = false; cb.checked = cb.dataset.was === "1"; }
+    cb.closest("label").classList.toggle("off", covered);
+  });
+}
+function rolesFrom(box, original) {
+  const known = new Set([...box.querySelectorAll("[data-role]")].map(c => c.dataset.role));
+  return [...box.querySelectorAll("[data-role]")].filter(c => c.checked && !c.disabled).map(c => c.dataset.role)
+    .concat(original.filter(r => !known.has(r)));          // roles for models no longer in config.json are kept
+}
+
+async function renderUsers() {
+  try { await loadAuth(); } catch (e) { $("#body").innerHTML = `<section class="err">${esc(e.message)}</section>`; return; }
+  $("#body").innerHTML = `<section><h2>Users<span class="sp"></span><button class="btn s" id="adduser">+ New user</button></h2>
+    <p class="help">Tick a heading to give everything under it, including models added to config.json later. Admin gives everything.
+Users without a password can only come in through auto-login or the API. Role changes apply on the user's next click.</p>
+    <div class="cards">${AUTH.users.map(u => `<div class="card" data-user="${esc(u.name)}">
+      <h3>${esc(u.name)}${u.name === ME.name ? ' <span class="dim">(you)</span>' : ""}<span class="sp"></span>
+        <button class="btn s bad" data-deluser>Delete</button></h3>
+      ${treeHtml(AUTH.roles, u.roles)}
+      <label class="row"><input type="checkbox" data-disabled${u.disabled ? " checked" : ""}> Disabled (can't sign in, key stops working)</label>
+      <label class="row"><input type="checkbox" data-api${u.api_enabled ? " checked" : ""}> API access on</label>
+      <div class="row dim">Password: ${u.has_password ? "set" : "none"} · API key: ${u.has_key ? esc(u.key_hint) : "none"}</div>
+      <label class="f"><span>New password</span><input type="password" data-pw autocomplete="new-password" placeholder="leave blank to keep"></label>
+      <div class="row"><button class="btn s" data-saveuser>Save</button>
+        ${u.has_password ? `<button class="btn s" data-nopw title="Remove the password: auto-login and API only">Remove password</button>` : ""}
+        <button class="btn s" data-key>${u.has_key ? "Replace key" : "Generate key"}</button>
+        ${u.has_key ? `<button class="btn s bad" data-clrkey>Remove key</button>` : ""}<span data-msg></span></div>
+      <div data-keybox></div></div>`).join("")}</div></section>`;
+  document.querySelectorAll("[data-user]").forEach(card => {
+    const name = card.dataset.user, u = AUTH.users.find(x => x.name === name), msg = card.querySelector("[data-msg]");
+    syncTree(card); card.querySelectorAll("[data-role]").forEach(cb => cb.onchange = () => syncTree(card));
+    const save = async pw => {
+      try { await call("PUT", `/api/auth/users/${encodeURIComponent(name)}`, {roles: rolesFrom(card, u.roles),
+              disabled: card.querySelector("[data-disabled]").checked, api_enabled: card.querySelector("[data-api]").checked,
+              password: pw === undefined ? (card.querySelector("[data-pw]").value || null) : pw});
+            flash(msg, "Saved"); if (name === ME.name) ME = await (await fetch("/api/me")).json(); setTimeout(renderUsers, 700); }
+      catch (e) { flash(msg, e.message, false); }
+    };
+    card.querySelector("[data-saveuser]").onclick = () => save();
+    card.querySelector("[data-nopw]")?.addEventListener("click", () => confirm(`Remove ${name}'s password?`) && save(""));
+    card.querySelector("[data-deluser]").onclick = async () => {
+      if (!confirm(`Delete user ${name}? Their jobs and files stay.`)) return;
+      try { await call("DELETE", `/api/auth/users/${encodeURIComponent(name)}`); renderUsers(); } catch (e) { flash(msg, e.message, false); }
+    };
+    card.querySelector("[data-key]").onclick = async () => {
+      if (u.has_key && !confirm("Replace the key? The old one stops working now.")) return;
+      try { const d = await call("POST", `/api/auth/users/${encodeURIComponent(name)}/api-key`); showKey(card.querySelector("[data-keybox]"), d.key); }
+      catch (e) { flash(msg, e.message, false); }
+    };
+    card.querySelector("[data-clrkey]")?.addEventListener("click", async () => {
+      if (!confirm("Remove the key? Then API calls need X-User and come from the allow list only.")) return;
+      await call("DELETE", `/api/auth/users/${encodeURIComponent(name)}/api-key`); renderUsers();
+    });
+  });
+  $("#adduser").onclick = async () => {
+    const name = prompt("New user name (letters, digits, . _ -):"); if (!name) return;
+    if (AUTH.users.some(u => u.name === name)) return alert("That user already exists.");
+    const pw = prompt(`Password for ${name} (blank = none: auto-login and API only):`, ""); if (pw === null) return;
+    try { await call("PUT", `/api/auth/users/${encodeURIComponent(name)}`, {roles: ["gen"], password: pw}); renderUsers(); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+async function renderAccess() {
+  try { await loadAuth(); } catch (e) { $("#body").innerHTML = `<section class="err">${esc(e.message)}</section>`; return; }
+  const a = AUTH.auto_login;
+  $("#body").innerHTML = `<section><h2>Auto-login on the LAN</h2>
+    <p class="help">Browsers on these computers are signed in as the chosen user without a password. Anyone else gets the sign-in page.
+Signing out from a browser stops auto-login there until someone signs in on it again.</p>
+    <label class="row"><input type="checkbox" id="alon"${a.enabled ? " checked" : ""}> Auto-login on</label>
+    <label class="f"><span>Sign in as</span><select id="aluser">${AUTH.users.map(u => `<option${u.name === a.user ? " selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+    <label class="f"><span>Allow list</span><textarea id="alallow" rows="3" style="font:13px ui-monospace,monospace">${esc(a.allow || "")}</textarea>
+      <div class="note">Comma-separated: <code>192.168.1.20</code> one computer · <code>192.168.1.0/24</code> a network ·
+      <code>192.168.1.*</code> or <code>10.*</code> wildcards · <code>192.168.1.10-40</code> a range · <code>*</code> anywhere.
+      The default is this computer plus private home-network ranges. Also used for keyless API calls.</div></label>
+    <label class="f"><span>Extra host names</span><input type="text" id="alhosts" value="${esc(a.hosts || "")}" placeholder="studio.example.com">
+      <div class="note">Auto-login only answers when the address bar shows an IP, <code>localhost</code>, a one-word name or a <code>.local</code>/<code>.lan</code>/<code>.home.arpa</code> name
+      (so other websites can't use it through DNS tricks). List any other names you use here.</div></label>
+    <label class="f"><span>Trusted proxies</span><input type="text" id="alproxy" value="${esc(AUTH.trusted_proxies || "")}" placeholder="none">
+      <div class="note">Only if a reverse proxy sits in front: its address, so the X-Forwarded-For it sends is believed. Leave empty otherwise.</div></label>
+    <div class="row"><button class="btn" id="alsave">Save</button><span id="almsg"></span></div></section>
+    <section><h2>Check</h2><p class="help" id="alcheck"></p></section>`;
+  const check = () => {
+    const y = AUTH.you;
+    $("#alcheck").innerHTML = `This browser reaches the studio from <b>${esc(y.ip)}</b> as <b>${esc(y.host)}</b>` +
+      (y.lan_host ? "" : " (not a LAN name: add it under Extra host names for auto-login)") + ".<br>" +
+      `If every computer shows the same address here (often a Docker gateway like 172.17.0.1), Docker isn't passing the real addresses through:
+      then an allow list can't tell computers apart; switch auto-login off and use passwords.`;
+  };
+  check();
+  $("#alsave").onclick = async () => {
+    try { await call("PUT", "/api/auth/access", {enabled: $("#alon").checked, user: $("#aluser").value, allow: $("#alallow").value,
+            hosts: $("#alhosts").value, trusted_proxies: $("#alproxy").value}); flash($("#almsg"), "Saved"); }
+    catch (e) { flash($("#almsg"), e.message, false); }
+  };
+}
+
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 load();
 </script>

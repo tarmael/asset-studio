@@ -3,10 +3,11 @@
 Jobs come from the web UI or from the watched input folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
-import json, os, random, re, shutil, signal, subprocess, threading, time, uuid
+import json, os, random, re, secrets, shutil, signal, subprocess, threading, time, urllib.parse, uuid
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -35,6 +36,49 @@ current = {"proc": None, "job": None}
 
 def now(): return datetime.now().isoformat(timespec="seconds")
 def log(msg): print(f"{datetime.now():%F %T} {msg}", flush=True)
+
+# ---------------------------------------------------------------- run journal
+# Every project folder gets job.log: what was queued and by whom, every file copied or moved in or out
+# (from where, to where, why), each stage, each model run (with a pointer to its own log) and the result.
+# Each model run's own .log starts with what it was handed (arguments, input files, environment) and ends
+# with its exit code and the files it made.
+JOURNAL = "job.log"
+BAR = "=" * 4
+
+def human(n):
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB": return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+
+def file_line(path):
+    try:
+        st = os.stat(path)
+        return f"{path}  ({human(st.st_size)}, modified {datetime.fromtimestamp(st.st_mtime):%F %T})"
+    except OSError:
+        return f"{path}  (missing)"
+
+def heading(title): return f"\n{BAR} {title} {BAR}  {datetime.now():%F %T}\n"
+
+def journal(d, title, lines=()):
+    """Append a headed section to <d>/job.log. Never raises: logging mustn't break a job."""
+    if not d or not os.path.isdir(d): return
+    try:
+        with open(os.path.join(d, JOURNAL), "a", encoding="utf-8") as f:
+            f.write(heading(title))
+            for l in ([lines] if isinstance(lines, str) else lines): f.write(f"  {l}\n")
+    except OSError as e:
+        log(f"couldn't write {d}/{JOURNAL}: {e}")
+
+def transfer(src, dst, op="copy", why="", d=None):
+    """Copy or move a file (or a folder, for move) and record it under FILE TRANSFER in the project's job.log
+    (`d`, or the folder it lands in). Returns the destination path, like shutil.copy/move."""
+    if op != "move" and os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))
+    before = file_line(src) if os.path.isfile(src) else f"{src}  (folder)"
+    out = {"copy": shutil.copy, "copy2": shutil.copy2, "move": shutil.move}[op](src, dst)
+    target = d or (out if os.path.isdir(out) else os.path.dirname(out))
+    journal(target, "FILE TRANSFER", [f"what:  {why or op}", f"how:   {op}" + (f" by {auth.current.get()}" if auth.current.get() else ""),
+                                      f"from:  {before}", f"to:    {file_line(out) if os.path.isfile(out) else out + '  (folder)'}"])
+    return out
 
 def save():
     with lock:
@@ -65,6 +109,11 @@ def add_job(kind, name, params, inputs=None, source="ui", front=False, after=Non
          "log": [], "dir": folder}
     if parent: j["parent"] = parent
     with lock:
+        owner = auth.current.get()
+        if not owner:   # follow-up jobs made by the worker belong to whoever queued the first one
+            src = next((x for x in state["jobs"] if x["id"] in (parent, after)), None)
+            owner = src and src.get("user")
+        if owner: j["user"] = owner
         if after:   # keep a pipeline's follow-up jobs together, after the job (and its earlier follow-ups)
             idx = next((i for i, x in enumerate(state["jobs"]) if x["id"] == after), None)
             if idx is None:
@@ -80,6 +129,11 @@ def add_job(kind, name, params, inputs=None, source="ui", front=False, after=Non
         save()
     wake.set()
     log(f"queued {kind} '{name}' from {source}")
+    journal(folder, "JOB QUEUED", [f"id:      {j['id']}", f"kind:    {kind}", f"name:    {name}",
+            f"by:      {j.get('user') or '(no user: ' + source + ')'}", f"source:  {source}",
+            f"parent:  {parent or after or '-'}", f"folder:  {folder}", "params:"] +
+            ["  " + l for l in json.dumps(params, indent=2, default=str).splitlines()] +
+            ["inputs:"] + ([f"  {k}: {file_line(v)}" for k, v in (inputs or {}).items()] or ["  (none)"]))
     return j
 
 def safe_name(s, fallback="job"):
@@ -132,14 +186,14 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
         "hunyuan": {"description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
                     "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "offload": "model", "min_free_gb": 8},
         "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
-                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14},
+                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14, "steps": 30},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
                   "method": "repaint", "t2i": "klein"},
         "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
@@ -178,6 +232,12 @@ DEFAULT_TURNAROUND = {
 
 def material_cfg(): return {**DEFAULT_MATERIAL, **config().get("material", {})}
 def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **config().get("turnaround", {})}
+
+DEFAULT_SYSTEM = {
+    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel.",
+    "free_ram_extra_gb": 0}
+
+def system_cfg(): return {**DEFAULT_SYSTEM, **config().get("system", {})}
 
 def finish_cfg():
     return {**DEFAULT_FINISH, **config().get("finish", {})}
@@ -317,7 +377,7 @@ def run_turnaround(job):
 
 def views_to_3d(job, model, views, params):
     name, d = new_project("3dmv", f"{job['name']}_{model}")
-    inputs = {v: shutil.copy(f, os.path.join(d, f"{name}_{v}.png")) for v, f in views.items()}
+    inputs = {v: transfer(f, os.path.join(d, f"{name}_{v}.png"), why=f"{v} view from turnaround job {job['id']}") for v, f in views.items()}
     params.pop("shape", None)                  # single-image shape profiles don't apply to a view set
     return add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
                    parent=job["id"], folder=d)
@@ -510,17 +570,26 @@ def run_texturing(job, mesh, refs, methods, prompt):
         set_stage(job, f"texture {m} ({i + 1}/{len(methods)})")
         with lock: job["progress"] = None
         method = {"hunyuan-paint": "hunyuan"}.get(prof.get("method"), prof.get("method"))
+        jp = job["params"]
+        if jp.get("start"):                  # repaint part (or all) of an already textured model
+            if method != "repaint": failures.append(f"{m}: area repaint needs a repaint (klein/qwen) profile"); continue
+            method = "repaint-area"
         cmd = ["python", "/app/texture3d.py", mesh, out, "--method", method, "--seed", str(random.randrange(2**31))]
+        if method == "repaint-area":
+            cmd += ["--start", mesh, "--strength", str(jp.get("strength", 0.6))]
+            if jp.get("area"): cmd += ["--area", jp["area"]]
         for v, f in refs.items(): cmd += ["--" + v, f]
         full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
         if full_prompt: cmd += ["--prompt", full_prompt]
         if method == "hunyuan":
             cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo"),
-                    "--offload", prof.get("offload", "model"), "--min-free-gb", str(prof.get("min_free_gb", 0))]
+                    "--offload", prof.get("offload", "model"), "--min-free-gb", str(prof.get("min_free_gb", 0)),
+                    "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
+            if prof.get("steps"): cmd += ["--steps", str(prof["steps"])]
         for k, flag in (("faces", "--faces"), ("size", "--size")):
             if prof.get(k): cmd += [flag, str(prof[k])]
         try:
-            if method == "repaint": cmd += ["--sd-args", json.dumps(sd_edit_args(prof.get("t2i", m)))]
+            if method in ("repaint", "repaint-area"): cmd += ["--sd-args", json.dumps(sd_edit_args(prof.get("t2i", m)))]
         except Exception as e:
             failures.append(f"{m}: {e}"); continue
         t0 = time.time()
@@ -583,7 +652,7 @@ def move_project(job, sub):
     dst_root = sdir(job["kind"], sub); os.makedirs(dst_root, exist_ok=True)
     dst, i = os.path.join(dst_root, job["name"]), 2
     while os.path.exists(dst): dst, i = os.path.join(dst_root, f"{job['name']}-{i}"), i + 1
-    shutil.move(src, dst)
+    transfer(src, dst, "move", f"project folder → {sub}/")
     with lock: _repath(job, src, dst)
 
 def finish_project(job, status, err):
@@ -600,7 +669,7 @@ def finish_project(job, status, err):
             base, ext = os.path.splitext(os.path.basename(o["path"]))
             dst, i = os.path.join(out_root, base + ext), 2
             while os.path.exists(dst): dst, i = os.path.join(out_root, f"{base}-{i}{ext}"), i + 1
-            shutil.copy2(src, dst)
+            transfer(src, dst, "copy2", "finished file → output folder", d=job["dir"])
             o["work"], o["path"] = o["path"], dst
         save()
 
@@ -641,6 +710,7 @@ def set_stage(job, stage):
         job["progress"] = job["sub_i"] = job["sub_n"] = None
         update_overall(job)
         save()
+    journal(job.get("dir"), f"STAGE {job['step_i']}/{job['steps_total']}: {stage}")
 
 def set_substage(job, info):
     sub = info.get("stage")
@@ -654,9 +724,43 @@ def set_substage(job, info):
         update_overall(job)
         save()
 
+ENV_SHOWN = re.compile(r"^(CUDA_|HIP_|HSA_|ROCM|PYTORCH_|HF_|TORCH|RESIDENT_GB|OMP_|MIOPEN|GFX|TZ$)")
+
+def args_lines(cmd):
+    """The command one argument per line, a --flag and its value together, files with size and date."""
+    out, i = [f"program: {cmd[0]}"], 1
+    while i < len(cmd):
+        a = cmd[i]
+        if a.startswith("--") and i + 1 < len(cmd) and not cmd[i + 1].startswith("--"):
+            v = cmd[i + 1]; i += 2
+            out.append(f"  {a} {file_line(v) if os.path.isfile(v) else v}")
+        else:
+            out.append(f"  {file_line(a) if os.path.isfile(a) else a}"); i += 1
+    return out
+
 def run_logged(job, cmd, logfile):
+    """Run one model/helper process, streaming its output into `logfile` between headed sections:
+    what it was handed, what it printed, and what it left behind."""
+    t0, started = time.time(), now()
+    watch = {os.path.dirname(logfile), job.get("dir")}
+    before = {os.path.join(w, f): os.path.getmtime(os.path.join(w, f)) for w in watch if w and os.path.isdir(w)
+              for f in os.listdir(w) if os.path.isfile(os.path.join(w, f))}
+    journal(job.get("dir"), "MODEL RUN START", [f"stage:   {job.get('stage')}", f"log:     {logfile}",
+                                               f"command: {' '.join(cmd)}"])
     with open(logfile, "w") as lf:
-        lf.write(" ".join(cmd) + "\n\n"); lf.flush()
+        w = lambda *ls: (lf.write("".join(l + "\n" for l in ls)), lf.flush())
+        w(f"{BAR} ASSET STUDIO RUN {BAR}  {started}",
+          f"  job:     {job['id']}  {job['kind']}  {job['name']}",
+          f"  by:      {job.get('user') or '(no user)'}   source: {job.get('source')}",
+          f"  stage:   {job.get('stage')}  (step {job.get('step_i') or '?'} of {job.get('steps_total') or '?'})",
+          f"  project: {job.get('dir')}", "",
+          f"{BAR} HANDED TO THE MODEL {BAR}", *("  " + l for l in args_lines(cmd)),
+          f"  working folder: {os.getcwd()}", "",
+          f"{BAR} JOB SETTINGS {BAR}", *("  " + l for l in json.dumps(job.get("params", {}), indent=2, default=str).splitlines()), "",
+          f"{BAR} JOB INPUT FILES {BAR}", *([f"  {k}: {file_line(v)}" for k, v in job.get("inputs", {}).items()] or ["  (none)"]), "",
+          f"{BAR} ENVIRONMENT {BAR}", *(f"  {k}={v}" for k, v in sorted(os.environ.items()) if ENV_SHOWN.match(k)), "",
+          f"{BAR} FULL COMMAND {BAR}", "  " + " ".join(cmd), "",
+          f"{BAR} MODEL OUTPUT {BAR}")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 start_new_session=True)
         current["proc"] = proc
@@ -667,13 +771,14 @@ def run_logged(job, cmd, logfile):
             if ch in "\r\n":
                 line = buf.strip(); buf = ""
                 if not line: continue
-                lf.write(line + "\n")
                 if line.startswith("@@"):
                     try:
-                        set_substage(job, json.loads(line[2:]))
+                        info = json.loads(line[2:]); set_substage(job, info)
+                        lf.write(f"\n---- {info.get('stage')}" + (f" ({info['n']}/{info['of']})" if info.get("n") else "") + f" ----  {datetime.now():%T}\n")
                     except ValueError:
-                        pass
+                        lf.write(line + "\n")
                     continue
+                lf.write(line + "\n")
                 m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
                 with lock:
                     if m and m.re.pattern.startswith("(Sampling"):
@@ -686,7 +791,14 @@ def run_logged(job, cmd, logfile):
                 buf += ch
         rc = proc.wait()
         current["proc"] = None
-        return rc
+        made = sorted(p for w in watch if w and os.path.isdir(w) for p in (os.path.join(w, f) for f in os.listdir(w))
+                      if os.path.isfile(p) and p != logfile and os.path.basename(p) != JOURNAL and before.get(p) != os.path.getmtime(p))
+        secs = round(time.time() - t0)
+        res = [f"exit code: {rc}" + ("  (cancelled)" if job.get("cancel") else "  (ok)" if rc == 0 else "  (FAILED)"),
+               f"time:      {secs // 60}m {secs % 60}s", "files written or changed:"] + ([f"  {file_line(p)}" for p in made] or ["  (none)"])
+        w("", f"{BAR} RESULT {BAR}  {now()}", *("  " + l for l in res))
+    journal(job.get("dir"), "MODEL RUN END", [f"log:       {logfile}"] + res)
+    return rc
 
 def worker():
     while True:
@@ -704,13 +816,22 @@ def worker():
             continue
         fan_set(state["fan"]["percent"])
         log(f"start {job['kind']} '{job['name']}'")
+        t0 = time.time()
+        journal(job.get("dir"), "JOB STARTED", [f"id: {job['id']}", f"planned steps: {job.get('steps_total')}",
+                                               f"queued: {job['created']}   started: {job['started']}"])
         try:
             {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio}.get(job["kind"], run_3d)(job)
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
+            import traceback
             status, err = "failed", str(e)
+            journal(job.get("dir"), "ERROR", traceback.format_exc().rstrip().splitlines())
         try: finish_project(job, status, err)
         except Exception as e: log(f"couldn't file away '{job['name']}': {e}")
+        secs = round(time.time() - t0)
+        journal(job.get("dir"), f"JOB {status.upper()}", [f"time: {secs // 60}m {secs % 60}s"] + ([f"error: {err}"] if err else []) +
+                ["outputs:"] + ([f"  {o.get('type')}: {o['path']}" + (f"  (working copy {o['work']})" if o.get("work") else "")
+                                 for o in job["outputs"]] or ["  (none)"]))
         with lock:
             job.update(status=status, error=err, finished=now(), stage=None)
             current["job"] = None
@@ -733,7 +854,7 @@ def take(paths, d):
     """Move input files out of the watched folder into the project's processing folder."""
     moved = {}
     for key, p in paths.items():
-        moved[key] = shutil.move(p, os.path.join(d, os.path.basename(p)))
+        moved[key] = transfer(p, os.path.join(d, os.path.basename(p)), "move", f"{key}: picked up from the watched input folder")
     return moved
 
 def scan_t2i():
@@ -747,12 +868,12 @@ def scan_t2i():
         except Exception as e:
             with lock: name = unique_name(safe_name(base), "t2i")
             d = os.path.join(sdir("t2i", "failed"), name); os.makedirs(d)
-            shutil.move(f, os.path.join(d, os.path.basename(f)))
+            transfer(f, os.path.join(d, os.path.basename(f)), "move", "prompt file rejected → failed/")
             open(os.path.join(d, "error.txt"), "w").write(str(e) + "\n")
             log(f"rejected {f}: {e}"); continue
         kind = "material" if params.pop("material", False) else "t2i"
         name, d = new_project(kind, base)
-        shutil.move(f, os.path.join(d, os.path.basename(f)))
+        transfer(f, os.path.join(d, os.path.basename(f)), "move", "prompt file picked up from the watched input folder")
         add_job(kind, name, params, source="folder", folder=d)
 
 def view_of(fname):
@@ -799,7 +920,7 @@ def scan_texture():
         if "front" not in members:
             if time.time() - newest > 600:
                 name, d = new_project("texture", base)
-                take(members, d); shutil.move(d, os.path.join(sdir("texture", "failed"), name))
+                take(members, d); transfer(d, os.path.join(sdir("texture", "failed"), name), "move", "no front reference → failed/")
                 open(os.path.join(sdir("texture", "failed"), name, "error.txt"), "w").write(
                     f"no {base}_front image next to {g}: texturing needs at least a front reference\n")
             continue
@@ -821,8 +942,96 @@ def watcher():
             except Exception as e: log(f"watcher error in {fn.__name__}: {e}")
         time.sleep(POLL)
 
+# ---------------------------------------------------------------- accounts
+import auth
+
+PUBLIC = {"/login", "/api/login", "/api/logout", "/api/health", "/favicon.ico"}
+UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+class AuthMiddleware:
+    """Works out who is calling (API key, X-User from the allow list, session cookie, then LAN
+    auto-login) before any route runs, and puts the name in auth.current for the route to check."""
+    def __init__(self, app): self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http": return await self.app(scope, receive, send)
+        req = Request(scope)
+        ip = auth.client_ip(req.client.host if req.client else "", req.headers)
+        host = req.headers.get("host", "")
+        bearer = req.headers.get("authorization", "")
+        key = bearer[7:].strip() if bearer.lower().startswith("bearer ") else req.headers.get("x-api-key", "").strip()
+        user, how = None, None
+        internal = req.headers.get("x-studio-internal")
+        if internal and secrets.compare_digest(internal, auth.INTERNAL):
+            # a tool of the built-in MCP server (/mcp) calling the API in-process for the user it already identified
+            user, how, ip = req.headers.get("x-studio-user"), req.headers.get("x-studio-how", "mcp"), req.headers.get("x-studio-ip", ip)
+            if user not in auth.store()["users"] or auth.store()["users"][user].get("disabled"):
+                return await self.deny(scope, receive, send, 401, "that user no longer exists or is disabled")
+        elif key:
+            user, how = auth.key_user(key), "api key"
+            if not user: return await self.deny(scope, receive, send, 401, "API key not valid, or API access is off for its user")
+        elif req.headers.get("x-user"):
+            user, how = auth.keyless_user(req.headers["x-user"], ip, host), "api (no key)"
+            if not user: return await self.deny(scope, receive, send, 401,
+                "X-User without a key works only for a user whose API access is on with no key set, from an address on the allow list")
+        else:
+            user = auth.session_user(req.cookies.get(auth.COOKIE)); how = "session" if user else None
+            if not user and not req.cookies.get(auth.NOAUTO):
+                user = auth.auto_user(ip, host); how = "auto-login" if user else None
+            # a cookie or the caller's address is sent by the browser whatever page asks: refuse other sites
+            if user and req.method in UNSAFE:
+                origin = req.headers.get("origin", "")
+                fwd = req.headers.get("x-forwarded-host", "")
+                if req.headers.get("sec-fetch-site") == "cross-site" or \
+                   (origin and origin.split("://", 1)[-1] not in (host, fwd)):
+                    return await self.deny(scope, receive, send, 403, "request from another site refused")
+        path = scope["path"]
+        if not user and path not in PUBLIC:
+            if req.method == "GET" and not path.startswith(("/api/", "/file", "/mcp")) and path not in ("/openapi.json",):
+                nxt = path + (("?" + scope["query_string"].decode()) if scope.get("query_string") else "")
+                return await RedirectResponse("/login?next=" + urllib.parse.quote(nxt), 303)(scope, receive, send)
+            return await self.deny(scope, receive, send, 401, "sign in first" if not path.startswith("/mcp") else
+                "send your API key: Authorization: Bearer as_... (Settings > My account > API access)")
+        scope.setdefault("state", {}).update(as_user=user, as_how=how, as_ip=ip)   # for the MCP tools (see mount_mcp)
+        t1, t2 = auth.current.set(user), auth.request_info.set({"ip": ip, "how": how, "host": host})
+        try: await self.app(scope, receive, send)
+        finally: auth.current.reset(t1); auth.request_info.reset(t2)
+
+    async def deny(self, scope, receive, send, code, msg):
+        hdr = {"WWW-Authenticate": 'Bearer realm="asset-studio"'} if code == 401 else None
+        await JSONResponse({"detail": msg}, code, headers=hdr)(scope, receive, send)
+
+def require(perm):
+    if not auth.can(perm): raise HTTPException(403, f"{auth.current.get() or 'you'}: no permission ({perm})")
+
+def may_touch(job):
+    """Your own jobs, or anyone's with Queue manager."""
+    return auth.can("queue") or (job.get("user") and job.get("user") == auth.current.get())
+
+def need_gen(t2i=(), i2m=(), m2t=(), audio=(), material=False):
+    """403 naming every model this request would use that the caller isn't allowed."""
+    want = [f"gen.3d.t2i.{m}" for m in t2i] + [f"gen.3d.i2m.{m}" for m in i2m] + \
+           [f"gen.3d.m2t.{m}" for m in m2t] + [f"gen.audio.{m}" for m in audio] + (["gen.3d.material"] if material else [])
+    miss = [w for w in dict.fromkeys(want) if not auth.can(w)]
+    if miss: raise HTTPException(403, "not allowed for " + (auth.current.get() or "you") + ": " +
+                                 ", ".join(m.split(".", 2)[-1] for m in miss))
+
+def default_t2i(models):
+    c = config()["t2i"]
+    m = models or c.get("default_models", list(c["profiles"]))
+    return list(c["profiles"]) if m == ["all"] else m
+
+def default_shapes(shapes, kind):
+    return shapes or config()["i2m"].get(f"default_{kind}") or list(shape_profiles(kind))[:1]
+
+def readable(path):
+    """A file under the studio folder, but never the system folder (queue state, auth.json)."""
+    return inside(path, [ROOT]) and not inside(path, [DATA, os.path.join(ROOT, "system")])
+
 # ---------------------------------------------------------------- API
-app = FastAPI()
+app = FastAPI(title="Asset Studio", version=open(os.path.join(os.path.dirname(__file__), "..", "VERSION")).read().strip()
+              if os.path.exists(os.path.join(os.path.dirname(__file__), "..", "VERSION")) else "0.1")
+app.add_middleware(AuthMiddleware)
 
 class T2IReq(BaseModel):
     prompt: str
@@ -892,6 +1101,14 @@ class TexReq(BaseModel):
     tex_prompt: str = ""
     front: bool = False
     height: str | None = None
+
+class AreaReq(BaseModel):
+    path: str                                   # the textured model the brush was used on (as shown)
+    points: list[list[float]] = []              # [x, y, z, radius] in that file's coordinates; empty = whole model
+    bounds: list[list[float]] | None = None     # [[min x, y, z], [max x, y, z]] of that file, to map the points
+    prompt: str = ""
+    strength: float = 0.6
+    method: str = ""                            # a repaint profile (klein, qwen); default: the first one
 
 class FolderTex(BaseModel):
     texture: list[str]
@@ -974,14 +1191,21 @@ def check_config(cfg):
                     errs.append(f"m2t.{name}: offload must be model, sequential or none")
                 if not isinstance(p.get("min_free_gb", 0), (int, float)):
                     errs.append(f"m2t.{name}: min_free_gb must be a number")
+                st = p.get("steps", 0)
+                if st and (not isinstance(st, int) or isinstance(st, bool) or st < 1):
+                    errs.append(f"m2t.{name}: steps must be a whole number of 1 or more")
                 if p.get("method") == "repaint" and p.get("t2i", name) not in cfg["t2i"].get("profiles", {}):
                     errs.append(f"m2t.{name}: t2i profile '{p.get('t2i', name)}' doesn't exist")
             if sec == "i2m" and p.get("input", "single") not in ("single", "views"):
                 errs.append(f"i2m.{name}: input must be single or views")
+    extra = (cfg.get("system") or {}).get("free_ram_extra_gb", 0)
+    if not isinstance(extra, (int, float)) or isinstance(extra, bool) or extra < 0:
+        errs.append("system.free_ram_extra_gb must be a number, 0 or more")
     return errs
 
 @app.get("/api/config")
 def api_config_get():
+    require("system")
     return {"config": config(), "path": CONFIG}
 
 class ConfigBody(BaseModel):
@@ -989,6 +1213,7 @@ class ConfigBody(BaseModel):
 
 @app.put("/api/config")
 def api_config_put(body: ConfigBody):
+    require("system")
     errs = check_config(body.config)
     if errs: raise HTTPException(400, "; ".join(errs))
     with lock:
@@ -1021,27 +1246,37 @@ def audio_info():
 @app.get("/api/state")
 def api_state():
     with lock:
-        cfg, tex, shapes, err = {}, {}, {}, None
+        cfg, tex, shapes, err, repaint = {}, {}, {}, None, []
         defaults, dshape, fin = [], {}, {}
         try:
             c = config()
             f = finish_cfg(); fin = {"faces": f.get("faces"), "height": f.get("height")}
-            cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items()}
-            defaults = c["t2i"].get("default_models", list(cfg))
-            tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items()}
+            ok = lambda sec, k: auth.can(f"gen.3d.{sec}.{k}")   # only the models this user may use
+            cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items() if ok("t2i", k)}
+            defaults = [m for m in c["t2i"].get("default_models", list(cfg)) if m in cfg]
+            tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items() if ok("m2t", k)}
+            repaint = [k for k, v in c["m2t"]["profiles"].items() if v.get("method") == "repaint" and k in tex]
             shapes = {k: {"description": v.get("description", ""), "input": v.get("input", "single")}
-                      for k, v in c["i2m"]["profiles"].items()}
-            dshape = {"single": c["i2m"].get("default_single", []), "views": c["i2m"].get("default_views", [])}
+                      for k, v in c["i2m"]["profiles"].items() if ok("i2m", k)}
+            dshape = {"single": [s for s in c["i2m"].get("default_single", []) if s in shapes],
+                      "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
         return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
-                "tex_methods": tex, "shapes": shapes, "default_shapes": dshape, "config_error": err,
-                "finish": fin, "audio": audio_info()}
+                "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
+                "finish": fin, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
+                "me": me()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    if r.then3d or r.texture or r.shape or r.turnaround:
+        tex = r.texture or (turnaround_cfg().get("texture", []) if r.turnaround else [])
+        need_gen(t2i=default_t2i(r.models), i2m=default_shapes([] if r.turnaround else r.shape, "views" if r.turnaround else "single"), m2t=tex)
+    else:
+        need_gen(t2i=default_t2i(r.models))
+    r.front = r.front and auth.can("queue")
     params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "count": max(1, min(16, r.count)),
               "seed": r.seed, "width": r.width, "height": r.height}
     if r.steps: params["steps"] = r.steps
@@ -1061,6 +1296,7 @@ def api_t2i(r: T2IReq):
 def api_audio(r: AudioReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
     if r.profile not in audio_profiles(): raise HTTPException(400, f"unknown audio profile: {r.profile}")
+    need_gen(audio=[r.profile]); r.front = r.front and auth.can("queue")
     params = {"profile": r.profile, "prompt": r.prompt.strip(), "seed": r.seed, "count": max(1, min(8, r.count))}
     for k in ("lyrics", "seconds", "voice", "steps"):
         if getattr(r, k): params[k] = getattr(r, k).strip() if isinstance(getattr(r, k), str) else getattr(r, k)
@@ -1071,6 +1307,7 @@ def api_audio(r: AudioReq):
 @app.post("/api/material")
 def api_material(r: MaterialReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    need_gen(t2i=r.models or [material_cfg()["model"]], material=True); r.front = r.front and auth.can("queue")
     params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "seed": r.seed}
     for k in ("width", "height", "normal_strength"):
         if getattr(r, k): params[k] = getattr(r, k)
@@ -1085,6 +1322,10 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
+    multi = len(files) > 1 or bool(vlist and vlist[0])
+    need_gen(i2m=default_shapes([x.strip() for x in shape.split(",") if x.strip()], "views" if multi else "single"),
+             m2t=[x.strip() for x in texture.split(",") if x.strip()])
+    if not auth.can("queue"): front = ""
     first = safe_name(files[0].filename or "image.png", "image.png")
     if name.strip(): base = name
     elif len(files) == 1 and not (vlist and vlist[0]) and not view_of(first)[1]: base = os.path.splitext(first)[0]
@@ -1095,6 +1336,8 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         fn = safe_name(f.filename or f"image{i}.png", f"image{i}.png")
         p = os.path.join(d, fn)
         with open(p, "wb") as o: shutil.copyfileobj(f.file, o)
+        journal(d, "FILE TRANSFER", [f"what:  image uploaded from the browser/API" + (f" by {auth.current.get()}" if auth.current.get() else ""),
+                                     f"from:  {f.filename}", f"to:    {file_line(p)}"])
         saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
     params = {"steps": int(steps)} if steps.strip() else {}
     params.update(tex_params(texture.split(","), tex_prompt))
@@ -1102,11 +1345,14 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     def reject(msg): shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, msg)
     if seed.strip(): params["seed"] = int(seed)
     shapes = [x.strip() for x in shape.split(",") if x.strip()]
+    # one file is a single image even when its name ends in _front/_back/...: only an explicit view list
+    # (the UI's view-set boxes) makes one file a view set, which then fails the front+back check below
+    single = len(saved) == 1 and not (vlist and vlist[0])
     if shapes:
-        try: check_shapes(shapes, "single" if len(saved) == 1 and not saved[0][0] else "views")
+        try: check_shapes(shapes, "single" if single else "views")
         except ValueError as e: reject(str(e))
         params["shape"] = shapes
-    if len(saved) == 1 and not saved[0][0]:
+    if single:
         return add_job("3d", pname, params, {"image": saved[0][1]}, front=front == "1", folder=d)
     inputs = {}
     for v, p, fn in saved:
@@ -1119,13 +1365,14 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
 
 def image_to_3d(path, params, front=False, source="ui", after=None, parent=None):
     name, d = new_project("3d", os.path.splitext(os.path.basename(path))[0])
-    p = shutil.copy(path, d)
+    p = transfer(path, d, why="image sent on to image → 3D")
     return add_job("3d", name, params, {"image": p}, source=source, front=front, after=after,
                    parent=parent or after or job_that_made(path), folder=d)
 
 @app.post("/api/send3d")
 def api_send3d(r: Send3D):
-    if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
+    need_gen(i2m=default_shapes(r.shape, "single"), m2t=r.texture); r.front = r.front and auth.can("queue")
     params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt) | finish_params(r.faces, r.height)
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
@@ -1137,7 +1384,8 @@ def api_texture(r: TexReq):
     """Texture (or repaint) a model with the reference images of the job that made it. A textured
     model is repainted from its untextured base mesh, so textures never stack; the result is a new
     file next to the old one."""
-    if not inside(r.path, [ROOT]) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    need_gen(m2t=r.texture); r.front = r.front and auth.can("queue")
     params = tex_params(r.texture, r.tex_prompt)
     if not params: raise HTTPException(400, "pick at least one texture method")
     hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
@@ -1153,16 +1401,52 @@ def api_texture(r: TexReq):
                                                   if o.get("type") == "model" and not o.get("method")), None)
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
     name, d = new_project("texture", os.path.splitext(os.path.basename(mesh))[0])
-    params["mesh"] = shutil.copy(mesh, os.path.join(d, name + ".glb"))
+    params["mesh"] = transfer(mesh, os.path.join(d, name + ".glb"), why=f"untextured model from job {src['id']}")
     high = os.path.splitext(mesh)[0] + "_high.glb"
-    if os.path.exists(high): shutil.copy(high, os.path.join(d, name + "_high.glb"))
+    if os.path.exists(high): transfer(high, os.path.join(d, name + "_high.glb"), why="full-detail model (for the normal map)")
     if r.height is not None: params.update(finish_params("", r.height))
     elif "height" in src["params"]: params["height"] = src["params"]["height"]
-    refs = {v: shutil.copy(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}")) for v, f in refs.items()}
+    refs = {v: transfer(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}"), why=f"{v} reference image from job {src['id']}") for v, f in refs.items()}
     return add_job("texture", name, params, refs, front=r.front, parent=src["id"], folder=d)
+
+@app.post("/api/repaint-area")
+def api_repaint_area(r: AreaReq):
+    """Repaint the brushed part of a textured model (or refine all of it) with a repaint profile, guided by
+    the reference images of the job that made it. Starts from this texture: the result is a new file."""
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    m2t = config()["m2t"]["profiles"]
+    methods = [k for k, v in m2t.items() if v.get("method") == "repaint"]
+    method = r.method or next((m for m in methods if auth.can(f"gen.3d.m2t.{m}")), methods[0] if methods else "")
+    if method not in methods: raise HTTPException(400, f"'{method}' is not a repaint profile (have: {', '.join(methods) or 'none'})")
+    need_gen(m2t=[method])
+    if any(len(p) != 4 for p in r.points): raise HTTPException(400, "each point is [x, y, z, radius]")
+    if r.points and not r.bounds: raise HTTPException(400, "bounds are needed with points")
+    hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
+    with lock:
+        src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
+    if not src: raise HTTPException(400, "can't find the job that made this model (its reference images are needed)")
+    entry = next(o for o in src["outputs"] if hit(o))
+    if not entry.get("method"): raise HTTPException(400, "texture the model first: area repaint changes an existing texture")
+    start = entry.get("work") or entry["path"]   # the unfinished copy: the texture and UVs as painted
+    if not os.path.isfile(start): raise HTTPException(400, "the textured model's working copy is gone")
+    refs = refs_for(src)
+    if not all(os.path.exists(f) for f in refs.values()): raise HTTPException(400, "the reference images are gone")
+    name, d = new_project("texture", os.path.splitext(os.path.basename(start))[0] + "_area")
+    params = {"texture": [method], "mesh": transfer(start, os.path.join(d, name + ".glb"), why=f"textured model to repaint, from job {src['id']}"),
+              "start": True, "strength": min(max(r.strength, 0.1), 1.0)}
+    if r.prompt.strip(): params["tex_prompt"] = r.prompt.strip()
+    if r.points:
+        params["area"] = os.path.join(d, name + "_area.json")
+        with open(params["area"], "w") as f: json.dump({"points": r.points, "bounds": r.bounds}, f)
+    high = entry.get("high") or os.path.splitext(start)[0] + "_high.glb"
+    if high and os.path.exists(high): transfer(high, os.path.join(d, name + "_high.glb"), why="full-detail model (for the normal map)")
+    if "height" in src["params"]: params["height"] = src["params"]["height"]
+    refs = {v: transfer(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}"), why=f"{v} reference image from job {src['id']}") for v, f in refs.items()}
+    return add_job("texture", name, params, refs, parent=src["id"], folder=d)
 
 @app.post("/api/folder-texture")
 def api_folder_texture(r: FolderTex):
+    require("system")
     with lock:
         names = tex_names()
         state["folder_texture"] = [m for m in r.texture if m in names]; save()
@@ -1170,6 +1454,7 @@ def api_folder_texture(r: FolderTex):
 
 @app.post("/api/reorder")
 def api_reorder(r: Reorder):
+    require("queue")
     with lock:
         byid = {j["id"]: j for j in state["jobs"]}
         queued = [byid[i] for i in r.ids if i in byid and byid[i]["status"] == "queued"]
@@ -1227,6 +1512,7 @@ def api_history(jid: str):
 def api_cancel(jid: str):
     with lock:
         j = find(jid)
+        if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
         if j["status"] == "queued":
             j["status"] = "cancelled"
             try: finish_project(j, "cancelled", None)
@@ -1242,6 +1528,7 @@ def api_cancel(jid: str):
 def api_retry(jid: str):
     with lock:
         j = find(jid)
+        if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
         if j["status"] in ("failed", "cancelled"):
             if j.get("dir") and os.path.isdir(j["dir"]) and "/processing/" not in j["dir"]:
                 for o in j["outputs"]:          # copies already in output/ from the failed run
@@ -1259,6 +1546,7 @@ def api_retry(jid: str):
 def api_remove(jid: str):
     with lock:
         j = find(jid)
+        if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
         if j["status"] == "running": raise HTTPException(400, "cancel it first")
         state["jobs"].remove(j); save()
     return {"ok": True}
@@ -1269,6 +1557,9 @@ def api_delete_output(r: DeleteReq):
     The project's working copy in done/ is kept."""
     outs = [sdir(st, "output") for st in set(STAGE.values())]
     if not inside(r.path, outs) or not os.path.isfile(r.path): raise HTTPException(400, "not a file in an output folder")
+    with lock:
+        owner = next((j for j in state["jobs"] if any(o.get("path") == r.path for o in j["outputs"])), None)
+    if not (auth.can("queue") or (owner and may_touch(owner))): raise HTTPException(403, "not your file (needs Queue manager)")
     os.remove(r.path)
     with lock:
         for j in state["jobs"]:
@@ -1279,12 +1570,14 @@ def api_delete_output(r: DeleteReq):
 
 @app.post("/api/clear-finished")
 def api_clear():
+    """Clears every finished job for a Queue manager, otherwise only your own."""
     with lock:
-        state["jobs"] = [j for j in state["jobs"] if j["status"] in ("queued", "running")]; save()
+        state["jobs"] = [j for j in state["jobs"] if j["status"] in ("queued", "running") or not may_touch(j)]; save()
     return {"ok": True}
 
 @app.post("/api/fan")
 def api_fan(f: Fan):
+    require("system")
     with lock:
         state["fan"] = {"percent": max(0, min(100, f.percent)), "auto_when_idle": f.auto_when_idle}; save()
     fan_set(state["fan"]["percent"] if current["job"] or not f.auto_when_idle else None)
@@ -1298,14 +1591,251 @@ def api_meta(path: str):
                 if o["path"] == path or o.get("work") == path: return o.get("meta", {})
     return {}
 
-@app.get("/file")
+@app.api_route("/file", methods=["GET", "HEAD"])
 def api_file(path: str):
-    if not inside(path, [ROOT]) or not os.path.isfile(path):
+    if not readable(path) or not os.path.isfile(path):
         raise HTTPException(404)
     return FileResponse(path, filename=os.path.basename(path) if path.endswith(".glb") else None)
 
+# ---------------------------------------------------------------- account endpoints
+def me():
+    name, info = auth.current.get(), auth.request_info.get()
+    u = auth.store()["users"].get(name or "", {})
+    return {"name": name, "roles": u.get("roles", []), "how": info.get("how"), "ip": info.get("ip"),
+            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material")},
+            "has_password": bool(u.get("password")), "api_enabled": bool(u.get("api", {}).get("enabled")),
+            "has_key": bool(u.get("api", {}).get("key")), "key_hint": u.get("api", {}).get("hint", "")}
+
+@app.get("/api/health")
+def api_health():
+    return {"ok": True}
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return open("/app/static/login.html").read()
+
+class LoginReq(BaseModel):
+    user: str
+    password: str
+
+def set_cookie(resp, name, value, days):
+    resp.set_cookie(name, value, max_age=days * 86400, httponly=True, samesite="lax", path="/")
+
+@app.post("/api/login")
+def api_login(r: LoginReq, request: Request):
+    ip = auth.request_info.get().get("ip") or auth.client_ip(request.client.host if request.client else "", request.headers)
+    if auth.throttled(ip): raise HTTPException(429, "too many failed sign-ins from this address; wait a few minutes")
+    if not auth.login(r.user.strip(), r.password, ip):
+        log(f"failed sign-in for '{r.user}' from {ip}")
+        raise HTTPException(401, "wrong user name or password")
+    resp = JSONResponse({"ok": True, "user": r.user.strip()})
+    set_cookie(resp, auth.COOKIE, auth.new_session(r.user.strip(), ip), auth.SESSION_DAYS)
+    resp.delete_cookie(auth.NOAUTO, path="/")
+    log(f"{r.user} signed in from {ip}")
+    return resp
+
+@app.post("/api/logout")
+def api_logout(request: Request):
+    auth.end_session(request.cookies.get(auth.COOKIE))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/")
+    set_cookie(resp, auth.NOAUTO, "1", 365)    # don't auto-login this browser again until it signs in
+    return resp
+
+@app.get("/api/me")
+def api_me():
+    return me()
+
+class PasswordReq(BaseModel):
+    current: str = ""
+    new: str
+
+@app.post("/api/me/password")
+def api_my_password(r: PasswordReq, request: Request):
+    name = auth.current.get()
+    with auth.lock:
+        u = auth.store()["users"][name]
+        if u.get("password") and not auth.check_password(r.current, u["password"]):
+            raise HTTPException(400, "current password is wrong")
+        u["password"] = auth.hash_password(r.new) if r.new else ""
+        auth.end_sessions(name, keep=request.cookies.get(auth.COOKIE)); auth.save()
+    return {"ok": True}
+
+class ApiToggle(BaseModel):
+    enabled: bool
+
+def _api_toggle(name, enabled):
+    with auth.lock:
+        auth.store()["users"][name].setdefault("api", {})["enabled"] = enabled; auth.save()
+    return {"ok": True}
+
+def _clear_key(name):
+    with auth.lock:
+        auth.store()["users"][name].setdefault("api", {}).update(key="", hint=""); auth.save()
+    return {"ok": True}
+
+@app.post("/api/me/api")
+def api_my_api(r: ApiToggle): return _api_toggle(auth.current.get(), r.enabled)
+
+@app.post("/api/me/api-key")
+def api_my_key(): return {"key": auth.new_key(auth.current.get())}
+
+@app.delete("/api/me/api-key")
+def api_my_key_clear(): return _clear_key(auth.current.get())
+
+# -- user administration (User administrator)
+@app.get("/api/auth")
+def api_auth():
+    require("users")
+    s = auth.store()
+    try: tree = auth.role_tree(config())
+    except Exception: tree = auth.role_tree({})
+    return {"users": [auth.public_user(n, u) for n, u in s["users"].items()], "auto_login": s["auto_login"],
+            "trusted_proxies": s.get("trusted_proxies", ""), "roles": tree,
+            "you": {"ip": auth.request_info.get().get("ip"), "host": auth.request_info.get().get("host"),
+                    "lan_host": auth.lan_host(auth.request_info.get().get("host"))}}
+
+class UserReq(BaseModel):
+    roles: list[str] = []
+    disabled: bool = False
+    password: str | None = None      # None = leave as is, "" = remove
+    api_enabled: bool = False
+
+@app.put("/api/auth/users/{name}")
+def api_user_put(name: str, r: UserReq):
+    require("users")
+    if not auth.USER_RE.match(name): raise HTTPException(400, "user names: letters, digits, . _ - (up to 32)")
+    if "admin" in r.roles and not auth.can("admin"): raise HTTPException(403, "only an Admin can give Admin")
+    with auth.lock:
+        users = auth.store()["users"]
+        old = users.get(name)
+        if old and "admin" in old.get("roles", []) and not auth.can("admin"):
+            raise HTTPException(403, "only an Admin can change an Admin")
+        new = dict(old or {"api": {"enabled": False, "key": "", "hint": ""}, "created": int(time.time()), "password": ""})
+        new.update(roles=sorted(set(r.roles)), disabled=r.disabled)
+        new["api"] = dict(new.get("api", {}), enabled=r.api_enabled)
+        if r.password is not None: new["password"] = auth.hash_password(r.password) if r.password else ""
+        try: auth.lockout_check({**users, name: new})
+        except ValueError as e: raise HTTPException(400, str(e))
+        users[name] = new
+        if r.disabled or r.password is not None: auth.end_sessions(name)
+        auth.save()
+    log(f"{auth.current.get()} {'changed' if old else 'added'} user {name}")
+    return auth.public_user(name, new)
+
+@app.delete("/api/auth/users/{name}")
+def api_user_delete(name: str):
+    require("users")
+    with auth.lock:
+        users = auth.store()["users"]
+        if name not in users: raise HTTPException(404, "no such user")
+        if "admin" in users[name].get("roles", []) and not auth.can("admin"): raise HTTPException(403, "only an Admin can remove an Admin")
+        rest = {k: v for k, v in users.items() if k != name}
+        try: auth.lockout_check(rest)
+        except ValueError as e: raise HTTPException(400, str(e))
+        del users[name]; auth.end_sessions(name)
+        al = auth.store()["auto_login"]
+        if al.get("user") == name: al["enabled"] = False
+        auth.save()
+    log(f"{auth.current.get()} removed user {name}")
+    return {"ok": True}
+
+@app.post("/api/auth/users/{name}/api-key")
+def api_user_key(name: str):
+    require("users")
+    if name not in auth.store()["users"]: raise HTTPException(404, "no such user")
+    return {"key": auth.new_key(name)}
+
+@app.delete("/api/auth/users/{name}/api-key")
+def api_user_key_clear(name: str):
+    require("users")
+    if name not in auth.store()["users"]: raise HTTPException(404, "no such user")
+    return _clear_key(name)
+
+class AccessReq(BaseModel):
+    enabled: bool
+    user: str
+    allow: str
+    hosts: str = ""
+    trusted_proxies: str = ""
+
+@app.put("/api/auth/access")
+def api_access(r: AccessReq):
+    require("users")
+    if r.enabled and r.user not in auth.store()["users"]: raise HTTPException(400, f"no user named {r.user}")
+    bad = auth.check_spec(r.allow) + auth.check_spec(r.trusted_proxies)
+    if bad: raise HTTPException(400, "can't read: " + ", ".join(bad))
+    with auth.lock:
+        auth.store()["auto_login"] = {"enabled": r.enabled, "user": r.user, "allow": r.allow.strip(), "hosts": r.hosts.strip()}
+        auth.store()["trusted_proxies"] = r.trusted_proxies.strip(); auth.save()
+    log(f"{auth.current.get()} changed auto-login: {'on for ' + r.user if r.enabled else 'off'}, allow {r.allow!r}")
+    return {"ok": True}
+
+# -- for scripts and agents
+@app.get("/api/jobs/{jid}")
+def api_job(jid: str):
+    with lock: return dict(find(jid))
+
+@app.get("/api/jobs/{jid}/wait")
+def api_job_wait(jid: str, timeout: float = 60):
+    """Returns when the job is no longer queued or running, or after `timeout` seconds (max 300),
+    so a script can wait without polling the whole state."""
+    end = time.time() + max(0, min(timeout, 300))
+    while True:
+        with lock: j = dict(find(jid))
+        if j["status"] not in ("queued", "running") or time.time() >= end: return j
+        time.sleep(1)
+
+@app.get("/api/jobs")
+def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100):
+    """The queue, filtered: status/kind/user are comma-separated; 'me' as user means the caller."""
+    st = {x for x in status.split(",") if x}; kd = {x for x in kind.split(",") if x}
+    us = {auth.current.get() if x == "me" else x for x in user.split(",") if x}
+    with lock:
+        out = [dict(j) for j in state["jobs"] if (not st or j["status"] in st) and (not kd or j["kind"] in kd)
+               and (not us or j.get("user") in us)]
+    return out[-max(1, min(limit, 1000)):]
+
+# ---------------------------------------------------------------- MCP for agents, at /mcp
+def mount_mcp():
+    """Serve the tools of scripts/mcp_server.py (copied to /app) at /mcp over streamable HTTP, so an agent
+    needs only the URL and its API key. The middleware has already identified the caller; each tool calls this
+    app in-process as that user, so every permission check is the API's own."""
+    try:
+        import mcp_server
+        try: import httpx2 as hx
+        except ImportError: import httpx as hx
+    except Exception as e:
+        log(f"MCP endpoint off (/mcp): {e}"); return
+    def headers(req):
+        st = (req.scope.get("state") or {}) if req is not None else {}
+        if not st.get("as_user"): raise mcp_server.StudioError("not signed in: send Authorization: Bearer <API key>")
+        return {"x-studio-internal": auth.INTERNAL, "x-studio-user": st["as_user"],
+                "x-studio-how": f"mcp ({st.get('as_how')})", "x-studio-ip": st.get("as_ip") or ""}
+    mcp_server.EMBEDDED = {"transport": hx.ASGITransport(app=app), "headers": headers,
+                           "url": lambda req: str(req.base_url).rstrip("/") if req is not None else ""}
+    srv = mcp_server.mcp
+    try:                                                    # mcp 2.x
+        from mcp.server.transport_security import TransportSecuritySettings
+        sub = srv.streamable_http_app(streamable_http_path="/mcp", stateless_http=True,
+                                      transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    except TypeError:                                       # mcp 1.x: the same, through settings
+        srv.settings.streamable_http_path, srv.settings.stateless_http = "/mcp", True
+        try:
+            from mcp.server.transport_security import TransportSecuritySettings
+            srv.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+        except ImportError: pass
+        sub = srv.streamable_http_app()
+    # (the accounts middleware does the host and origin checks; the SDK's own would refuse LAN host names)
+    app.router.routes.extend(sub.routes)
+    app.router.lifespan_context = lambda _app: sub.router.lifespan_context(sub)
+    log("MCP endpoint on at /mcp")
+
+mount_mcp()
+
 if __name__ == "__main__":
     import uvicorn
+    auth.store()
     for st in ("t2i", "hy3d", "texture", "material", "audio"):
         for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
     load(); save()

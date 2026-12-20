@@ -29,4 +29,5 @@ RUN P=/audio/ace/bin/pip && $P install -q --no-cache-dir --no-deps --ignore-requ
       vector-quantize-pytorch toml peft pytorch-wavelets pywavelets soundfile scipy typer-slim matplotlib
 COPY app/*.py /app/
 COPY app/static /app/static
+COPY scripts/mcp_server.py /app/mcp_server.py
 ENV AUDIO_HF_HOME=/models/audio/hf

@@ -67,6 +67,10 @@ button.go{width:100%;margin-top:14px}
 .bar i{display:block;height:100%;background:var(--acc);transition:width .5s}
 .grip{color:var(--dim);margin-right:2px}
 .empty{color:var(--dim);text-align:center;padding:20px}
+.qgroup{margin-bottom:10px}
+.qgroup h3{margin:4px 0 6px;font-size:12px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
+.qgroup h3 .cnt{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:0 6px;margin-left:4px;font-size:11px}
+.qgroup .empty{padding:8px;font-size:12px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
 .card img{width:100%;aspect-ratio:1;object-fit:cover;cursor:zoom-in;background:#0003}
@@ -79,13 +83,42 @@ button.go{width:100%;margin-top:14px}
 .card model-viewer{width:100%;aspect-ratio:1;background:#0003}
 details.log{grid-column:1/-1;font-size:11px;color:var(--dim)}
 details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0 0}
-.modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;z-index:9;padding:30px}
+.modal{position:fixed;inset:0;background:#000c;display:none;align-items:flex-start;justify-content:center;z-index:9;padding:30px;overflow-y:auto;overscroll-behavior:contain}
 .modal.on{display:flex}
+.modal>*{margin:auto}
+body.modal-open{overflow:hidden}
 .modal img,.modal model-viewer{max-width:92vw;max-height:88vh;width:min(92vw,88vh);height:min(92vw,88vh);object-fit:contain}
 .dialog{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px;width:min(460px,92vw)}
 .dialog h3{margin:0 0 12px;font-size:15px}
 .dialog .checks{margin-bottom:10px}
 .dialog.hist{width:min(820px,94vw);max-height:86vh;overflow:auto}
+.dialog.area{width:min(1100px,96vw)}
+.dialog.area h3{display:flex;align-items:center;gap:8px}
+.dialog h3 .sp{flex:1}
+.areawrap{display:flex;gap:14px;flex-wrap:wrap}
+.areawrap model-viewer{flex:1 1 520px;height:min(70vh,620px);background:#0003;border-radius:8px;touch-action:none}
+.areawrap model-viewer.brushing{cursor:crosshair;outline:2px solid #ff3d7f;outline-offset:-2px}
+.amode{display:flex;gap:4px;background:var(--panel2);padding:3px;border-radius:8px}
+.amode button{flex:1;background:none;border:0;color:var(--dim);padding:9px 12px;border-radius:6px;font:600 14px system-ui;cursor:pointer}
+.amode button.on{background:var(--bg);color:var(--text)}
+.amode button[data-mode=brush].on{color:#ff3d7f}
+.areago-bar{position:sticky;bottom:0;background:var(--panel);padding:8px 0 0;display:flex;gap:8px}
+.areago-bar .go{flex:1}
+@media(max-width:700px){
+  .modal{padding:6px}
+  .dialog.area{width:100%;padding:10px}
+  .areawrap{gap:10px}
+  .areawrap model-viewer{flex-basis:100%;height:52vh}
+  .areactl{flex-basis:100%}
+}
+.areactl{flex:1 1 260px;display:flex;flex-direction:column;gap:8px}
+.areactl textarea{min-height:70px}
+/* a zero-size anchor at the brushed point with the circle centred on it: model-viewer sets the hotspot's own transform
+   (dropping a translate(-50%,-50%) here), which hung each circle off the pointer to the bottom right */
+.adot{width:0;height:0;position:relative;pointer-events:none}
+.adot::before{content:"";position:absolute;width:var(--d);height:var(--d);left:calc(var(--d) / -2);top:calc(var(--d) / -2);
+  border-radius:50%;background:#ff3d7f;border:1px solid #fff8;opacity:.2;box-sizing:border-box}
+.adot[data-visible]{opacity:.75}
 .dialog.hist h3{display:flex;align-items:center;gap:8px}
 .tree,.tree ul{list-style:none;margin:0;padding-left:18px}
 .tree{padding-left:0}
@@ -107,7 +140,9 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
   <h1>Asset Studio</h1>
   <div class="tabs ws"><button data-ws="visual" class="on" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button></div>
   <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
-  <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Edit config.json: models, texture offload, defaults" style="text-decoration:none">Settings ↗</a>
+  <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Models (config.json), your account, users and LAN access" style="text-decoration:none">Settings ↗</a>
+  <span class="stat" id="whoami" title=""></span>
+  <button class="btn s" id="signout" title="Sign out of this browser (it won't be auto-logged-in again until someone signs in)">Sign out</button>
   <span class="stat" id="gpuname" title="">GPU <b id="busy">–</b></span>
   <span class="stat"><span id="memkind">VRAM</span> <b id="vram">–</b></span>
   <span class="stat">Clock <b id="clock">–</b></span>
@@ -220,12 +255,12 @@ details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0
 </section>
 
 <section>
-  <h2>Queue <span class="sp"></span><button class="btn s" id="clear" title="Remove finished, failed and cancelled jobs from the list (files are kept)">Clear finished</button></h2>
+  <h2>Jobs <span class="sp"></span><button class="btn s" id="clear" title="Remove finished, failed and cancelled jobs from the list (files are kept)">Clear finished</button></h2>
   <div id="queue"></div>
   <div class="hint">Drag waiting jobs to change the order. Files dropped in the input folders join the queue automatically.</div>
-  <label>Models from the <code>hy3d/input</code> and <code>texture/input</code> folders get textured with
+  <div id="folderbox"><label>Models from the <code>hy3d/input</code> and <code>texture/input</code> folders get textured with
     <span class="hint" style="display:inline">(texture/input uses Project if none are ticked)</span></label>
-  <div class="checks texchecks" data-group="folder"></div>
+  <div class="checks texchecks" data-group="folder"></div></div>
 </section>
 
 <section class="ws-audio" hidden>
@@ -274,6 +309,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const api = async (url, body, isForm) => {
   const r = await fetch(url, body === undefined ? {} : {method: "POST", body: isForm ? body : JSON.stringify(body),
     headers: isForm ? {} : {"Content-Type": "application/json"}});
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("signed out") }
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m } catch {} ; throw new Error(m) }
   return r.json();
 };
@@ -371,7 +407,12 @@ async function refresh() {
   const H = S.host || {};
   $("#cpu").textContent = H.cpu != null ? `${H.cpu}% of ${H.cpus}` : "–";
   $("#ram").textContent = H.ram_total_gb ? `${H.ram_used_gb} / ${H.ram_total_gb} GB` : "–";
-  $("#fanbox").hidden = !g.fan_control;
+  const me = S.me || {can: {}};
+  $("#whoami").innerHTML = `<b>${esc(me.name || "?")}</b>`; $("#whoami").title = `signed in by ${me.how || "?"} from ${me.ip || "?"}`;
+  $("#fanbox").hidden = !g.fan_control || !me.can.system;
+  $("#folderbox").hidden = !me.can.system;
+  ["#t2ifront", "#matfront", "#i3dfront", "#afront"].forEach(id => { const c = $(id); if (c) c.closest("label").hidden = !me.can.queue });
+  $('[data-tab="mat"]').hidden = !me.can["gen.3d.material"];
   $("#fannowbox").hidden = g.fan_pwm_percent == null;
   $("#vram").textContent = g.vram_gb != null ? `${g.vram_gb} / ${g.vram_total_gb} GB` : "–";
   $("#clock").textContent = g.clock_mhz ? g.clock_mhz + " MHz" : "–";
@@ -404,7 +445,7 @@ function shapeBoxes(el) {
   const checked = saved ? JSON.parse(saved) : ((S.default_shapes || {})[kind] || []);
   el.innerHTML = Object.entries(S.shapes || {}).filter(([, v]) => v.input === kind).map(([k, v]) =>
     `<label title="${esc(v.description)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("")
-    || `<span class="hint">no ${kind === "views" ? "view-set" : "single-image"} profiles in config.json</span>`;
+    || `<span class="hint">no ${kind === "views" ? "view-set" : "single-image"} 3D models you can use (config.json or your roles)</span>`;
   el.querySelectorAll("input").forEach(c => c.onchange = () => {
     localStorage[shapeKey(g, kind)] = JSON.stringify(shapePicks(g));
     if (g === "pipe" && c.checked && !$("#then3d").checked) { $("#then3d").checked = true; localStorage.then3d = "1" }
@@ -436,30 +477,42 @@ function describe(j) {
   return esc((j.inputs.image || "").split("/").pop()) + tex;
 }
 function renderQueue() {
-  // newest change first: finished, else started, else queued time
+  // three lists: running; waiting, in the order the worker will take them (the server's list order, so a
+  // retried job shows where it really is); history, newest change first, keeping the last 8 finished jobs
   const modified = j => j.finished || j.started || j.created || "";
-  const jobs = [...S.jobs].sort((a, b) => modified(b).localeCompare(modified(a)));
-  const keep = new Set(jobs.filter(j => j.status === "done").slice(0, 8));
-  const shown = jobs.filter(j => j.status !== "done" || keep.has(j));
-  const sig = shown.map(j => [j.id, j.status, j.error, j.outputs.length].join(":")).join("|");
+  const running = S.jobs.filter(j => j.status === "running");
+  const waiting = S.jobs.filter(j => j.status === "queued");
+  const past = S.jobs.filter(j => !["running", "queued"].includes(j.status)).sort((a, b) => modified(b).localeCompare(modified(a)));
+  const keep = new Set(past.filter(j => j.status === "done").slice(0, 8));
+  const history = past.filter(j => j.status !== "done" || keep.has(j));
+  const shown = [...running, ...waiting, ...history];
+  const sig = [running, waiting, history].map(g => g.map(j => [j.id, j.status, j.error, j.outputs.length].join(":")).join("|")).join("#");
   if (sig === lastQueueSig) return patchQueue(shown);
   lastQueueSig = sig;
-  $("#queue").innerHTML = shown.length ? shown.map(j => {
-    const q = j.status === "queued", run = j.status === "running";
-    return `<div class="job ${j.status}" data-id="${j.id}" ${q ? 'draggable="true"' : ""}>
+  const group = (title, list, empty) => `<div class="qgroup"><h3>${title}${list.length ? ` <span class="cnt">${list.length}</span>` : ""}</h3>
+    ${list.length ? list.map(jobCard).join("") : `<div class="empty">${empty}</div>`}</div>`;
+  $("#queue").innerHTML = group("Currently running", running, "Nothing running.")
+    + group("Queue", waiting, "Nothing waiting.") + group("History", history, "No finished jobs yet.");
+  bindQueue();
+}
+function jobCard(j) {
+    const me = S.me || {can: {}}, mine = me.can.queue || (j.user && j.user === me.name);
+    const q = j.status === "queued", run = j.status === "running", drag = q && me.can.queue;
+    return `<div class="job ${j.status}" data-id="${j.id}" ${drag ? 'draggable="true"' : ""}>
       <span class="k ${j.kind}">${q ? '<span class="grip">⋮⋮</span>' : ""}${kindLabel[j.kind]}</span>
-      <span class="n" title="${esc(j.name)}">${esc(j.name)}</span>
+      <span class="n" title="${esc(j.name)}${j.user ? " · queued by " + esc(j.user) : ""}">${esc(j.name)}${j.user && j.user !== me.name ? ` <span class="hm">${esc(j.user)}</span>` : ""}</span>
       <span class="acts">
-        ${q || run ? `<button class="btn s" data-act="cancel">${run ? "Stop" : "Cancel"}</button>` : ""}
-        ${["failed", "cancelled"].includes(j.status) ? `<button class="btn s" data-act="retry">Retry</button>` : ""}
+        ${(q || run) && mine ? `<button class="btn s" data-act="cancel">${run ? "Stop" : "Cancel"}</button>` : ""}
+        ${["failed", "cancelled"].includes(j.status) && mine ? `<button class="btn s" data-act="retry">Retry</button>` : ""}
         ${!q ? `<button class="btn s" data-hist title="Everything this job came from and everything made from it">History</button>` : ""}
-        ${!run ? `<button class="btn s" data-act="remove" title="Remove from the list">✕</button>` : ""}
+        ${!run && mine ? `<button class="btn s" data-act="remove" title="Remove from the list">✕</button>` : ""}
       </span>
       <span class="d">${statusText(j)}</span>
       ${run ? `<div class="bar"><i style="width:${Math.max(3, j.overall ?? 0)}%"></i></div>` : ""}
       ${run || j.status === "failed" ? `<details class="log"><summary>log</summary><pre>${esc((j.log || []).slice(-15).join("\n"))}</pre></details>` : ""}
     </div>`;
-  }).join("") : `<div class="empty">Nothing queued.</div>`;
+}
+function bindQueue() {
   $$("#queue .job").forEach(el => {
     const hb = el.querySelector("[data-hist]"); if (hb) hb.onclick = () => showHistory(el.dataset.id);
     el.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
@@ -528,6 +581,7 @@ function renderResults() {
       <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")} · ${o.seconds}s</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
+        ${o.method ? `<button class="btn s" data-area="${esc(o.path)}" title="Brush over part of this model and repaint just that part with klein/qwen, guided by the reference images (new file, this one is kept)">Repaint area…</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>
         <button class="btn s del" data-del="${esc(o.path)}" title="Delete this file">✕</button></div>
     </div>`).join("") : `<div class="empty">No models yet.</div>`;
@@ -548,9 +602,10 @@ function renderResults() {
       <button class="go" id="texgo">Add to queue</button></div>`);
     $("#texgo").onclick = async () => {
       try { const j = await api("api/texture", {path: b.dataset.tex, texture: picks("dlg"), tex_prompt: $("#texpromptDlg").value});
-        $("#modal").classList.remove("on"); toast(`Queued texture: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+        closeModal(); toast(`Queued texture: ${j.name}`); refresh() } catch (e) { toast(e.message) }
     };
   });
+  $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
     showTab("t2i");
@@ -563,6 +618,77 @@ function renderResults() {
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
     toast("Prompt loaded with the same seed and model: edit it and add to queue");
   });
+}
+// ---------- repaint area: brush spheres on the model (in the shown file's coordinates), then klein/qwen
+// repaints just that part from close-up renders, guided by the job's reference images
+function areaDialog(path) {
+  const methods = S.repaint_methods || [];
+  if (!methods.length) return toast("No repaint profile (method: repaint, e.g. klein) in config.json → m2t");
+  modal(`<div class="dialog area"><h3>Repaint area · ${esc(path.split("/").pop())} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
+    <div class="areawrap">
+      <model-viewer id="amv" src="${fileUrl(path)}" camera-controls touch-action="none" shadow-intensity="1" interaction-prompt="none"></model-viewer>
+      <div class="areactl">
+        <div class="amode"><button data-mode="turn" class="on">✋ Turn</button><button data-mode="brush">🖌 Brush</button></div>
+        <div class="hint">Turn: drag to rotate, pinch or scroll to zoom. Brush: drag over the part to change (one finger).
+          Paint nothing to refine the whole model.</div>
+        <div><label class="inline">size <input type="range" id="asize" min="1" max="15" value="5"></label>
+          <button class="btn s" id="aundo">Undo stroke</button> <button class="btn s" id="aclear">Clear</button></div>
+        <div class="hint" id="areacount">Nothing painted: the whole model will be refined.</div>
+        <textarea id="aprompt" placeholder="What the area should become, e.g. dark leather wraps tied with rope. Empty: match the reference images."></textarea>
+        <label>Change <input type="range" id="astr" min="20" max="100" value="60"> <b id="astrv">0.60</b></label>
+        <div class="hint">How far it may move from the current texture: low keeps the layout and colours, 1 repaints freely.</div>
+        <label>Model <select id="ameth">${methods.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>
+        <div class="hint">Each camera angle takes a few minutes; an area uses up to 3, the whole model up to 6.</div>
+        <div class="areago-bar"><button class="go" id="areago">Add to queue</button></div>
+      </div></div></div>`);
+  const m = $("#modal"), mv = $("#amv"), close = closeModal;
+  m.querySelector("[data-close]").onclick = close;
+  let pts = [], strokes = [], painting = null, last = null, brush = false;   // painting = the pointer id drawing
+  const count = () => $("#areacount").textContent = pts.length ? `${pts.length} brush points in ${strokes.length} stroke(s).`
+    : "Nothing painted: the whole model will be refined.";
+  $("#astr").oninput = e => $("#astrv").textContent = (e.target.value / 100).toFixed(2);
+  m.querySelectorAll(".amode button").forEach(b => b.onclick = () => {
+    brush = b.dataset.mode === "brush";
+    m.querySelectorAll(".amode button").forEach(x => x.classList.toggle("on", x === b));
+    brush ? mv.removeAttribute("camera-controls") : mv.setAttribute("camera-controls", "");
+    mv.classList.toggle("brushing", brush);
+  });
+  const paint = ev => {
+    const hit = mv.positionAndNormalFromPoint(ev.clientX, ev.clientY); if (!hit) return;
+    const p = hit.position, h = mv.getDimensions().y || 1, r = $("#asize").value / 100 * h;
+    if (last && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) < r * 0.4) return;
+    last = p; pts.push([p.x, p.y, p.z, r]); strokes[strokes.length - 1]++;
+    const d = document.createElement("div"), px = Math.max(6, 2 * r / h * mv.clientHeight * 0.8);
+    d.className = "adot"; d.slot = `hotspot-a${pts.length}`; d.style.setProperty("--d", px + "px");
+    d.dataset.position = `${p.x}m ${p.y}m ${p.z}m`; d.dataset.normal = `${hit.normal.x}m ${hit.normal.y}m ${hit.normal.z}m`;
+    mv.appendChild(d); count();
+  };
+  // one finger paints; a second finger (a pinch) throws that stroke away rather than painting where both fingers are
+  const endStroke = () => { painting = null; last = null; if (strokes.at(-1) === 0) strokes.pop(); count() };
+  mv.addEventListener("pointerdown", e => {
+    if (!brush) return;
+    e.preventDefault();
+    if (painting !== null) { if (e.pointerId !== painting) { drop(strokes.pop() || 0); painting = null; last = null; count() } return }
+    if (!e.isPrimary) return;
+    painting = e.pointerId; strokes.push(0); mv.setPointerCapture(e.pointerId); paint(e);
+  });
+  mv.addEventListener("pointermove", e => {
+    if (e.pointerId !== painting) return;
+    e.preventDefault();
+    const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];   // fast strokes: every sampled point
+    for (const ev of all.length ? all : [e]) paint(ev);
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(t => mv.addEventListener(t, e => { if (e.pointerId === painting) endStroke() }));
+  const drop = n => { for (let i = 0; i < n; i++) { const el = mv.querySelector(`[slot="hotspot-a${pts.length}"]`); if (el) mv.removeChild(el); pts.pop() } };
+  $("#aundo").onclick = () => { if (strokes.length) drop(strokes.pop()); count() };
+  $("#aclear").onclick = () => { drop(pts.length); strokes = []; count() };
+  $("#areago").onclick = async () => {
+    const c = mv.getBoundingBoxCenter(), d = mv.getDimensions();
+    const bounds = [[c.x - d.x / 2, c.y - d.y / 2, c.z - d.z / 2], [c.x + d.x / 2, c.y + d.y / 2, c.z + d.z / 2]];
+    try { const j = await api("api/repaint-area", {path, points: pts, bounds, prompt: $("#aprompt").value,
+        strength: $("#astr").value / 100, method: $("#ameth").value});
+      close(); toast(`Queued area repaint: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+  };
 }
 let adjustSaved = null;   // the form as it was before "Adjust prompt", for Cancel
 function endAdjust(restore) {
@@ -593,7 +719,7 @@ async function showHistory(id) {
   modal(`<div class="dialog hist"><h3>History <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
     <ul class="tree">${draw(t)}</ul></div>`);
   const m = $("#modal");
-  m.querySelector("[data-close]").onclick = () => { m.classList.remove("on"); m.innerHTML = "" };
+  m.querySelector("[data-close]").onclick = closeModal;
   m.querySelectorAll("[data-hz]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.hz)}">`));
   m.querySelectorAll("[data-h3]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.h3)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
 }
@@ -604,7 +730,7 @@ function bindDelete() {
       <div class="hint">The file is removed from the output folder. This can't be undone.</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn danger" id="delyes">✕ Delete</button>
       <button class="btn s" data-close>Cancel</button></div></div>`);
-    const m = $("#modal"), close = () => { m.classList.remove("on"); m.innerHTML = "" };
+    const m = $("#modal"), close = closeModal;
     m.querySelector("[data-close]").onclick = close;
     $("#delyes").onclick = async () => {
       try { await api("api/delete-output", {path}); close(); toast(`Deleted ${name}`); lastResKey = ""; lastAudioKey = ""; refresh() }
@@ -612,8 +738,9 @@ function bindDelete() {
     };
   });
 }
-function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on") }
-$("#modal").onclick = e => { if (e.target.id === "modal") { e.target.classList.remove("on"); e.target.innerHTML = "" } };
+function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on"); m.scrollTop = 0; document.body.classList.add("modal-open") }
+function closeModal() { const m = $("#modal"); m.classList.remove("on"); m.innerHTML = ""; document.body.classList.remove("modal-open") }
+$("#modal").onclick = e => { if (e.target.id === "modal") closeModal() };
 
 // ---------- new t2i
 function pipeSum() {
@@ -676,7 +803,20 @@ function setSlot(slot, file) {
 function accept(files, slot) {
   files = [...files].filter(f => f.type.startsWith("image/"));
   if (!files.length) return;
-  if (slot === "single") return setSlot("single", files[0]);
+  if (slot === "single") {
+    // a name ending in _front/_back/_left/_right/_side looks like part of a view set: ask which was meant
+    const named = files.find(f => viewOf(f.name));
+    if (!named) return setSlot("single", files[0]);
+    modal(`<div class="dialog"><h3>${esc(named.name)} looks like part of a view set</h3>
+      <div class="hint">Its name ends in <code>_${esc(viewOf(named.name))}</code>. Use it as one image, or switch to a view set
+        (front + back, optional sides)? Switching clears the image boxes so you can drop the set.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" id="asSingle">Use as one image</button>
+      <button class="btn s" id="asViews">Switch to view set</button></div></div>`);
+    const m = $("#modal"), close = closeModal;
+    $("#asSingle").onclick = () => { close(); setSlot("single", files[0]) };
+    $("#asViews").onclick = () => { close(); Object.keys(picked).forEach(k => setSlot(k, null)); $('[data-mode="views"]').click() };
+    return;
+  }
   if (files.length === 1 && (!viewOf(files[0].name) || viewOf(files[0].name) === "side")) return setSlot(slot, files[0]);
   let unmatched = 0;
   files.forEach(f => { const v = viewOf(f.name);
@@ -719,6 +859,7 @@ $("#i3dgo").onclick = async () => {
 
 // ---------- misc
 $("#clear").onclick = async () => { await api("api/clear-finished", {}); lastResKey = ""; refresh() };
+$("#signout").onclick = async () => { await fetch("/api/logout", {method: "POST"}); location.href = "/login" };
 const sendFan = () => api("api/fan", {percent: +$("#fan").value, auto_when_idle: $("#fanauto").checked});
 $("#fan").oninput = () => $("#fanval").textContent = $("#fan").value + "%";
 $("#fan").onchange = sendFan; $("#fanauto").onchange = sendFan;

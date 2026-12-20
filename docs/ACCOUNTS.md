@@ -1,0 +1,131 @@
+# Accounts, auto-login and the API
+
+Everything is under **Settings**: *My account* for everyone, *Users* and *Access* for a User administrator.
+Accounts are stored in `asset-studio/system/auth.json` (not `config.json`). Passwords are scrypt hashes and
+session tokens and API keys are stored only as hashes, so a copy of the file can't be used to sign in.
+
+## Out of the box
+
+There is one user, `studio`, with **Admin** and no password, and auto-login is on for this computer and
+private network ranges (`127.0.0.1, ::1, 10.*, 172.16.0.0/12, 192.168.*`). So on a home network it works
+like before: open the page and you're in. To lock it down:
+
+1. *My account*: give `studio` a password.
+2. *Access*: narrow the allow list to your own computer(s), or switch auto-login off.
+3. *Users*: add an account for each other person, with only the roles they need.
+
+## Roles
+
+A ticked heading covers everything under it, including models added to `config.json` later. Admin covers
+everything, including roles added in later versions.
+
+| Role | Allows |
+|---|---|
+| Admin | everything |
+| User administrator | accounts, passwords, API keys, auto-login, allow list (only an Admin can give or change Admin) |
+| System administrator | the model settings (`config.json`), fan control, folder texturing |
+| Queue manager | reorder, put first, cancel, retry, remove and delete anyone's jobs and files |
+| Generation → 3D models → Text → image / Image → 3D / Texturing / Materials | each model by name, or all of a kind |
+| Generation → Audio | each audio model by name, or all |
+
+Without Queue manager a user can still cancel, retry and remove **their own** jobs and delete their own files.
+Everyone signed in can see the whole queue and every output. Jobs record who queued them; pipeline follow-ups
+belong to whoever queued the first job; jobs from the drop folders belong to no one.
+
+At least one enabled user must keep Admin or User administrator: the server refuses a change that would
+leave nobody able to manage accounts.
+
+## Auto-login
+
+Browsers on the allow list are signed in as the chosen user. The allow list takes, comma-separated:
+`192.168.1.20`, `192.168.1.0/24`, `192.168.1.*`, `10.*`, `192.168.1.10-40`, `192.168.1.10-192.168.1.40`,
+`*` (anywhere), and IPv6 addresses and networks.
+
+- **Sign out** stops auto-login in that browser until someone signs in there.
+- Auto-login only answers when the address bar shows an IP, `localhost`, a one-word name or a
+  `.local` / `.lan` / `.home.arpa` / `.internal` name, so another website can't reach it through DNS
+  rebinding. Add other names you use under *Extra host names*.
+- **Docker and addresses.** With Docker's normal port publishing the container sees each computer's real
+  address, and requests from the host itself come from the Docker gateway (e.g. `172.17.0.1`). Some setups
+  (rootless Docker, the userland proxy) show *every* caller as the gateway; then an allow list can't tell
+  computers apart. *Access → Check* shows the address the server sees: open it from two computers.
+- Behind a reverse proxy, list the proxy under *Trusted proxies* so its `X-Forwarded-For` is believed.
+
+## API
+
+Each user can turn **API access** on in *My account* (or an admin can in *Users*):
+
+- **With a key**: `Authorization: Bearer as_...` (or `X-API-Key: as_...`), from any address that can reach
+  the studio. The key is shown once; generating a new one replaces it.
+- **Without a key**: send `X-User: <name>`. Accepted only from addresses on the auto-login allow list.
+
+API calls have the same roles as the user. Browser pages are protected against other websites posting to
+the studio (Origin and `Sec-Fetch-Site` checks); API calls with a key or `X-User` can't be sent by another
+website without the studio's consent, so they aren't checked.
+
+Useful endpoints for scripts and agents (the full list is at `/docs`, machine-readable at `/openapi.json`):
+
+| | |
+|---|---|
+| `GET /api/me` | who you are, your roles, how you were signed in |
+| `GET /api/state` | the queue plus the models *you* may use |
+| `GET /api/jobs?status=queued,running&kind=t2i&user=me` | filtered job list |
+| `GET /api/jobs/{id}` | one job |
+| `GET /api/jobs/{id}/wait?timeout=120` | returns when the job finishes (or after the timeout): no polling loop |
+| `POST /api/t2i`, `/api/3d`, `/api/texture`, `/api/audio`, `/api/material` | queue work |
+| `GET /file?path=...` | download an output |
+| `GET /api/health` | no sign-in needed (for health checks) |
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"prompt":"a wooden treasure chest, game asset, white background","models":["klein"]}' \
+  http://studio.lan:29995/api/t2i
+```
+
+## Agents (MCP)
+
+`scripts/mcp_server.py` gives an agent the studio as tools: `whoami`, `list_models`, `generate_image`
+(optionally the whole image → 3D → texture pipeline), `image_to_3d` (a generated image, or local files to
+upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `list_jobs`,
+`get_job`, `wait_for_job` (also waits for the 3D and texture jobs a job spawns), `cancel_job`, `view_image`
+(the agent sees the picture) and `download_output`. The studio serves them itself at `/mcp` (an agent's
+client needs only the URL and an `Authorization: Bearer` key), and the same file also runs on the agent's
+computer over stdio for clients that can't use a URL. Either way the agent gets exactly the roles of the
+user whose key it has. Give each agent its own user.
+
+Setting it up for each harness (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI…), and
+using the API without MCP: [CONNECT-AGENTS.md](CONNECT-AGENTS.md). Without a key, set `ASSET_STUDIO_USER`
+instead of `ASSET_STUDIO_KEY` (the keyless rules above apply).
+
+## Logs
+
+Every project folder (`<stage>/processing|done|failed/<project>/`) has a `job.log` of the whole job,
+in headed sections: `JOB QUEUED` (who, from where, the settings, the input files), `FILE TRANSFER` for
+every file copied or moved (what, from where, to where, why), `STAGE n/N`, `MODEL RUN START` / `END`
+(with the path of that run's own log), `ERROR` with the full traceback, and `JOB DONE` / `FAILED` with
+the outputs.
+
+Each model run's own `.log` starts with what it was handed (`HANDED TO THE MODEL`: every argument, input
+files with size and date; `JOB SETTINGS`; `JOB INPUT FILES`; the GPU-related `ENVIRONMENT`; the
+`FULL COMMAND` to re-run it by hand), then `MODEL OUTPUT` with a `---- stage ----` line at each step,
+then `RESULT`: exit code, time taken and every file it wrote.
+
+## Locked out
+
+On the computer running Asset Studio:
+
+```bash
+docker compose -f compose.nvidia.yaml exec studio python3 /app/auth.py reset studio
+```
+
+It asks for a new password (blank = none), enables the user, gives it Admin and signs it out everywhere.
+
+## What this protects against, and what it doesn't
+
+It's meant to keep other people on your network (a housemate, a guest) out, or to give people in a shared
+studio only the models they should use. It is not meant for exposing the studio to the internet:
+
+- It's plain HTTP: on a shared network a password can be sniffed. For anything beyond a home LAN, put it
+  behind a reverse proxy with HTTPS (Caddy does this in two lines), or reach it over Tailscale/WireGuard.
+- The drop folders (`asset-studio/*/input`) bypass accounts: anyone who can write there can queue jobs.
+- Anyone with shell access to the host can reset passwords (by design: that's the recovery path).

@@ -65,7 +65,23 @@ elif a.engine == "chatterbox":
 elif a.engine == "stable-audio":
     progress("loading")
     from stable_audio_3 import StableAudioModel
-    model = StableAudioModel.from_pretrained(a.model, device=dev)
+    if os.path.isdir(a.model):
+        # a plain folder with the Hugging Face repo's files (model.safetensors, model_config.json,
+        # t5gemma-b-b-ul2/): load it directly, text encoder included, with no download or cache
+        from stable_audio_3.loading_utils import load_diffusion_cond
+        cfg = json.load(open(os.path.join(a.model, "model_config.json")))
+        def local_t5(o):
+            if isinstance(o, dict):
+                if o.get("type") == "t5gemma": o.setdefault("config", {})["model_path"] = os.path.join(a.model, "t5gemma-b-b-ul2")
+                for v in o.values(): local_t5(v)
+            elif isinstance(o, list):
+                for v in o: local_t5(v)
+        local_t5(cfg)
+        half = dev != "cpu"
+        model = StableAudioModel(load_diffusion_cond(cfg, os.path.join(a.model, "model.safetensors"), device=dev, model_half=half),
+                                 cfg, dev, half)
+    else:
+        model = StableAudioModel.from_pretrained(a.model, device=dev)
     progress("generating")
     kw = {"steps": a.steps} if a.steps else {}
     audio = model.generate(prompt=a.prompt, duration=a.seconds or 5, seed=a.seed, **kw)

@@ -94,7 +94,7 @@
     }
   },
   "m2t": {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
       "project": {
@@ -113,7 +113,8 @@
         "method": "hunyuan-paint",
         "paint_model": "hunyuan3d-paint-v2-0",
         "offload": "model",
-        "min_free_gb": 14
+        "min_free_gb": 14,
+        "steps": 30
       },
       "klein": {
         "description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
@@ -141,11 +142,11 @@
         }
       },
       "stable-audio": {
-        "description": "Stable Audio 3 Small SFX (Stability AI Community Licence: free under US$1M revenue). Sound effects and foley, up to 2 minutes. Weights come from Hugging Face into models-audio/hf (gated: needs a token once).",
+        "description": "Stable Audio 3 Small SFX (Stability AI Community Licence: free under US$1M revenue). Sound effects and foley, up to 2 minutes.",
         "mode": "sfx",
         "engine": "stable-audio",
         "python": "/audio/sa3/bin/python",
-        "model": "small-sfx",
+        "model": "/models/audio/stable-audio-3-small-sfx",
         "defaults": {
           "seconds": 5
         }
@@ -178,5 +179,9 @@
         "model": "/models/audio/chatterbox"
       }
     }
+  },
+  "system": {
+    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel.",
+    "free_ram_extra_gb": 0
   }
 }

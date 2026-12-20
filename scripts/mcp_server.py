@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""MCP server for Asset Studio: lets an agent (Claude Code, Claude Desktop, any MCP client) queue images,
+3D models, textures, materials and audio, wait for them and fetch the results, as the user its API key
+belongs to. Accounts and permissions stay on the studio.
+
+Two ways to use it:
+
+- Remote (easiest): the studio serves these same tools at http://<studio>:29995/mcp. Point the agent's
+  MCP client at that URL with the header  Authorization: Bearer as_...  and nothing is installed.
+- Local (this file over stdio), for clients that only run local MCP servers:
+
+    pip install mcp                     # 1.x or 2.x both work
+    ASSET_STUDIO_URL=http://studio.lan:29995 ASSET_STUDIO_KEY=as_... python3 mcp_server.py
+
+Without a key, set ASSET_STUDIO_USER instead (sent as X-User): accepted only from the auto-login allow list,
+for a user whose API access is on with no key set. See docs/CONNECT-AGENTS.md.
+"""
+import base64, os, time
+try:
+    import httpx2 as httpx                                  # what mcp 2.x installs
+except ImportError:
+    import httpx                                            # what mcp 1.x installs
+
+try:                                                        # mcp 2.x
+    from mcp.server.mcpserver import MCPServer as Server, Image, Context
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:                                         # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as Server, Image, Context
+    from mcp.server.fastmcp.exceptions import ToolError
+
+URL = os.environ.get("ASSET_STUDIO_URL", "http://localhost:29995").rstrip("/")
+KEY = os.environ.get("ASSET_STUDIO_KEY", "")
+USER = os.environ.get("ASSET_STUDIO_USER", "")
+DOWNLOADS = os.path.expanduser(os.environ.get("ASSET_STUDIO_DOWNLOADS", "~/asset-studio-downloads"))
+HEADERS = {"Authorization": f"Bearer {KEY}"} if KEY else {"X-User": USER} if USER else {}
+
+# Set by the studio when it serves these tools itself (server.py): calls go straight into its own app as the
+# user who made the MCP request, and files are on the studio, not on the agent's computer.
+EMBEDDED = None      # {"transport": an httpx ASGI transport, "headers": fn(request) -> headers, "url": fn(request) -> public URL}
+
+INSTRUCTIONS = """Asset Studio is a single-GPU job queue for game assets.
+Jobs run one at a time and are slow: an image takes about a minute, a 3D model 5-25 minutes, texturing 1-35+ minutes.
+Typical flow: list_models -> generate_image (optionally then_3d with texture methods for the whole pipeline)
+-> wait_for_job (follow_pipeline=true) -> view_image / download_output. Paths in results are paths on the
+studio; pass them back to image_to_3d, texture_model, view_image and download_output as they are.
+Only use models list_models returns: the others are not allowed for this user."""
+
+mcp = Server("asset-studio", instructions=INSTRUCTIONS)
+
+
+class StudioError(ToolError):
+    """Shown to the agent as is (the studio's own message: which model or role is missing, and so on)."""
+
+
+def _request(ctx):
+    try: return ctx.request_context.request
+    except (AttributeError, ValueError): return None
+
+
+async def call(ctx, method, path, **kw):
+    if EMBEDDED:
+        req = _request(ctx)
+        client = httpx.AsyncClient(transport=EMBEDDED["transport"], base_url="http://studio",
+                                   headers=EMBEDDED["headers"](req), timeout=httpx.Timeout(330, connect=10))
+    else:
+        client = httpx.AsyncClient(base_url=URL, headers=HEADERS, timeout=httpx.Timeout(330, connect=10))
+    async with client as c:
+        try:
+            r = await c.request(method, path, **kw)
+        except httpx.HTTPError as e:
+            raise StudioError(f"can't reach Asset Studio at {URL}: {e}")
+    if r.status_code >= 400:
+        try: detail = r.json().get("detail", r.text)
+        except ValueError: detail = r.text
+        hint = {401: " (check the API key, and that API access is on for that user)",
+                403: " (this user's roles don't allow it)"}.get(r.status_code, "")
+        raise StudioError(f"{r.status_code}: {detail}{hint}")
+    return r
+
+
+async def get(ctx, path, **params): return (await call(ctx, "GET", path, params=params)).json()
+async def post(ctx, path, body=None): return (await call(ctx, "POST", path, json=body or {})).json()
+
+
+def summary(j, log_lines=0):
+    """The parts of a job an agent needs."""
+    out = {k: j.get(k) for k in ("id", "kind", "name", "status", "stage", "overall", "error", "user",
+                                 "parent", "source", "created", "started", "finished") if j.get(k) not in (None, "")}
+    out["outputs"] = [{k: o[k] for k in ("type", "path", "model", "method", "seed", "seconds") if o.get(k) is not None}
+                      for o in j.get("outputs", [])]
+    if log_lines and j.get("log"): out["log_tail"] = j["log"][-log_lines:]
+    return out
+
+
+@mcp.tool()
+async def whoami(ctx: Context) -> dict:
+    """The studio user this server acts as: name, roles, what it may do (queue, system, users...)."""
+    return await get(ctx, "/api/me")
+
+
+@mcp.tool()
+async def list_models(ctx: Context) -> dict:
+    """The models this user may use, with descriptions and defaults: text-to-image models, single-image
+    and view-set 3D shape models, texture methods (repaint ones can repaint areas), audio profiles,
+    and the studio's GPU and queue length."""
+    s = await get(ctx, "/api/state")
+    return {"text_to_image": s["profiles"], "default_text_to_image": s["default_models"],
+            "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
+            "texture_methods": s["tex_methods"], "repaint_methods": s["repaint_methods"],
+            "audio": s["audio"], "finishing_defaults": s.get("finish"), "gpu": (s.get("gpu") or {}).get("name"),
+            "queued_or_running": sum(j["status"] in ("queued", "running") for j in s["jobs"]),
+            "config_error": s.get("config_error")}
+
+
+@mcp.tool()
+async def generate_image(ctx: Context, prompt: str, models: list[str] | None = None, count: int = 1, seed: int = -1,
+                         width: int = 1024, height: int = 1024, steps: int | None = None, name: str = "",
+                         then_3d: bool = False, shapes: list[str] | None = None, steps_3d: int | None = None,
+                         texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False,
+                         faces: int | None = None, height_m: float | None = None) -> dict:
+    """Queue text -> image, one image per model per count. models: names from list_models (empty = defaults).
+    then_3d: also turn every image into a 3D model (shapes: single-image 3D models; texture: texture methods,
+    e.g. ["project"]). turnaround: draw front, side and back views of one character and build one view-set
+    model from them. faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
+    Returns the job; use wait_for_job with follow_pipeline=true to wait for the 3D/texture follow-ups too."""
+    body = {"prompt": prompt, "models": models or [], "count": count, "seed": seed, "width": width,
+            "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "shape": shapes or [],
+            "texture": texture or [], "tex_prompt": texture_prompt,
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m)}
+    if steps: body["steps"] = steps
+    if steps_3d: body["steps3d"] = steps_3d
+    return summary(await post(ctx, "/api/t2i", body))
+
+
+def _decode(name, data):
+    try: return base64.b64decode(data.split(",", 1)[-1] if data.startswith("data:") else data, validate=False)
+    except (ValueError, TypeError): raise StudioError(f"{name}: not valid base64")
+
+
+@mcp.tool()
+async def image_to_3d(ctx: Context, image: str = "", image_base64: str = "", views: dict[str, str] | None = None,
+                      views_base64: dict[str, str] | None = None, shapes: list[str] | None = None,
+                      steps: int | None = None, texture: list[str] | None = None, texture_prompt: str = "",
+                      name: str = "", seed: int | None = None, faces: int | None = None,
+                      height_m: float | None = None) -> dict:
+    """Queue image -> 3D. Give one of:
+    image: a generated image's studio path (from a job's outputs), or (local server only) a file on this computer;
+    image_base64: an image's bytes as base64 (PNG/JPG/WebP), to send your own picture;
+    views / views_base64: a view set {"front": ..., "back": ..., "left"?, "right"?} of local files / base64 images
+    (front and back required).
+    shapes: 3D models from list_models (single or views to match). texture: texture methods to apply afterwards,
+    e.g. ["project", "hunyuan"]. name: the project name (also used for base64 images)."""
+    fin = {"faces": "" if faces is None else str(faces), "height": "" if height_m is None else str(height_m)}
+    local_ok = not EMBEDDED
+    if image and not image_base64 and not views and not views_base64 and not (local_ok and os.path.isfile(image)):
+        body = {"path": image, "shape": shapes or [], "texture": texture or [], "tex_prompt": texture_prompt, **fin}
+        if steps: body["steps"] = steps
+        return summary(await post(ctx, "/api/send3d", body))
+    base = name or "image"
+    if views_base64:
+        files = [(v, (f"{base}_{v}.png", _decode(v, d))) for v, d in views_base64.items()]
+    elif image_base64:
+        files = [("", (f"{base}.png", _decode("image_base64", image_base64)))]
+    elif not local_ok:
+        raise StudioError("the studio can't read files on your computer: send them as image_base64 / views_base64")
+    else:
+        pairs = list(views.items()) if views else [("", image)]
+        for v, p in pairs:
+            if not os.path.isfile(p): raise StudioError(f"no such local file: {p}")
+        files = []
+        for v, p in pairs:
+            with open(p, "rb") as f: files.append((v, (os.path.basename(p), f.read())))
+    is_set = bool(views or views_base64)
+    data = {"views": ",".join(v for v, _ in files) if is_set else "", "name": name, "shape": ",".join(shapes or []),
+            "texture": ",".join(texture or []), "tex_prompt": texture_prompt, "steps": str(steps or ""),
+            "seed": "" if seed is None else str(seed), **fin}
+    return summary((await call(ctx, "POST", "/api/3d", data=data, files=[("files", f) for _, f in files])).json())
+
+
+@mcp.tool()
+async def texture_model(ctx: Context, model_path: str, methods: list[str], prompt: str = "",
+                        height_m: float | None = None) -> dict:
+    """Texture (or re-texture) a generated model with the reference images of the job that made it.
+    model_path: a .glb path from a job's outputs. methods: texture methods from list_models; each makes its
+    own textured copy. prompt: extra guidance for the repaint methods."""
+    body = {"path": model_path, "texture": methods, "tex_prompt": prompt}
+    if height_m is not None: body["height"] = str(height_m)
+    return summary(await post(ctx, "/api/texture", body))
+
+
+@mcp.tool()
+async def generate_material(ctx: Context, prompt: str, models: list[str] | None = None, seed: int = -1,
+                            width: int | None = None, height: int | None = None, name: str = "") -> dict:
+    """Queue a seamless tiling material: colour texture plus height, normal, roughness and AO maps."""
+    return summary(await post(ctx, "/api/material", {"prompt": prompt, "models": models or [], "seed": seed,
+                                                     "width": width, "height": height, "name": name}))
+
+
+@mcp.tool()
+async def generate_audio(ctx: Context, profile: str, prompt: str, lyrics: str = "", seconds: float | None = None,
+                         voice: str = "", count: int = 1, seed: int = -1, name: str = "") -> dict:
+    """Queue audio with a profile from list_models: music (prompt = style, optional lyrics), sfx
+    (prompt = the sound) or speech (prompt = the text; voice from the profile's voices)."""
+    return summary(await post(ctx, "/api/audio", {"profile": profile, "prompt": prompt, "lyrics": lyrics,
+                                                  "seconds": seconds, "voice": voice, "count": count, "seed": seed,
+                                                  "name": name}))
+
+
+@mcp.tool()
+async def list_jobs(ctx: Context, status: str = "", kind: str = "", mine: bool = False, limit: int = 30) -> list[dict]:
+    """Jobs in the queue and history. status: comma-separated queued,running,done,failed,cancelled.
+    kind: t2i,3d,3dmv,texture,material,audio. mine: only this user's jobs."""
+    return [summary(j) for j in await get(ctx, "/api/jobs", status=status, kind=kind, user="me" if mine else "", limit=limit)]
+
+
+@mcp.tool()
+async def get_job(ctx: Context, job_id: str, log_lines: int = 15) -> dict:
+    """One job: status, current stage, overall progress %, error, outputs (studio paths), last log lines."""
+    return summary(await get(ctx, f"/api/jobs/{job_id}"), log_lines)
+
+
+@mcp.tool()
+async def wait_for_job(ctx: Context, job_id: str, timeout_seconds: int = 600, follow_pipeline: bool = True) -> dict:
+    """Wait until a job finishes (done, failed or cancelled), up to timeout_seconds. With follow_pipeline,
+    also wait for the jobs it spawned (3D models from its images, their textures) and return them all.
+    If it times out, the result says so and the jobs keep running: call again to keep waiting. Keep
+    timeout_seconds within your client's tool time limit (10 minutes is safe for most)."""
+    end = time.time() + max(1, timeout_seconds)
+    done = {}
+    pending = [job_id]
+    while pending:
+        jid = pending.pop(0)
+        while True:
+            left = end - time.time()
+            j = await get(ctx, f"/api/jobs/{jid}/wait", timeout=max(1, min(left, 300)))
+            if j["status"] not in ("queued", "running") or time.time() >= end: break
+        done[jid] = j
+        if j["status"] in ("queued", "running"):
+            return {"timed_out": True, "jobs": [summary(x, 5) for x in done.values()]}
+        if follow_pipeline:
+            kids = [k for k in await get(ctx, "/api/jobs", limit=1000)
+                    if k["id"] not in done and k["id"] not in pending and
+                    (k.get("parent") in done or k.get("source") in {f"pipeline:{d}" for d in done})]
+            pending += [k["id"] for k in kids]
+    jobs = [summary(x, 0 if x["status"] == "done" else 10) for x in done.values()]
+    return {"timed_out": False, "all_done": all(x["status"] == "done" for x in done.values()), "jobs": jobs}
+
+
+@mcp.tool()
+async def cancel_job(ctx: Context, job_id: str) -> dict:
+    """Cancel a queued job or stop a running one (your own, or anyone's with Queue manager)."""
+    return await post(ctx, f"/api/jobs/{job_id}/cancel")
+
+
+@mcp.tool()
+async def view_image(ctx: Context, path: str) -> Image:
+    """Look at a generated image (a studio path from a job's outputs: .png/.jpg/.webp)."""
+    r = await call(ctx, "GET", "/file", params={"path": path})
+    fmt = os.path.splitext(path)[1].lstrip(".").lower().replace("jpg", "jpeg") or "png"
+    return Image(data=r.content, format=fmt)
+
+
+@mcp.tool()
+async def download_output(ctx: Context, path: str, dest_dir: str = "") -> dict:
+    """Get a finished file (image, .glb model, map, audio) from the studio.
+    Local server: saves it on this computer (dest_dir, default ASSET_STUDIO_DOWNLOADS or ~/asset-studio-downloads)
+    and returns local_path. Remote (/mcp) server: returns a url to fetch with your API key in an
+    Authorization: Bearer header (e.g. curl -H "Authorization: Bearer $KEY" -o file "<url>")."""
+    if EMBEDDED:
+        await call(ctx, "HEAD", "/file", params={"path": path})          # exists, and this user may read it
+        from urllib.parse import quote
+        return {"url": f"{EMBEDDED['url'](_request(ctx))}/file?path={quote(path)}",
+                "filename": os.path.basename(path), "needs": "Authorization: Bearer <your API key>"}
+    r = await call(ctx, "GET", "/file", params={"path": path})
+    d = os.path.expanduser(dest_dir or DOWNLOADS); os.makedirs(d, exist_ok=True)
+    local = os.path.join(d, os.path.basename(path))
+    with open(local, "wb") as f: f.write(r.content)
+    return {"local_path": local, "bytes": len(r.content)}
+
+
+if __name__ == "__main__":
+    mcp.run()

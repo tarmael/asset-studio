@@ -68,10 +68,28 @@ In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of
 Watch the queue with `GET /api/state` and wait until **no job is queued or running**; report every job
 that finished, including failures, with its error. Don't trust a waiting script you haven't run once.
 
-## 5. Hand over
+## 5. Connect an agent (ask first)
 
-Tell the user the URL (`http://<host>:29995`), the drop folders, that `config.json` is where models are
-added (see `docs/MODELS.md`), what you tested and what you didn't.
+Ask the user whether they want an AI agent (you, or another harness) to use the studio. If so, follow
+`docs/CONNECT-AGENTS.md`:
+
+1. The **user** makes the agent's account in Settings → Users: only the roles it needs (usually
+   Generation → 3D models), API access on, then Generate key. Don't create it yourself through the API
+   and don't give an agent Admin, User administrator or System administrator.
+2. Register the studio's own MCP endpoint with the harness: URL `http://<studio LAN address>:29995/mcp`,
+   header `Authorization: Bearer <key>`, in the user-level config (snippets per harness in that file).
+   Check the startup log says `MCP endpoint on at /mcp`. Only if the harness can't use a URL with a
+   header (Claude Desktop, claude.ai), install the local server instead (section 3 of that file).
+3. Check it through MCP, not curl: `whoami` (how = "api key"), `list_models`, then one small
+   `generate_image` → `wait_for_job` → `view_image`. Report what each returned.
+
+If the user doesn't want MCP, the same steps work over HTTP with the key (see "Without MCP" in that file).
+
+## 6. Hand over
+
+Tell the user the URL (`http://<host>:29995`), that the `studio` user has no password and is
+auto-logged-in from private network addresses (Settings → My account / Access to lock it down, `docs/ACCOUNTS.md`), the drop folders, that `config.json` is where models are
+added (see `docs/MODELS.md`), which agents you connected and as which user, what you tested and what you didn't.
 
 ## Things that will trip you up
 

@@ -1,20 +1,26 @@
-"""Texture a mesh. One script, four methods:
+"""Texture a mesh. One script, five methods:
 
-  hunyuan  Hunyuan3D-2.0 Paint turbo: multiview diffusion from the front image; with a view set your
-           own back/side images replace the views Paint would otherwise invent
+  hunyuan  Hunyuan3D-2.0 Paint: multiview diffusion from the front image; your front reference replaces
+           Paint's 512 px front view at full resolution; the other views are Paint's (upscaled with
+           RealESRGAN, colour-matched), replaced by your back/side pictures when you give a view set;
+           neighbouring views are colour-matched where they meet
   project  paste the reference image(s) straight onto the model from the matching sides (fast, exact colours)
   klein    FLUX.2 klein repaints grey renders of the model to match the reference, then projects them
   qwen     same as klein with Qwen-Image-2.1
+  repaint-area  repaint part of an already textured model (brush spheres) with klein/qwen, masked img2img
+           from renders of it, guided by the reference images; no --area = refine the whole model
 
   python texture3d.py in.glb out.glb --method project --front f.png [--back b.png --left l.png --right r.png]
   python texture3d.py in.glb out.glb --method klein --front f.png --prompt "mossy stone" --sd-args '<json>'
+  python texture3d.py in.glb out.glb --method repaint-area --start textured.glb --area area.json --front f.png \
+      --prompt "dark leather wraps" --strength 0.6 --sd-args '<json>'
 
 --front is the main reference (a single image counts as the front).
 """
 import argparse, os, sys, time, json, subprocess, tempfile
 ap = argparse.ArgumentParser()
 ap.add_argument("mesh"); ap.add_argument("output")
-ap.add_argument("--method", choices=["hunyuan", "project", "repaint", "klein", "qwen"], required=True,
+ap.add_argument("--method", choices=["hunyuan", "project", "repaint", "repaint-area", "klein", "qwen"], required=True,
                 help="klein/qwen are old names for repaint (the model comes from --sd-args)")
 ap.add_argument("--paint-model", default="hunyuan3d-paint-v2-0-turbo",
                 help="hunyuan: Paint subfolder of tencent/Hunyuan3D-2 (hunyuan3d-paint-v2-0-turbo or hunyuan3d-paint-v2-0)")
@@ -25,11 +31,20 @@ ap.add_argument("--offload", choices=["model", "sequential", "none"], default="m
                      "(least VRAM, slowest); none = everything on the GPU (fastest, needs the most VRAM)")
 ap.add_argument("--min-free-gb", type=float, default=0,
                 help="Paint: refuse to load unless this much system RAM is free (stops the kernel killing the job)")
+ap.add_argument("--extra-free-gb", type=float, default=0,
+                help="GiB of RAM the system frees on demand that /proc/meminfo doesn't count as available")
 ap.add_argument("--prompt", default="")
+ap.add_argument("--start", help="repaint-area: the textured model to change (its UVs and texture are kept)")
+ap.add_argument("--area", help="repaint-area: JSON {points: [[x, y, z, radius], ...], bounds: [[min xyz], [max xyz]]}, "
+                "brush spheres in the coordinates of a model with those bounds (the finished copy); none = whole model")
+ap.add_argument("--strength", type=float, default=0.6, help="repaint-area: 1 = repaint freely, lower keeps more of the current texture")
+ap.add_argument("--views", type=int, default=0, help="repaint-area: most camera angles to paint (0 = 3 for an area, 6 for the whole model)")
 ap.add_argument("--sd-args", default="[]", help="JSON list: sd-cli model flags for klein/qwen")
 ap.add_argument("--faces", type=int, default=int(os.environ.get("PAINT_FACES", "40000")))
 ap.add_argument("--size", type=int, default=int(os.environ.get("PAINT_SIZE", "2048")))
 ap.add_argument("--seed", type=int, default=1234)
+ap.add_argument("--steps", type=int, default=0,
+                help="Paint: diffusion steps for the full model (Tencent's default 30). Turbo always runs its 10 distilled steps")
 a = ap.parse_args()
 if not a.front: sys.exit("--front (the main reference image) is required")
 
@@ -66,23 +81,101 @@ def cutout(img):
     _rembg = _rembg or new_session(os.environ.get("REMBG_MODEL", "u2net"))
     return remove(img.convert("RGB"), session=_rembg)
 
-def free_ram_gb():
-    """MemAvailable plus what the ZFS ARC would give back (the kernel doesn't count it as available)."""
+def free_ram_gb(extra=0.0):
+    """MemAvailable, plus `extra` GiB the system frees on demand but doesn't report as available
+    (config.json system.free_ram_extra_gb, e.g. for a filesystem cache that sits outside the page cache)."""
     info = dict(l.split(":", 1) for l in open("/proc/meminfo"))
-    free = int(info["MemAvailable"].split()[0]) * 1024
+    return int(info["MemAvailable"].split()[0]) * 1024 / 2**30 + max(0.0, extra)
+
+AZIM_PAINT = [0, 90, 180, 270, 0, 180]          # Paint's six cameras (front, left, back, right, top, bottom)
+_upscaler = False
+def upscale(img, size):
+    """A view stretched to size x size. RealESRGAN (x4) when spandrel and the weights are there, else Lanczos."""
+    global _upscaler
+    img = img.convert("RGB")
+    if img.size[0] >= size: return img.resize((size, size), Image.LANCZOS)
+    path = os.environ.get("UPSCALE_MODEL", "/models/upscale/RealESRGAN_x4plus.pth")
+    if _upscaler is False:
+        _upscaler = None
+        try:
+            from spandrel import ModelLoader
+            _upscaler = ModelLoader().load_from_file(path).eval()
+            print(f"upscaling views with {os.path.basename(path)} (x{_upscaler.scale})", flush=True)
+        except Exception as e:
+            print(f"no upscaler ({type(e).__name__}: {e}); views are only resized", flush=True)
+    if _upscaler is None: return img.resize((size, size), Image.LANCZOS)
     try:
-        arc = {l.split()[0]: int(l.split()[2]) for l in open("/proc/spl/kstat/zfs/arcstats").readlines()[2:]}
-        free += max(0, arc["size"] - arc["c_min"])
-    except (OSError, KeyError, ValueError, IndexError):
-        pass
-    return free / 2**30
+        m = _upscaler.to("cuda")
+        half = getattr(m, "supports_half", False)
+        if half: m.model.half()
+        x = torch.from_numpy(np.asarray(img)).permute(2, 0, 1)[None].float().div(255)
+        # in overlapping tiles: a whole 512 px view peaks at ~5.5 GiB on the GPU, a 256+32 px tile at ~1.5
+        T, O, s = int(os.environ.get("UPSCALE_TILE", "256")), 16, _upscaler.scale
+        H, W = x.shape[2:]
+        y = torch.zeros(1, 3, H * s, W * s)
+        with torch.no_grad():
+            for t0 in range(0, H, T):
+                for l0 in range(0, W, T):
+                    a0, b0 = max(t0 - O, 0), max(l0 - O, 0)
+                    tile = x[:, :, a0:min(t0 + T + O, H), b0:min(l0 + T + O, W)].cuda()
+                    r = m(tile.half() if half else tile).float().cpu()
+                    y[:, :, t0 * s:min(t0 + T, H) * s, l0 * s:min(l0 + T, W) * s] = \
+                        r[:, :, (t0 - a0) * s:(min(t0 + T, H) - a0) * s, (l0 - b0) * s:(min(l0 + T, W) - b0) * s]
+        out = Image.fromarray((y[0].permute(1, 2, 0).clamp(0, 1) * 255).byte().numpy())
+        m.to("cpu"); torch.cuda.empty_cache()
+    except torch.cuda.OutOfMemoryError:
+        print("upscaler ran out of VRAM; this view is only resized", flush=True)
+        _upscaler.to("cpu"); torch.cuda.empty_cache()
+        return img.resize((size, size), Image.LANCZOS)
+    return out.resize((size, size), Image.LANCZOS)
+
+def mask_at(elev, azim, res):
+    """Where the model covers the image from this camera."""
+    n = np.asarray(pipe.render.render_normal(elev, azim, resolution=res, use_abs_coor=True, return_type="pl").convert("RGB")).astype(int)
+    return np.abs(n - 255).sum(-1) > 6
+
+def match_colors(img, ref, ref_mask, mask, amount=0.7):
+    """Shift an invented view's colours (LAB mean and spread, inside the model) toward the reference's."""
+    if ref_mask.sum() < 500 or mask.sum() < 500: return img
+    lab = lambda im: cv2.cvtColor(np.asarray(im.convert("RGB")), cv2.COLOR_RGB2LAB).astype(np.float32)
+    a_, r_ = lab(img), lab(ref)
+    rm = cv2.resize(ref_mask.astype(np.uint8), r_.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    m = cv2.resize(mask.astype(np.uint8), a_.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    out = a_.copy()
+    for c in range(3):
+        mu, sd = a_[..., c][m].mean(), a_[..., c][m].std() + 1e-3
+        rmu, rsd = r_[..., c][rm].mean(), r_[..., c][rm].std() + 1e-3
+        t = (a_[..., c] - mu) * np.clip(rsd / sd, 0.7, 1.4) + rmu
+        out[..., c] = np.where(m, a_[..., c] + amount * (t - a_[..., c]), a_[..., c])
+    return Image.fromarray(cv2.cvtColor(out.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB))
 
 # ------------------------------------------------------------------ mesh prep
 progress("preparing mesh")
-mesh = trimesh.load(a.mesh, force="mesh")
-n0 = len(mesh.faces)
-mesh = FaceReducer()(DegenerateFaceRemover()(FloaterRemover()(mesh)), max_facenum=a.faces)
-print(f"mesh {n0} -> {len(mesh.faces)} faces", flush=True)
+if a.method != "repaint-area":         # area repaint keeps the textured model exactly as it is
+    mesh = trimesh.load(a.mesh, force="mesh")
+    n0 = len(mesh.faces)
+    mesh = FaceReducer()(DegenerateFaceRemover()(FloaterRemover()(mesh)), max_facenum=a.faces)
+    print(f"mesh {n0} -> {len(mesh.faces)} faces", flush=True)
+
+def clean_uv_wrap(m):
+    """Tencent's unwrap with xatlas packing tuned for the real texture: islands packed for a.size pixels with a
+    2-texel gap (no colour bleeding between islands at full size or the first mip level) and best-fit packing
+    (more of the atlas used). The number of islands follows the model's folds (fur flaps, spikes) and can't be
+    tuned away: measured on Mawg, every chart setting and smoothing/remeshing first left ~2,600 islands."""
+    import xatlas
+    if isinstance(m, trimesh.Scene): m = m.dump(concatenate=True)
+    at = xatlas.Atlas(); at.add_mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32))
+    po = xatlas.PackOptions()
+    po.resolution, po.padding, po.bilinear, po.blockAlign = a.size, int(os.environ.get("UV_PADDING", "2")), True, True
+    po.bruteForce = os.environ.get("UV_BRUTE", "1") != "0"
+    t = time.time(); at.generate(xatlas.ChartOptions(), po)
+    vm, idx, uv = at[0]
+    m.vertices, m.faces = m.vertices[vm], idx
+    m.visual.uv = uv
+    print(f"UV unwrap: {at.chart_count} islands, {at.utilization if np.isscalar(at.utilization) else float(np.mean(at.utilization)):.0%} "
+          f"of the {a.size}px atlas used, {po.padding}px gaps ({time.time() - t:.1f}s)", flush=True)
+    return m
+tp.mesh_uv_wrap = clean_uv_wrap      # Paint calls this name from its own module
 
 _init = tp.Hunyuan3DTexGenConfig.__init__
 def cfg_init(self, *args, **kw):
@@ -109,12 +202,16 @@ def mesh_mask(view):
     return (np.abs(n - 255).sum(-1) > 6)      # background renders pure white
 
 CONF = {}          # view image id -> per-pixel confidence (0..1), used by the bake
+_KEEP = []         # every image keyed in CONF/MIRRORED stays alive, so Python never reuses its id for another
+                   # image (a reused id handed one view another view's mask: half a back left unpainted)
 MIRRORED = {}      # view image id -> azimuth of the real side it was mirrored from
 VIEW_MIRROR = []   # same by view position, for Paint
 VIEW_CONF = []     # same, by view position, for Paint (it resizes the views, which makes new images)
 BAKE_EXP = float(os.environ.get("BAKE_EXP", "6"))
 # front priority: reference side/back views fade out where the front faces the surface (cos above LO..HI)
-FRONT_LO, FRONT_HI = float(os.environ.get("FRONT_LO", "0.35")), float(os.environ.get("FRONT_HI", "0.6"))
+# (cos 0.5..0.75 = 41..60 degrees off the front: past that the front's picture is stretched across the surface,
+#  and the side views, laid out by Paint, fit the mesh and see it more squarely)
+FRONT_LO, FRONT_HI = float(os.environ.get("FRONT_LO", "0.5")), float(os.environ.get("FRONT_HI", "0.75"))
 FRONT_TRUST = float(os.environ.get("FRONT_TRUST", "0.65"))   # where the front is reliable enough to align other views to   # higher = each texel taken from its most face-on view (less ghosting)
 
 def _sdf(m):
@@ -181,14 +278,17 @@ def fit_to_mesh(img_rgba, view, warp=True):
     iou1 = (am2 & mm).sum() / max((am2 | mm).sum(), 1)
     print(f"  {view}: overlap {iou0:.2f} after fit, {iou1:.2f} after warp", flush=True)
     # confidence: covered by the image, fading in from its edge (edges carry background halo)
-    conf = cv2.GaussianBlur(cv2.erode(am2.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 3)
+    # (edges carry background halo; it grows with how far the picture was enlarged: 2 source pixels)
+    e = max(2, int(round(2 * sc)))
+    conf = cv2.GaussianBlur(cv2.erode(am2.astype(np.uint8), np.ones((2 * e + 1, 2 * e + 1), np.uint8)).astype(np.float32),
+                            (0, 0), max(3.0, e / 2))
     rgb = rgba[..., :3].copy()
     hole = (~am2).astype(np.uint8)
     small = cv2.resize(rgb, (256, 256), interpolation=cv2.INTER_AREA)
     filled = cv2.inpaint(small, cv2.resize(hole, (256, 256), interpolation=cv2.INTER_NEAREST), 6, cv2.INPAINT_TELEA)
     rgb[hole > 0] = cv2.resize(filled, (R, R), interpolation=cv2.INTER_LINEAR)[hole > 0]
     out = Image.fromarray(rgb)
-    CONF[id(out)] = conf
+    CONF[id(out)] = conf; _KEEP.append(out)
     return out
 
 def _view_of_texture(render, tex, el, az, R):
@@ -244,6 +344,24 @@ def _apply_flow(img, conf, flow, R, ref, name):
             Image.fromarray((np.clip(im, 0, 1) * 255).astype(np.uint8)).save(f"{d}/{name}_{k}.png")
     return img2, conf2
 
+HARMONISE = os.environ.get("HARMONISE", "1") != "0"
+def harmonise(img, target, ov, name):
+    """Shift a view's colours toward what the views already baked show where both cover the model, so
+    neighbouring views meet without a visible change of colour or brightness (different lighting in your
+    pictures, Paint's drift). The shift is smooth and local: it fades away from where the views overlap, so a
+    view is never re-tinted as a whole from what a thin rim seen at a grazing angle shows (that turned a whole
+    back pink). Low frequencies only: it never moves or copies detail."""
+    if ov.sum() < 0.002 * ov.size: return img
+    R = img.shape[0]; S = 512
+    d = target - img
+    small = lambda x: cv2.resize(x, (S, S), interpolation=cv2.INTER_AREA)
+    om = cv2.resize(ov.astype(np.uint8), (S, S), interpolation=cv2.INTER_NEAREST) > 0
+    loc, w = _low(small(d.astype(np.float32)), om, 8)
+    loc *= np.clip(w / 0.5, 0, 1)[..., None]
+    print(f"  {name}: colours matched to the views baked before it where they meet "
+          f"(median shift there {' '.join(f'{x * 255:+.0f}' for x in np.median(d[ov], axis=0))} RGB)", flush=True)
+    return np.clip(img + cv2.resize(loc, (R, R)), 0, 1)
+
 def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method="fast"):
     """Tencent's bake, but each view's texels are weighted by that view's confidence, so model areas
     a reference doesn't cover (gaps, mismatched pose) are left to other views or the inpaint."""
@@ -253,19 +371,33 @@ def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method
     # those reference views are faded out and the front's features win. They still fill everything the front
     # can't see properly (far side of the head, ears, back).
     fcos = ftex = None
-    for view, el, az in zip(views, camera_elevs, camera_azims):
+    for i, (view, el, az) in enumerate(zip(views, camera_elevs, camera_azims)):
         if el == 0 and az % 360 == 0:
             ftex, fcos, _ = self.render.back_project(view, el, az)
+            # only the front's own picture counts here, not the gaps Paint filled in
+            fc = CONF.get(id(view), VIEW_CONF[i] if i < len(VIEW_CONF) else None)
+            if fc is not None:
+                fct, _, _ = self.render.back_project(cv2.resize(fc.astype(np.float32), view.size)[..., None], el, az)
+                fcos = fcos * fct[..., :1]
             break
     flows = {}
     order = sorted(range(len(views)), key=lambda i: (MIRRORED.get(id(views[i])) is not None) or
                    (i < len(VIEW_MIRROR) and VIEW_MIRROR[i] is not None))
     res = [None] * len(views)
+    acc_t = acc_w = None
     for i in order:
         view, el, az, w = views[i], camera_elevs[i], camera_azims[i], view_weights[i]
         mirror_of = MIRRORED.get(id(view), VIEW_MIRROR[i] if i < len(VIEW_MIRROR) else None)
         conf = CONF.get(id(view))
         if conf is None and i < len(VIEW_CONF): conf = VIEW_CONF[i]
+        if HARMONISE and acc_w is not None:
+            rgb0 = np.asarray(view.convert("RGB")).astype(np.float32) / 255
+            Rv = rgb0.shape[0]
+            comp = torch.cat([acc_t / torch.clamp(acc_w, min=1e-8), (acc_w > 1e-3).float()], -1)
+            seen, vis = _view_of_texture(self.render, comp, el, az, Rv)
+            ov = vis & (seen[..., 3] > 0.5)
+            if conf is not None: ov &= cv2.resize(conf.astype(np.float32), (Rv, Rv)) > 0.5
+            view = Image.fromarray((harmonise(rgb0, seen[..., :3], ov, f"view{int(az)}/{int(el)}") * 255).astype(np.uint8))
         if conf is not None:
             rgb = np.asarray(view.resize(conf.shape[::-1])).astype(np.float32) / 255
             if ftex is not None and not (el == 0 and az % 360 == 0):
@@ -282,10 +414,109 @@ def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method
         else:
             t, c, _ = self.render.back_project(view, el, az)
         res[i] = (t, w * c ** BAKE_EXP)
+        acc_t = t * res[i][1] if acc_t is None else acc_t + t * res[i][1]
+        acc_w = res[i][1] if acc_w is None else acc_w + res[i][1]
     texs, coss = [r[0] for r in res], [r[1] for r in res]      # back in the caller's view order
     texture, trust = self.render.fast_bake_texture(texs, coss)
+    if os.environ.get("BAKE_DEBUG"):
+        # the model coloured by which camera painted each part: front white, left red, back blue,
+        # right green, top yellow, bottom magenta; black = no view, left to the inpaint
+        d = os.environ["BAKE_DEBUG"]; os.makedirs(d, exist_ok=True)
+        pal = [(1, 1, 1), (1, 0, 0), (0, 0, 1), (0, 1, 0), (1, 1, 0), (1, 0, 1)]
+        tot = sum(c for c in coss)
+        mix = sum(torch.tensor(pal[i % 6], device=c.device, dtype=torch.float32).view(1, 1, 3) * c
+                  for i, c in enumerate(coss)) / torch.clamp(tot, min=1e-8)
+        self.render.set_texture(mix.clamp(0, 1)); self.render.save_mesh().export(os.path.join(d, "views.glb"))
+        self.render.set_texture(texture.clamp(0, 1)); self.render.save_mesh().export(os.path.join(d, "raw.glb"))
     return texture, trust > 1e-8
 tp.Hunyuan3DPaintPipeline.bake_from_multiview = confident_bake
+
+def _low(x, ok, sigma):
+    """x averaged over the pixels in ok, smoothly spread to the rest (normalised convolution)."""
+    w = cv2.GaussianBlur(ok.astype(np.float32), (0, 0), sigma)
+    v = cv2.GaussianBlur(x * ok[..., None], (0, 0), sigma) / np.maximum(w, 1e-4)[..., None]
+    return v, w
+
+# off by default: on fresh seeds it blurred backs (Mawg's belt) and ghosted features (doubled horns) more often
+# than it fixed misplaced ones; REF_CHECK=1 turns it on for a view set whose side/back pictures disagree with the mesh
+REF_CHECK = os.environ.get("REF_CHECK", "0") != "0"
+PAINT_TRUST = float(os.environ.get("PAINT_TRUST", "0.35"))
+AGREE_LO, AGREE_HI = float(os.environ.get("AGREE_LO", "1.6")), float(os.environ.get("AGREE_HI", "2.6"))
+COLOUR_SCALE = float(os.environ.get("COLOUR_SCALE", "20"))   # px at 512: how local the re-colouring is
+DETAIL_SCALE = float(os.environ.get("DETAIL_SCALE", "3"))    # px at 512: finer than this comes from your picture
+def check_against_paint(img, conf, guide, view):
+    """Your side/back pictures are drawn separately from the front and rarely match this model part for part:
+    an eye sits where the mesh has mane, a tail is drawn across the shorts while the mesh's tail points
+    straight back. Pasting them on puts those parts in the wrong place. Paint's own view of the same side is
+    drawn from the model's shape and the front image, so its layout always fits the mesh.
+    So the view baked from this side takes its layout and broad colours from Paint's view, re-coloured to
+    your picture over large areas, and its fine texture (fur, spots, cloth grain: finer than DETAIL_SCALE)
+    from your picture, lined up with Paint's view first, except where the two clearly show different things.
+    When the two can't be lined up at all your picture is used as it is.
+    Returns the image to bake and its confidence."""
+    mm = mesh_mask(view); R = mm.shape[0]; S = 512
+    ref = np.asarray(img.convert("RGB")).astype(np.float32) / 255
+    gd = np.asarray(guide.convert("RGB").resize((R, R), Image.LANCZOS)).astype(np.float32) / 255
+    sm = cv2.resize(mm.astype(np.uint8), (S, S), interpolation=cv2.INTER_NEAREST) > 0
+    def g8(x):
+        g = cv2.resize(cv2.cvtColor((np.clip(x, 0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY), (S, S),
+                       interpolation=cv2.INTER_AREA)
+        g = np.where(sm, g, int(g[sm].mean())).astype(np.uint8)
+        return cv2.createCLAHE(2.0, (8, 8)).apply(g)
+    # 1) move your picture's features onto Paint's layout (smooth, never folding)
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM); dis.setFinestScale(1)
+    raw = dis.calc(g8(gd), g8(ref), None)
+    ok = cv2.erode(sm.astype(np.float32), np.ones((5, 5), np.uint8))
+    for sigma in (6, 9, 14, 20, 30, 45):
+        fl, wb = _low(raw, ok > 0, sigma)
+        fl *= np.clip(wb / 0.15, 0, 1)[..., None]
+        dux, duy = np.gradient(fl[..., 0], axis=1), np.gradient(fl[..., 0], axis=0)
+        dvx, dvy = np.gradient(fl[..., 1], axis=1), np.gradient(fl[..., 1], axis=0)
+        det = (1 + dux) * (1 + dvy) - duy * dvx
+        if det[sm].min() > 0.5 and det[sm].max() < 2.0: break
+    folds = not (det[sm].min() > 0.5 and det[sm].max() < 2.0)
+    if folds or np.abs(fl[sm]).max() > 0.08 * S:
+        # no smooth, fold-free warp lines them up, or it would move things a long way: the two pictures differ
+        # too much for that, so don't warp at all (only fine detail is taken from it anyway)
+        # no smooth, fold-free warp lines your picture up with Paint's view, or it would move things a long way:
+        # they differ too much for Paint's layout to be worth more than your own picture (often Paint's view
+        # is the poor one, e.g. a near-flat turbo view), so use your picture as it is
+        print(f"  {view}: using your picture as it is (it can't be lined up with Paint's view: "
+              f"{'the warp would fold' if folds else 'shift too large'})", flush=True)
+        return img, conf
+    flow = cv2.resize(fl * (R / S), (R, R))
+    gx, gy = np.meshgrid(np.arange(R, dtype=np.float32), np.arange(R, dtype=np.float32))
+    ref = cv2.remap(ref, gx + flow[..., 0], gy + flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    conf = cv2.remap(conf.astype(np.float32), gx + flow[..., 0], gy + flow[..., 1], cv2.INTER_LINEAR, borderValue=0)
+    # 2) where do they still disagree? blurred Lab colour, each scaled to its own spread on the model
+    def lab(x):
+        l = cv2.resize(cv2.cvtColor(np.clip(x, 0, 1), cv2.COLOR_RGB2LAB), (S, S), interpolation=cv2.INTER_AREA)
+        l = cv2.GaussianBlur(l, (0, 0), 4)
+        for c in range(3): l[..., c] = (l[..., c] - l[..., c][sm].mean()) / (l[..., c][sm].std() + 1e-3)
+        return l
+    d = np.sqrt(((lab(ref) - lab(gd)) ** 2 * np.array([0.5, 1, 1], np.float32)).sum(-1))
+    agree = np.clip((AGREE_HI - d) / (AGREE_HI - AGREE_LO), 0, 1)
+    agree = cv2.GaussianBlur(np.where(sm, agree, 1).astype(np.float32), (0, 0), 3)
+    # 3) Layout and broad colour from Paint (it always fits the mesh), re-coloured to your picture over large
+    #    areas; fine texture (fur, spots, cloth grain) from your picture, except where the two clearly show
+    #    different things. Nothing the size of an eye or a tail can come from your picture in the wrong place.
+    small = lambda x: cv2.resize(x, (S, S), interpolation=cv2.INTER_AREA)
+    shift, _ = _low(small(ref - gd), sm, COLOUR_SCALE)
+    gd = np.clip(gd + cv2.resize(shift, (R, R)), 0, 1)
+    sd = DETAIL_SCALE * R / S
+    hp = ref - cv2.GaussianBlur(ref, (0, 0), sd)
+    A = cv2.resize(agree, (R, R))[..., None]
+    out = cv2.GaussianBlur(gd, (0, 0), sd) + hp * A + (gd - cv2.GaussianBlur(gd, (0, 0), sd)) * (1 - A)
+    mv = np.abs(flow).max() if flow is not None else 0
+    print(f"  {view}: Paint's {view} view in your picture's colours, with your picture's fine detail "
+          f"({f'lined up: smoothing {sigma}, max shift {mv:.0f}px; ' if mv else ''}"
+          f"detail left out on {(1 - agree[sm]).mean():.0%})", flush=True)
+    if os.environ.get("ALIGN_DEBUG"):
+        dd = os.environ["ALIGN_DEBUG"]; os.makedirs(dd, exist_ok=True)
+        Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)).save(f"{dd}/{view}_checked.png")
+        Image.fromarray((agree * 255).astype(np.uint8)).save(f"{dd}/{view}_agree.png")
+    # covers the whole model from this side now, not just where your picture reached
+    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)), np.maximum(conf, mm.astype(np.float32) * 0.8)
 
 def reference_views():
     """The user's own back/left/right images, fitted to the model's silhouette from that side.
@@ -298,15 +529,17 @@ def reference_views():
     for v, other in (("left", "right"), ("right", "left")):
         if v not in out and getattr(a, other):
             f = fit_to_mesh(cutout(Image.open(getattr(a, other))).transpose(Image.FLIP_LEFT_RIGHT), v)
-            if f: out[v], weight[v] = f, 0.4; MIRRORED[id(f)] = AZIM[other]
+            if f: out[v], weight[v] = f, 0.4; MIRRORED[id(f)] = AZIM[other]; _KEEP.append(f)
     return out, weight
 
 if a.method == "hunyuan":
-    free = free_ram_gb()
-    print(f"free RAM {free:.1f} GiB (needs {a.min_free_gb:g}), offload: {a.offload}", flush=True)
+    free = free_ram_gb(a.extra_free_gb)
+    print(f"free RAM {free:.1f} GiB" + (f" (incl. {a.extra_free_gb:g} GiB from system.free_ram_extra_gb)" if a.extra_free_gb else "")
+          + f" (needs {a.min_free_gb:g}), offload: {a.offload}", flush=True)
     if free < a.min_free_gb:
         sys.exit(f"not enough free RAM to load {a.paint_model}: {free:.1f} GiB free, profile asks for "
-                 f"{a.min_free_gb:g} GiB (min_free_gb in config.json). Close other programs or lower the ZFS ARC cap.")
+                 f"{a.min_free_gb:g} GiB (min_free_gb in config.json). Close other programs, lower min_free_gb, or if your "
+                 f"system holds RAM in a cache it frees on demand, set system.free_ram_extra_gb in config.json.")
     progress("loading", model=a.paint_model)
     # offload keeps the pipelines' fp16 weights on the CPU between steps on purpose; diffusers warns about
     # that every time ("cannot run with cpu device"), which is noise here
@@ -328,20 +561,72 @@ if a.method == "hunyuan":
     # VRAM on 8 GB), so it always gets the front image. Use "project" to apply the other views.
     ref = cutout(Image.open(a.front))
     mv = pipe.models["multiview_model"]
+    # Tencent's Multiview_Diffusion_Net hard-codes seed 0 and 30 steps, so --seed did nothing and every run on
+    # the same mesh and image gave the same texture. Swap in ours on the way into the diffusion pipeline.
+    turbo = "turbo" in a.paint_model
+    if a.steps and turbo:
+        print(f"--steps {a.steps} ignored: turbo always runs its 10 distilled steps", flush=True)
+    _pipe_cls = type(mv.pipeline); _pipe_call = _pipe_cls.__call__
+    def seeded_call(self, *args, **kw):
+        if "generator" in kw:
+            kw["generator"] = torch.Generator(device=kw["generator"].device).manual_seed(a.seed)
+        if a.steps and not turbo: kw["num_inference_steps"] = a.steps
+        return _pipe_call(self, *args, **kw)
+    _pipe_cls.__call__ = seeded_call
+    print(f"paint seed {a.seed}" + (f", {a.steps} steps" if a.steps and not turbo else ""), flush=True)
     _mv_call = mv.__call__
     ORDER = ["front", "left", "back", "right", "top", "bottom"]      # Paint's six cameras, in its order
+    ELEV = [0, 0, 0, 0, 90, -90]
+    RS = pipe.config.render_size
     def mv_save(*args, **kw):
-        views = _mv_call(*args, **kw)
+        # PAINT_VIEWS_CACHE=<dir>: keep Paint's own six 512 px views there and reuse them on the next run of the
+        # same mesh and front image (skips the diffusion; for tuning the bake, not for normal use)
+        cache = os.environ.get("PAINT_VIEWS_CACHE")
+        files = [os.path.join(cache, n + ".png") for n in ORDER] if cache else []
+        if files and all(map(os.path.exists, files)):
+            views = [Image.open(f).convert("RGB") for f in files]
+            print(f"using Paint's views cached in {cache}", flush=True)
+        else:
+            views = _mv_call(*args, **kw)
+            if cache:
+                os.makedirs(cache, exist_ok=True)
+                for f, im in zip(files, views): im.save(f)
+        VIEW_CONF.extend([None] * (len(ORDER) - len(VIEW_CONF)))
+        VIEW_MIRROR.extend([None] * (len(ORDER) - len(VIEW_MIRROR)))
+        # Paint draws every view at 512 px and Tencent's pipeline only stretches them to the render size
+        # (its super-resolution step is commented out), which is why Paint textures look soft and muddy.
+        torch.cuda.empty_cache()
+        made = [upscale(v, RS) for v in views]
+        # The front: your own reference at full resolution, fitted to the model, instead of Paint's 512 px
+        # redraw of it. Paint's front fills only where the reference doesn't reach (thin gaps, edges).
+        ref_fit = fit_to_mesh(cutout(Image.open(a.front)), "front")
+        if ref_fit is not None:
+            conf = cv2.resize(CONF[id(ref_fit)], (RS, RS))[..., None]
+            comp = np.asarray(ref_fit.resize((RS, RS), Image.LANCZOS)).astype(np.float32) * conf + \
+                   np.asarray(made[0]).astype(np.float32) * (1 - conf)
+            made[0] = Image.fromarray(comp.clip(0, 255).astype(np.uint8))
+            # where the front is Paint's guess (gaps in your picture), your other pictures may outrank it
+            VIEW_CONF[0] = conf[..., 0] + (1 - conf[..., 0]) * PAINT_TRUST
+            print("using your front reference at full resolution in place of Paint's front view", flush=True)
+            # Paint delights its views and draws them from a 512 px copy, so their colours drift from your
+            # reference: pull each invented view's colour statistics toward the reference's.
+            if os.environ.get("PAINT_COLOR_MATCH", "1") != "0":
+                for i in range(1, len(made)):
+                    made[i] = match_colors(made[i], ref_fit, CONF[id(ref_fit)] > 0.5, mask_at(ELEV[i], AZIM_PAINT[i], RS))
+        views[:] = made
         # Paint only sees the front image and invents the rest (the back comes out as a flat silhouette).
-        # With a view set, use the user's real back/side images instead and give them proper weight.
+        # With a view set, use the user's real back/side images instead, at full resolution, with proper weight.
         real, w = reference_views()
         if real:
             weights = pipe.config.candidate_view_weights   # same list object Paint already holds: edit in place
-            for v, img in real.items():
+            for v, img in list(real.items()):
                 i = ORDER.index(v)
-                VIEW_CONF.extend([None] * (len(ORDER) - len(VIEW_CONF))); VIEW_CONF[i] = CONF.get(id(img))
-                VIEW_MIRROR.extend([None] * (len(ORDER) - len(VIEW_MIRROR))); VIEW_MIRROR[i] = MIRRORED.get(id(img))
-                views[i] = img.resize(views[i].size, Image.LANCZOS); weights[i] = w[v]
+                mirror = MIRRORED.get(id(img))
+                if REF_CHECK:
+                    img2, c2 = check_against_paint(img, CONF[id(img)], made[i], v)
+                    CONF[id(img2)] = c2; _KEEP.append(img2); real[v] = img = img2
+                VIEW_CONF[i] = CONF.get(id(img)); VIEW_MIRROR[i] = mirror
+                views[i] = img if img.size == (RS, RS) else img.resize((RS, RS), Image.LANCZOS); weights[i] = w[v]
             print(f"using your own {', '.join(real)} view(s) in place of Paint's", flush=True)
         if os.environ.get("PAINT_SAVE_VIEWS"):
             d = os.path.splitext(a.output)[0] + "_views"; os.makedirs(d, exist_ok=True)
@@ -356,13 +641,143 @@ if a.method == "hunyuan":
 
 # the other methods only need Tencent's renderer/baker, not its paint models
 from hy3dgen.texgen.differentiable_renderer.mesh_render import MeshRender
-from hy3dgen.texgen.utils.uv_warp_utils import mesh_uv_wrap
 cfg = tp.Hunyuan3DTexGenConfig("", "", "hunyuan3d-paint-v2-0-turbo")
 pipe = tp.Hunyuan3DPaintPipeline.__new__(tp.Hunyuan3DPaintPipeline)
 pipe.config, pipe.models = cfg, {}
+
+# ------------------------------------------------------------------ repaint an area of a textured model
+if a.method == "repaint-area":
+    # Like Meshy's Texture Edit / Tripo's Magic Brush: the brushed part of the model is rendered from the
+    # cameras that see it best (zoomed in), klein repaints only inside the brush mask starting from that
+    # render (so the outline and layout stay put) with your reference image(s) as the guide, and the result
+    # is blended back into just those texels. Views are painted one after another, each starting from the
+    # texture the previous one left, so they agree. With no --area the whole model is refined this way.
+    import math
+    src = trimesh.load(a.start or a.mesh, force="mesh", process=False)
+    mat = getattr(src.visual, "material", None)
+    tex_img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+    if tex_img is None or getattr(src.visual, "uv", None) is None:
+        sys.exit("repaint-area needs a textured model (UVs and a colour texture)")
+    tex_img = tex_img.convert("RGB")
+    RR, K = 2048, 1024                       # render resolution; size of the image klein paints
+    render = pipe.render = MeshRender(default_resolution=RR, texture_size=(tex_img.height, tex_img.width))
+    render.load_mesh(src)
+    tex = torch.from_numpy(np.asarray(tex_img).astype(np.float32) / 255).cuda()
+    V = torch.from_numpy(np.asarray(src.vertices, dtype=np.float32)).cuda()
+    pos = render.uv_feature_map(V)                                            # model coordinates of each texel
+    cov = render.uv_feature_map(torch.ones(len(V), 1, device="cuda"))[..., 0] > 0.5
+
+    # texel weights: 1 inside the brush, fading to 0 at each sphere's edge
+    if a.area:
+        ar = json.load(open(a.area))
+        pts = np.asarray(ar.get("points", []), dtype=np.float64).reshape(-1, 4)
+        if "bounds" in ar:                   # brushed on the finished copy (moved/scaled): map to this model
+            fb, wb = np.asarray(ar["bounds"], float), src.bounds
+            s = (wb[1] - wb[0]).max() / max((fb[1] - fb[0]).max(), 1e-9)
+            pts[:, :3] = (pts[:, :3] - fb[0]) * s + wb[0]; pts[:, 3] *= s
+        w = torch.zeros(cov.shape, device="cuda")
+        for x, y, z, r in torch.from_numpy(pts).float().cuda():
+            d = torch.linalg.norm(pos - torch.stack([x, y, z]), dim=-1)
+            w = torch.maximum(w, ((r - d) / (0.35 * r)).clamp(0, 1))
+        w = w * cov
+        print(f"area: {len(pts)} brush points, {int((w > 0.5).sum())} texels", flush=True)
+        if (w > 0.5).sum() < 50: sys.exit("the brushed area doesn't touch the model")
+    else:
+        w = cov.float()
+        print("no area given: refining the whole model", flush=True)
+
+    # cameras: greedily pick the angles that see the most of what is still unpainted, face-on
+    progress("choosing views")
+    small = lambda m: F.adaptive_avg_pool2d(m[None, None], 512)[0, 0]
+    # projected at full render size: a 512 px image marks only ~1 texel in 16 of a 2048 px texture, which made
+    # every camera look like it saw a few % of the area, so the whole-model refine found no camera at all and
+    # brushed areas got painted from one view only
+    ones = torch.ones(RR, RR, 1)
+    cands = {(el, az): small(render.back_project(ones, el, az)[1][..., 0])
+             for el in (0, 20, -20, 40) for az in range(0, 360, 30)}
+    rem = small(w); total = float(rem.sum()); chosen = []
+    while len(chosen) < (a.views or (3 if a.area else 6)) and cands:
+        k = max(cands, key=lambda k: float((rem * cands[k] ** 2).sum()))
+        if float((rem * cands[k] ** 2).sum()) < 0.04 * total: break
+        chosen.append(k); rem = rem * (1 - (cands.pop(k) / 0.5).clamp(0, 1))
+    if not chosen: sys.exit("no camera sees the area")
+    print("views (elevation, azimuth): " + ", ".join(f"({e}, {z})" for e, z in chosen), flush=True)
+
+    sd_args = json.loads(a.sd_args)
+    steps = int(sd_args[sd_args.index("--steps") + 1]) if "--steps" in sd_args else 4
+    steps = max(steps, math.ceil(3 / max(a.strength, 0.05)))      # img2img runs only the last strength x steps
+    work = tempfile.mkdtemp(prefix="area_")
+    refs = {}
+    for v in ("front", "back", "left", "right"):
+        if getattr(a, v):
+            refs[v] = os.path.join(work, f"ref_{v}.png"); cutout(Image.open(getattr(a, v))).save(refs[v])
+    want = a.prompt.strip()
+    vdir = os.path.splitext(a.output)[0] + "_views"; os.makedirs(vdir, exist_ok=True)
+    blur = lambda m: F.avg_pool2d(F.avg_pool2d(m.permute(2, 0, 1)[None], 3, 1, 1), 3, 1, 1)[0].permute(1, 2, 0)
+    for n, (el, az) in enumerate(chosen):
+        progress("painting area", n=n + 1, of=len(chosen))
+        img, vis = _view_of_texture(render, tex, el, az, RR)
+        mimg = _view_of_texture(render, w[..., None], el, az, RR)[0][..., 0]
+        sel = (mimg > 0.05) & vis
+        if sel.sum() < 64: print(f"  view ({el}, {az}): area not visible, skipped", flush=True); continue
+        # zoom in on the area: a square crop around it (at least a quarter of the view, for context)
+        ys, xs = np.nonzero(sel)
+        side = int(min(max(max(np.ptp(ys), np.ptp(xs)) * 1.3 + 32, RR // 4), RR))
+        y0 = int(np.clip((ys.min() + ys.max()) / 2 - side / 2, 0, RR - side))
+        x0 = int(np.clip((xs.min() + xs.max()) / 2 - side / 2, 0, RR - side))
+        cr = (slice(y0, y0 + side), slice(x0, x0 + side))
+        view = np.where(vis[..., None], img, 1.0).astype(np.float32)             # white background
+        init_p, mask_p, out_p = (os.path.join(work, f"v{n}_{k}.png") for k in ("init", "mask", "painted"))
+        Image.fromarray((view[cr] * 255).astype(np.uint8)).resize((K, K), Image.LANCZOS).save(init_p)
+        # klein may only change the brushed area (grown a little so its edge blends), never the background
+        mk = cv2.dilate(cv2.resize(sel[cr].astype(np.uint8) * 255, (K, K), interpolation=cv2.INTER_NEAREST), np.ones((25, 25), np.uint8))
+        vk = cv2.dilate(cv2.resize(vis[cr].astype(np.uint8) * 255, (K, K), interpolation=cv2.INTER_NEAREST), np.ones((9, 9), np.uint8))
+        mk = np.minimum(mk, vk); Image.fromarray(mk).save(mask_p)
+        # guides: the front reference, plus the reference taken from nearest this camera's side
+        near = min(refs, key=lambda v: abs((AZIM[v] - az + 180) % 360 - 180))
+        rl = [refs["front"]] + ([refs[near]] if near != "front" else [])
+        # A close-up gives the model no idea which body part it shows, and "match the reference" made klein
+        # paint the character's face onto a wrist (tested on Mawg). So the reference is a colour and style
+        # guide only, and copying faces or other parts into the close-up is ruled out in words.
+        refs_said = "image 1" if len(rl) == 1 else "images 1 and 2"
+        if want:
+            prompt = (f"This is a close-up of the surface of a 3D model of a game character. Repaint the surface as: {want}. "
+                      f"Keep the existing shape, folds, outline and camera angle exactly. Use the full character in {refs_said} "
+                      "only as a guide to colours, materials and painting style; do not copy its face, head, eyes or any other "
+                      "body part into this close-up. Even, flat studio lighting. Plain white background.")
+        else:
+            prompt = (f"This is a close-up of part of a roughly painted 3D model of the character in {refs_said}. Sharpen and "
+                      "correct the surface so its colours, materials and fine detail match that character, keeping what is "
+                      "already there: do not add a face, head, eyes or any new part. Keep the shape, outline and camera angle "
+                      "exactly. Even, flat studio lighting. Plain white background.")
+        cmd = ["sd-cli", "-p", prompt, "-i", init_p, "--mask", mask_p, "--strength", f"{a.strength:g}",
+               "-o", out_p, "-W", str(K), "-H", str(K), "-s", str(a.seed + n)]
+        for r in rl: cmd += ["-r", r]
+        cmd += sd_args + ["--steps", str(steps)]
+        print(f"  view ({el}, {az}): crop {side}px, strength {a.strength:g}, {steps} steps", flush=True)
+        rc = subprocess.run(cmd).returncode
+        if rc != 0 or not os.path.exists(out_p): sys.exit(f"sd-cli failed on view ({el}, {az}) (exit {rc})")
+        painted = Image.open(out_p).convert("RGB")
+        painted.save(os.path.join(vdir, f"view{n}_e{el}_a{az}.png")); Image.open(init_p).save(os.path.join(vdir, f"view{n}_before.png"))
+        full = view.copy(); full[cr] = np.asarray(painted.resize((side, side), Image.LANCZOS)).astype(np.float32) / 255
+        conf = np.zeros((RR, RR), np.float32)
+        conf[cr] = cv2.GaussianBlur(cv2.resize(mk, (side, side)).astype(np.float32) / 255, (0, 0), 1 + 6 * side / K)
+        t, c, _ = render.back_project(np.concatenate([full, (conf * vis)[..., None]], -1), el, az)
+        b = w[..., None] * t[..., 3:4].clamp(0, 1) * (c / 0.35).clamp(0, 1)
+        col = t[..., :3]
+        # close pinholes the projection leaves between texels: fill from painted neighbours
+        bs = blur(b); col = torch.where(b > 1e-4, col, blur(col * b) / bs.clamp(min=1e-6))
+        b = torch.maximum(b, bs * w[..., None])
+        tex = tex * (1 - b) + col * b
+        print(f"  view ({el}, {az}): changed {int((b[..., 0] > 0.5).sum())} texels", flush=True)
+    render.set_texture(tex.clamp(0, 1).cpu().numpy())
+    render.save_mesh().export(a.output)
+    print(f"repainted {a.output} in {time.time()-t0:.0f}s", flush=True)
+    progress("done", seconds=round(time.time() - t0)); sys.exit(0)
+
 R = 1024                                     # view resolution used for projection
 pipe.render = MeshRender(default_resolution=R, texture_size=a.size)
-mesh = mesh_uv_wrap(mesh)
+mesh = clean_uv_wrap(mesh)
 pipe.render.load_mesh(mesh)
 
 def bake(views):

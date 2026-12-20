@@ -48,6 +48,17 @@ For an RX 7000 card: `GFX=gfx110X-all docker compose -f compose.rocm.yaml up -d 
 
 The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
 
+## Accounts
+
+Out of the box there is one user, `studio` (Admin, no password), auto-logged-in from this computer and
+private home-network addresses, so it works with no sign-in. Under **Settings** you can set a password, add
+users with only some roles or models, narrow the auto-login allow list, and give each user an API key for
+scripts and agents. See `docs/ACCOUNTS.md`.
+
+To let an AI agent use the studio (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI or
+anything that speaks MCP or HTTP), see [docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md). The studio serves MCP itself at
+`http://<host>:29995/mcp`: an agent needs only that URL and an API key.
+
 ## Folders
 
 Everything the app reads and writes is under `asset-studio/` (plus `config/` from this repo):
@@ -95,6 +106,9 @@ The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs 
   (e.g. 4) on an 8 GB card.
 - `config.json` → each `t2i` profile's `args` include `--backend te=cpu`, which runs the text encoder on the
   CPU to save VRAM. With 16 GB+ remove those two entries for faster prompts.
+- `config.json` → `system.free_ram_extra_gb`: Hunyuan Paint refuses to start below its profile's `min_free_gb`
+  of free RAM. If your system keeps RAM in a cache it frees on demand but Linux doesn't count as available
+  (some filesystem caches do), put that many GiB here, or lower `min_free_gb`.
 - klein and Qwen model files are 4-bit/6-bit quantised to fit 8 GB. With more VRAM you can download a Q8_0
   file and point `config.json` at it.
 
@@ -102,6 +116,8 @@ The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs 
 
 - [docs/MODELS.md](docs/MODELS.md): which models fit your GPU, and adding or comparing models in `config.json`
 - [AGENTS.md](AGENTS.md): step-by-step build instructions for an AI agent setting this up for someone
+- [docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md): connecting an AI agent to a running studio (MCP for each harness, or HTTP)
+- [docs/ACCOUNTS.md](docs/ACCOUNTS.md): users, roles, auto-login, API keys, logs
 - `config/GUIDE.md`: how stable-diffusion.cpp works and how to write prompts; `config/IDEAS.md`: prompt ideas
 
 ## Licences, read before selling anything
