@@ -194,7 +194,7 @@ DEFAULT_M2T = {
                     "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "offload": "model", "min_free_gb": 8},
         "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
                          "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14, "steps": 30},
-        "hunyuan21": {"description": "Hunyuan3D-2.1 Paint: colour plus a metal/roughness map (PBR). ~40 min on an 8 GB card.",
+        "hunyuan21": {"description": "Hunyuan3D-2.1 Paint: colour plus a metal/roughness map (PBR). ~20 min on an 8 GB card (RX 5500 XT).",
                       "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "offload": "none", "min_free_gb": 12,
                       "steps": 15, "attn_mb": 192},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
