@@ -68,13 +68,16 @@ input[type=password]{width:100%;background:var(--bg);color:var(--text);border:1p
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const TITLES = {t2i: "Text → image", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", turnaround: "Turnaround", audio: "Audio", system: "System"};
+const TITLES = {t2i: "Text → image", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", turnaround: "Turnaround", audio: "Audio", gpu: "GPU", system: "System"};
 // fields with a fixed set of values get a dropdown; notes explain the tuning ones
 const CHOICES = {
   "m2t.method": ["project", "hunyuan-paint", "repaint"],
   "m2t.offload": ["model", "sequential", "none"],
   "i2m.input": ["single", "views"],
   "i2m.code": ["hy3dshape", "hy3dgen", "triposg"],
+  "gpu.paint20_offload": ["model", "sequential", "none"],
+  "gpu.paint21_text_encoder": ["cpu", "gpu"],
+  "gpu.paint21_image_encoder": ["cpu", "gpu"],
 };
 const NOTES = {
   "m2t.offload": "model: parts swap between RAM and GPU (default). sequential: layer by layer, least VRAM, slowest. none: all on the GPU, fastest, most VRAM.",
@@ -82,6 +85,7 @@ const NOTES = {
   "m2t.min_free_gb": "Refuse to start unless this much system RAM is free, instead of being killed mid-load. 0 = don't check. See System → free_ram_extra_gb if your system keeps RAM in a cache it frees on demand.",
   "system.free_ram_extra_gb": "GiB your system frees on demand that Linux doesn't report as available (some filesystem caches). Added to free RAM before the min_free_gb check. 0 = believe the kernel.",
 };
+let GPU_ACTIVE = null;
 let cfg = null, tab = null, dirty = false, ME = null;
 const ACCOUNT_TABS = {_me: "My account", _users: "Users", _access: "Access"};
 
@@ -94,7 +98,7 @@ async function load() {
   let secs = [];
   if (ME.can.system) {
     const r = await fetch("/api/config"); const d = await r.json();
-    cfg = d.config; $("#path").textContent = d.path;
+    cfg = d.config; $("#path").textContent = d.path; GPU_ACTIVE = d.gpu_active || null;
     secs = Object.keys(cfg).filter(k => !k.startsWith("_") && typeof cfg[k] === "object" && cfg[k] && !Array.isArray(cfg[k]));
   } else { cfg = {}; $("#path").textContent = "your account"; }
   dirty = false; setMsg("");
@@ -135,6 +139,7 @@ function render() {
   }
   const s = cfg[tab], top = Object.keys(s).filter(k => !k.startsWith("_") && k !== "profiles");
   let h = `<section><h2>${esc(TITLES[tab] || tab)}</h2>${s._help ? `<p class="help">${esc(s._help)}</p>` : ""}`;
+  if (tab === "gpu" && GPU_ACTIVE) h += `<p class="help"><b>In use now:</b> ${esc(GPU_ACTIVE.profile)} (${esc(GPU_ACTIVE.how)}) &mdash; ${esc(Object.entries(GPU_ACTIVE.settings).map(([k, v]) => `${k} ${v}`).join(", "))}. Saved changes apply from the next job.</p>`;
   h += top.length ? top.map(k => field(tab, s, k, [tab, k])).join("") : "";
   h += `</section>`;
   if (s.profiles) {

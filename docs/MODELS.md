@@ -12,7 +12,7 @@ Rough guide for the model weights on the GPU at once:
 
 | VRAM | Text → image | Image → 3D | Texture |
 |---|---|---|---|
-| 8 GB | klein Q6_K, Qwen Q4_K_S, text encoder on CPU | 2.1 with `RESIDENT_GB=3.5`, 2mv turbo | Paint turbo (5 GB peak) |
+| 8 GB | klein Q6_K, Qwen Q4_K_S, text encoder on CPU | 2.1 with `shape_resident_gb` 3.5, 2mv turbo | Paint turbo (5 GB peak) |
 | 12–16 GB | Q8_0 files, text encoder on GPU | 2.1 fully resident | Paint turbo or full (6.3 GB peak) |
 | 24 GB+ / Strix Halo | anything here, F16 if you like | everything resident | everything |
 
@@ -20,7 +20,7 @@ Rules of thumb:
 - A GGUF quant uses about its file size in VRAM, plus 1–2 GB to work in at 1024×1024.
 - On AMD with Vulkan, keep each model file under 4 GiB.
 - Run out of memory? Use a smaller quant, add `"--backend", "te=cpu"` to a t2i profile's `args`, or
-  lower `RESIDENT_GB` for 3D.
+  lower `gpu.overrides.shape_resident_gb` for 3D (README, "Tuning for your GPU").
 
 ## t2i: text → image (stable-diffusion.cpp)
 

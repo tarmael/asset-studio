@@ -93,20 +93,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
       opencv-python-headless scikit-image timm peft torchdiffeq matplotlib tqdm "rembg[cpu]" onnxruntime xatlas \
       fastapi "uvicorn[standard]" python-multipart jaxtyping typeguard \
  && apt-get purge -y build-essential cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
-COPY --from=src /src/h21/hy3dshape /app/hy3dshape
-COPY --from=src /src/h20/hy3dgen /app/hy3d2/hy3dgen
-COPY --from=src /src/h21/hy3dpaint/hunyuanpaintpbr /app/hy3dpaint21/hunyuanpaintpbr
-COPY --from=src /src/tsg/triposg /app/triposg/triposg
+COPY --from=src /src/h21/hy3dshape /opt/vendor/hy3dshape
+COPY --from=src /src/h20/hy3dgen /opt/vendor/hy3d2/hy3dgen
+COPY --from=src /src/h21/hy3dpaint/hunyuanpaintpbr /opt/vendor/hy3dpaint21/hunyuanpaintpbr
+COPY --from=src /src/tsg/triposg /opt/vendor/triposg/triposg
 # gfx10/11 cards have no flash or memory-efficient attention kernels: allow the math fallback (both code bases).
 # TripoSG's fast decoder needs a CUDA-only extension (diso); the app uses the marching-cubes one.
-RUN sed -i "s/enable_math=False/enable_math=True/" /app/hy3dshape/hy3dshape/models/denoisers/hunyuandit.py /app/hy3d2/hy3dgen/shapegen/models/denoisers/*.py \
- && sed -i "s/^from diso import DiffDMC/try:\\n    from diso import DiffDMC\\nexcept ImportError:\\n    DiffDMC = None/" /app/triposg/triposg/inference_utils.py
+RUN sed -i "s/enable_math=False/enable_math=True/" /opt/vendor/hy3dshape/hy3dshape/models/denoisers/hunyuandit.py /opt/vendor/hy3d2/hy3dgen/shapegen/models/denoisers/*.py \
+ && sed -i "s/^from diso import DiffDMC/try:\\n    from diso import DiffDMC\\nexcept ImportError:\\n    DiffDMC = None/" /opt/vendor/triposg/triposg/inference_utils.py
 # spandrel (MIT) runs RealESRGAN on Paint's views; --no-deps keeps this torch
 RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2" && pip install --no-cache-dir "mcp==2.4.0"
-COPY app/ /app/
-COPY scripts/mcp_server.py /app/mcp_server.py
+# The studio's own code is not in the image: compose mounts the repo's app/ and scripts/ at /opt/asset-studio,
+# so updating it is stop, git pull, start.
 # TORCH_BLAS_PREFER_HIPBLASLT=0: hipBLASLt has no kernels for older cards, so use rocBLAS
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 TORCH_BLAS_PREFER_HIPBLASLT=0 \
     MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen
-WORKDIR /app
-CMD ["python", "/app/server.py"]
+WORKDIR /opt/asset-studio/app
+CMD ["python", "/opt/asset-studio/app/server.py"]

@@ -11,6 +11,9 @@ from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+HERE = os.path.dirname(os.path.abspath(__file__))     # this folder: the studio's code, wherever it is mounted
+here = lambda *p: os.path.join(HERE, *p)
+
 DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-studio/system)
 ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
@@ -186,17 +189,17 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; offload and attn_mb come from the GPU profile (gpu section) unless set here; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
         "hunyuan": {"description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
-                    "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "offload": "model", "min_free_gb": 8},
+                    "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "min_free_gb": 8},
         "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
-                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14, "steps": 30},
-        "hunyuan21": {"description": "Hunyuan3D-2.1 Paint: colour plus a metal/roughness map (PBR). ~20 min on an 8 GB card (RX 5500 XT).",
-                      "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "offload": "none", "min_free_gb": 12,
-                      "steps": 15, "attn_mb": 192},
+                         "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "min_free_gb": 14, "steps": 30},
+        "hunyuan21": {"description": "Hunyuan3D-2.1 Paint: its own clean colour plus a metal/roughness map (PBR), 30 steps. ~40 min on an 8 GB card (RX 5500 XT).",
+                      "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12,
+                      "steps": 30, "use_refs": "none"},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
                   "method": "repaint", "t2i": "klein"},
         "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
@@ -241,6 +244,78 @@ DEFAULT_SYSTEM = {
     "free_ram_extra_gb": 0}
 
 def system_cfg(): return {**DEFAULT_SYSTEM, **config().get("system", {})}
+
+# ---- GPU profiles: hardware baselines (which parts sit on the GPU or CPU, view sizes, memory slicing).
+# The chosen profile, plus gpu.overrides, reaches every model process as environment variables; a setting
+# written in a model's own profile (i2m/m2t) still wins over it.
+GPU_KEYS = {   # key: (environment variable, type, allowed values or None)
+    "shape_resident_gb":     ("RESIDENT_GB", float, None),
+    "attn_chunk":            ("ATTN_CHUNK", int, None),
+    "texture_size":          ("PAINT_SIZE", int, None),
+    "upscale_tile":          ("UPSCALE_TILE", int, None),
+    "paint20_offload":       ("AS_PAINT20_OFFLOAD", str, ("model", "sequential", "none")),
+    "paint21_view_size":     ("AS_PAINT21_VIEW_SIZE", int, (512, 768)),
+    "paint21_attn_mb":       ("AS_PAINT21_ATTN_MB", float, None),
+    "paint21_text_encoder":  ("AS_PAINT21_TEXT_ENCODER", str, ("cpu", "gpu")),
+    "paint21_image_encoder": ("AS_PAINT21_IMAGE_ENCODER", str, ("cpu", "gpu")),
+}
+DEFAULT_GPU = {
+    "_help": "Hardware baselines. shape_resident_gb 64 = the whole shape model on the GPU. profile: auto (the largest profile whose vram_gb fits this card) or a profile name. "
+             "overrides: your own settings on top of it, e.g. {\"paint21_view_size\": 768}. A setting in a model's own "
+             "profile (Image \u2192 3D, Texture) wins over both. Keys: shape_resident_gb (GB of the 3D shape model kept on the GPU, "
+             "the rest streamed in per step), attn_chunk (attention rows per slice), texture_size (texture atlas px), "
+             "upscale_tile (upscaler tile px), paint20_offload (model | sequential | none), paint21_view_size (512 | 768 px "
+             "views Paint 2.1 paints), paint21_attn_mb (largest attention block in MiB, 0 = fixed slices), "
+             "paint21_text_encoder / paint21_image_encoder (cpu | gpu). Only 8gb is tested; the others are estimates: "
+             "please report what works on your card.",
+    "profile": "auto",
+    "overrides": {},
+    "profiles": {
+        "8gb":  {"vram_gb": 8, "verified": True,
+                 "description": "Tested on an RX 5500 XT (8 GB). Paint 2.1 ~40 min at 30 steps, peak 6.5 GiB.",
+                 "shape_resident_gb": 4, "attn_chunk": 1024, "texture_size": 2048, "upscale_tile": 256,
+                 "paint20_offload": "model", "paint21_view_size": 512, "paint21_attn_mb": 192,
+                 "paint21_text_encoder": "cpu", "paint21_image_encoder": "cpu"},
+        "12gb": {"vram_gb": 12, "verified": False,
+                 "description": "Estimate, untested. Report your results.",
+                 "shape_resident_gb": 8, "attn_chunk": 2048, "texture_size": 4096, "upscale_tile": 512,
+                 "paint20_offload": "model", "paint21_view_size": 512, "paint21_attn_mb": 512,
+                 "paint21_text_encoder": "cpu", "paint21_image_encoder": "gpu"},
+        "16gb": {"vram_gb": 16, "verified": False,
+                 "description": "Estimate, untested. Report your results.",
+                 "shape_resident_gb": 64, "attn_chunk": 4096, "texture_size": 4096, "upscale_tile": 512,
+                 "paint20_offload": "none", "paint21_view_size": 768, "paint21_attn_mb": 768,
+                 "paint21_text_encoder": "gpu", "paint21_image_encoder": "cpu"},
+        "24gb": {"vram_gb": 24, "verified": False,
+                 "description": "Estimate, untested. Report your results.",
+                 "shape_resident_gb": 64, "attn_chunk": 8192, "texture_size": 4096, "upscale_tile": 1024,
+                 "paint20_offload": "none", "paint21_view_size": 768, "paint21_attn_mb": 2048,
+                 "paint21_text_encoder": "gpu", "paint21_image_encoder": "gpu"},
+    },
+}
+
+def gpu_cfg():
+    c = config().get("gpu") or {}
+    return {**DEFAULT_GPU, **c, "profiles": c.get("profiles") or DEFAULT_GPU["profiles"]}
+
+def active_gpu_profile():
+    """(profile name, how it was chosen, merged settings)."""
+    g = gpu_cfg(); profs = g["profiles"]; name = g.get("profile", "auto"); how = "set in config"
+    if name == "auto" or name not in profs:
+        total = None
+        try: total = gpu_stats().get("vram_total_gb")
+        except Exception: pass
+        fits = sorted((p.get("vram_gb", 0), n) for n, p in profs.items() if total and p.get("vram_gb", 0) <= total + 0.5)
+        smallest = min(profs, key=lambda n: profs[n].get("vram_gb", 0))
+        how = f"auto: {total:g} GB on this card" if total else "auto: card memory unknown, smallest profile"
+        name = fits[-1][1] if fits else smallest
+    settings = {k: v for k, v in profs[name].items() if k in GPU_KEYS}
+    settings.update({k: v for k, v in (g.get("overrides") or {}).items() if k in GPU_KEYS})
+    return name, how, settings
+
+def gpu_env():
+    _, _, s = active_gpu_profile()
+    return {GPU_KEYS[k][0]: str(v) for k, v in s.items()}
 
 def finish_cfg():
     return {**DEFAULT_FINISH, **config().get("finish", {})}
@@ -404,7 +479,7 @@ def run_material(job):
             failures.append(f"{model} (exit {rc})"); continue
         set_stage(job, f"{model} maps")
         prefix = os.path.join(job["dir"], stem)
-        rc = run_logged(job, ["python", "/app/material.py", out, prefix, "--normal-strength",
+        rc = run_logged(job, ["python", here("material.py"), out, prefix, "--normal-strength",
                               str(p.get("normal_strength") or mc["normal_strength"]), "--roughness", str(mc["roughness"])],
                         prefix + "_maps.log")
         if rc != 0: failures.append(f"{model} maps (exit {rc})"); continue
@@ -476,7 +551,7 @@ def run_audio(job):
         out = os.path.join(job["dir"], stem + ".wav")
         # models are read-only under /models/audio (Stable Audio's Hugging Face cache is in /models/audio/hf)
         cmd = ["env", "HF_HUB_OFFLINE=1", "HF_HOME=" + os.environ.get("AUDIO_HF_HOME", "/models/audio/hf"),
-               prof.get("python", "python"), "/app/audio.py", prof["engine"], out, "--model", prof["model"],
+               prof.get("python", "python"), here("audio.py"), prof["engine"], out, "--model", prof["model"],
                "--prompt", p["prompt"], "--seed", str(seed + i)]
         secs = p.get("seconds") or d.get("seconds")
         if secs: cmd += ["--seconds", str(secs)]
@@ -509,7 +584,7 @@ def run_3d(job):
         name = job["name"] if len(shapes) == 1 else f"{job['name']}_{sname}"
         out = os.path.join(outdir, name + ".glb")
         set_stage(job, f"3D {sname}" + (f" ({si + 1}/{len(shapes)})" if len(shapes) > 1 else ""))
-        cmd = ["python", "/app/gen3d.py", out, "--code", prof.get("code", "hy3dshape"), "--model", prof["model"],
+        cmd = ["python", here("gen3d.py"), out, "--code", prof.get("code", "hy3dshape"), "--model", prof["model"],
                "--load-args", json.dumps(prof.get("load_args", {}))]
         if prof.get("rotate"): cmd += ["--rotate", prof["rotate"]]
         if kind == "views":
@@ -528,7 +603,7 @@ def run_3d(job):
         high = None
         if faces:
             set_stage(job, f"reducing to {faces} faces")
-            run_logged(job, ["python", "/app/finish3d.py", "reduce", out, "--faces", str(faces)],
+            run_logged(job, ["python", here("finish3d.py"), "reduce", out, "--faces", str(faces)],
                        os.path.join(outdir, name + "_reduce.log"))
             high = os.path.splitext(out)[0] + "_high.glb"
             if not os.path.exists(high): high = None
@@ -577,7 +652,7 @@ def run_texturing(job, mesh, refs, methods, prompt):
         if jp.get("start"):                  # repaint part (or all) of an already textured model
             if method != "repaint": failures.append(f"{m}: area repaint needs a repaint (klein/qwen) profile"); continue
             method = "repaint-area"
-        cmd = ["python", "/app/texture3d.py", mesh, out, "--method", method, "--seed", str(random.randrange(2**31))]
+        cmd = ["python", here("texture3d.py"), mesh, out, "--method", method, "--seed", str(random.randrange(2**31))]
         if method == "repaint-area":
             cmd += ["--start", mesh, "--strength", str(jp.get("strength", 0.6))]
             if jp.get("area"): cmd += ["--area", jp["area"]]
@@ -586,8 +661,9 @@ def run_texturing(job, mesh, refs, methods, prompt):
         if full_prompt: cmd += ["--prompt", full_prompt]
         if method == "hunyuan":
             cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo"),
-                    "--offload", prof.get("offload", "model"), "--min-free-gb", str(prof.get("min_free_gb", 0)),
+                    "--min-free-gb", str(prof.get("min_free_gb", 0)),
                     "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
+            if prof.get("offload"): cmd += ["--offload", prof["offload"]]
             if prof.get("steps"): cmd += ["--steps", str(prof["steps"])]
             if prof.get("attn_mb"): cmd += ["--attn-mb", str(prof["attn_mb"])]
             if prof.get("use_refs"): cmd += ["--use-refs", prof["use_refs"]]
@@ -629,7 +705,7 @@ def finish_models(job):
     for i, o in enumerate(models):
         set_stage(job, f"finishing ({i + 1}/{len(models)})")
         dst = os.path.join(fdir, os.path.basename(o["path"]))
-        cmd = ["python", "/app/finish3d.py", "final", o["path"], dst, "--roughness", str(fc.get("roughness", 0.8)),
+        cmd = ["python", here("finish3d.py"), "final", o["path"], dst, "--roughness", str(fc.get("roughness", 0.8)),
                "--roughness-variation", str(fc.get("roughness_variation", 0.3)), "--normal-size", str(fc.get("normal_size") or 0)]
         if o.get("high") and fc.get("normal_map", True): cmd += ["--high", o["high"]]
         if height: cmd += ["--height", str(height)]
@@ -752,6 +828,7 @@ def run_logged(job, cmd, logfile):
               for f in os.listdir(w) if os.path.isfile(os.path.join(w, f))}
     journal(job.get("dir"), "MODEL RUN START", [f"stage:   {job.get('stage')}", f"log:     {logfile}",
                                                f"command: {' '.join(cmd)}"])
+    gname, ghow, _ = active_gpu_profile(); genv = gpu_env()
     with open(logfile, "w") as lf:
         w = lambda *ls: (lf.write("".join(l + "\n" for l in ls)), lf.flush())
         w(f"{BAR} ASSET STUDIO RUN {BAR}  {started}",
@@ -764,10 +841,11 @@ def run_logged(job, cmd, logfile):
           f"{BAR} JOB SETTINGS {BAR}", *("  " + l for l in json.dumps(job.get("params", {}), indent=2, default=str).splitlines()), "",
           f"{BAR} JOB INPUT FILES {BAR}", *([f"  {k}: {file_line(v)}" for k, v in job.get("inputs", {}).items()] or ["  (none)"]), "",
           f"{BAR} ENVIRONMENT {BAR}", *(f"  {k}={v}" for k, v in sorted(os.environ.items()) if ENV_SHOWN.match(k)), "",
+          f"{BAR} GPU PROFILE {BAR}", f"  {gname} ({ghow})", *(f"  {k}={v}" for k, v in sorted(genv.items())), "",
           f"{BAR} FULL COMMAND {BAR}", "  " + " ".join(cmd), "",
           f"{BAR} MODEL OUTPUT {BAR}")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                start_new_session=True)
+                                start_new_session=True, env={**os.environ, **genv})
         current["proc"] = proc
         buf = ""
         while True:
@@ -1135,7 +1213,7 @@ def inside(path, roots):
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return open("/app/static/index.html").read()
+    return open(here("static", "index.html")).read()
 
 def md_to_html(md):
     """Small Markdown converter for IDEAS.md: headings, lists, quotes, tables, rules, bold, code, links."""
@@ -1205,6 +1283,20 @@ def check_config(cfg):
                     errs.append(f"m2t.{name}: t2i profile '{p.get('t2i', name)}' doesn't exist")
             if sec == "i2m" and p.get("input", "single") not in ("single", "views"):
                 errs.append(f"i2m.{name}: input must be single or views")
+    g = cfg.get("gpu") or {}
+    profs = g.get("profiles") or DEFAULT_GPU["profiles"]
+    if g.get("profile", "auto") not in ("auto", *profs):
+        errs.append(f"gpu.profile must be auto or one of: {', '.join(profs)}")
+    for where, d in [*((f"gpu.profiles.{n}", p) for n, p in profs.items()), ("gpu.overrides", g.get("overrides") or {})]:
+        if not isinstance(d, dict): errs.append(f"{where} must be an object"); continue
+        for k, v in d.items():
+            if k.startswith("_") or k in ("vram_gb", "verified", "description"): continue
+            if k not in GPU_KEYS: errs.append(f"{where}: unknown setting {k} (known: {', '.join(GPU_KEYS)})"); continue
+            _, t, ok = GPU_KEYS[k]
+            if t is str and not isinstance(v, str) or t is not str and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
+                errs.append(f"{where}.{k} must be {'text' if t is str else 'a number, 0 or more'}")
+            elif ok and v not in ok:
+                errs.append(f"{where}.{k} must be one of {', '.join(map(str, ok))}")
     extra = (cfg.get("system") or {}).get("free_ram_extra_gb", 0)
     if not isinstance(extra, (int, float)) or isinstance(extra, bool) or extra < 0:
         errs.append("system.free_ram_extra_gb must be a number, 0 or more")
@@ -1213,7 +1305,10 @@ def check_config(cfg):
 @app.get("/api/config")
 def api_config_get():
     require("system")
-    return {"config": config(), "path": CONFIG}
+    name, how, s = active_gpu_profile()
+    c = config()
+    if "gpu" not in c: c = {**c, "gpu": DEFAULT_GPU}     # older config files: show the GPU tab with the built-in profiles
+    return {"config": c, "path": CONFIG, "gpu_active": {"profile": name, "how": how, "settings": s}}
 
 class ConfigBody(BaseModel):
     config: dict
@@ -1234,13 +1329,13 @@ def api_config_put(body: ConfigBody):
 
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page():
-    return open("/app/static/settings.html").read()
+    return open(here("static", "settings.html")).read()
 
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas():
     path = os.path.join(ROOT, "config", "IDEAS.md")
     body = md_to_html(open(path, encoding="utf-8").read()) if os.path.exists(path) else "<p>IDEAS.md not found.</p>"
-    return open("/app/static/ideas.html").read().replace("<!--BODY-->", body)
+    return open(here("static", "ideas.html")).read().replace("<!--BODY-->", body)
 
 def audio_info():
     try:
@@ -1619,7 +1714,7 @@ def api_health():
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page():
-    return open("/app/static/login.html").read()
+    return open(here("static", "login.html")).read()
 
 class LoginReq(BaseModel):
     user: str
@@ -1805,10 +1900,13 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():
-    """Serve the tools of scripts/mcp_server.py (copied to /app) at /mcp over streamable HTTP, so an agent
+    """Serve the tools of scripts/mcp_server.py (the repo's scripts/ folder) at /mcp over streamable HTTP, so an agent
     needs only the URL and its API key. The middleware has already identified the caller; each tool calls this
     app in-process as that user, so every permission check is the API's own."""
     try:
+        import sys
+        for d in (HERE, os.path.join(HERE, "..", "scripts")):    # a copy next to this file, or the repo's scripts/
+            if os.path.exists(os.path.join(d, "mcp_server.py")): sys.path.insert(0, os.path.abspath(d)); break
         import mcp_server
         try: import httpx2 as hx
         except ImportError: import httpx as hx

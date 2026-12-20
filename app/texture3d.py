@@ -18,6 +18,10 @@
 --front is the main reference (a single image counts as the front).
 """
 import argparse, os, sys, time, json, subprocess, tempfile
+
+# Third-party model code (Hunyuan3D 2.0/2.1, TripoSG) lives in the image, not in this repo: /opt/vendor in images
+# built from the current Dockerfiles, /app in older ones. $VENDOR overrides.
+VENDOR = os.environ.get("VENDOR") or next((d for d in ("/opt/vendor", "/app") if os.path.isdir(os.path.join(d, "hy3d2"))), "/opt/vendor")
 ap = argparse.ArgumentParser()
 ap.add_argument("mesh"); ap.add_argument("output")
 ap.add_argument("--method", choices=["hunyuan", "project", "repaint", "repaint-area", "klein", "qwen"], required=True,
@@ -25,7 +29,7 @@ ap.add_argument("--method", choices=["hunyuan", "project", "repaint", "repaint-a
 ap.add_argument("--paint-model", default="hunyuan3d-paint-v2-0-turbo",
                 help="hunyuan: hunyuan3d-paint-v2-0-turbo or hunyuan3d-paint-v2-0 (Paint 2.0, from tencent/Hunyuan3D-2), "
                      "or hunyuan3d-paintpbr-v2-1 (Paint 2.1: colour plus a metal/roughness map, from tencent/Hunyuan3D-2.1)")
-ap.add_argument("--attn-mb", type=float, default=0,
+ap.add_argument("--attn-mb", type=float, default=None,
                 help="Paint: largest attention block in MiB; slices it smaller to fit (0 = fixed 1024-row slices). "
                      "Paint 2.1 attends across all its views at once and needs this on an 8 GB card (about 192)")
 for v in ("front", "back", "left", "right"):
@@ -33,7 +37,7 @@ for v in ("front", "back", "left", "right"):
 ap.add_argument("--use-refs", choices=["all", "front", "none"], default="all",
                 help="hunyuan: which of your pictures replace Paint's own views in the bake: all (front, back, sides), "
                      "front only, or none (keep the model's own views: Paint 2.1's clean albedo, no baked-in lighting)")
-ap.add_argument("--offload", choices=["model", "sequential", "none"], default="model",
+ap.add_argument("--offload", choices=["model", "sequential", "none"], default=os.environ.get("AS_PAINT20_OFFLOAD", "model"),
                 help="Paint: model = whole parts swap between RAM and GPU (default); sequential = layer by layer "
                      "(least VRAM, slowest); none = everything on the GPU (fastest, needs the most VRAM)")
 ap.add_argument("--min-free-gb", type=float, default=0,
@@ -53,6 +57,8 @@ ap.add_argument("--seed", type=int, default=1234)
 ap.add_argument("--steps", type=int, default=0,
                 help="Paint: diffusion steps for the full model (Tencent's default 30). Turbo always runs its 10 distilled steps")
 a = ap.parse_args()
+if a.attn_mb is None:   # the GPU profile's value applies to Paint 2.1, which attends across all its views at once
+    a.attn_mb = float(os.environ.get("AS_PAINT21_ATTN_MB", "0")) if "paintpbr" in a.paint_model else 0
 if not a.front: sys.exit("--front (the main reference image) is required")
 
 import torch, torch.nn.functional as F
@@ -69,7 +75,7 @@ def chunked_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=
     return _sdpa(q, k, v, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kw)
 F.scaled_dot_product_attention = chunked_sdpa
 
-sys.path.insert(0, "/app/hy3d2")
+sys.path.insert(0, os.path.join(VENDOR, "hy3d2"))
 import numpy as np, cv2, trimesh
 from PIL import Image
 from hy3dgen.shapegen import FaceReducer, FloaterRemover, DegenerateFaceRemover
@@ -560,23 +566,29 @@ class Paint21:
     the UNet (3.9 GB fp16) and VAE stay on the GPU; attention across all views is sliced (--attn-mb); the
     12 output images are decoded one at a time. Measured on an RX 5500 XT: 6 views at 512 px, about 130 s a
     step after the first, 15 steps in 36 min, peak 6.5 GiB."""
-    SIZE = 512
+    SIZE = int(os.environ.get("AS_PAINT21_VIEW_SIZE", "512"))          # GPU profile: paint21_view_size
+    TEXT_DEV = "cuda" if os.environ.get("AS_PAINT21_TEXT_ENCODER", "cpu") == "gpu" else "cpu"
+    DINO_DEV = "cuda" if os.environ.get("AS_PAINT21_IMAGE_ENCODER", "cpu") == "gpu" else "cpu"
     def __init__(self):
         from diffusers import DiffusionPipeline, UniPCMultistepScheduler
-        code = os.environ.get("HY3DPAINT21", "/app/hy3dpaint21/hunyuanpaintpbr")
+        code = os.environ.get("HY3DPAINT21", os.path.join(VENDOR, "hy3dpaint21", "hunyuanpaintpbr"))
         p = DiffusionPipeline.from_pretrained(
             model_dir("Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1", "tencent/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1"),
             custom_pipeline=code, torch_dtype=torch.float16)
         p.scheduler = UniPCMultistepScheduler.from_config(p.scheduler.config, timestep_spacing="trailing")
         p.set_progress_bar_config(disable=True)
         p.to("cuda")
-        p.text_encoder.to("cpu", torch.float32)            # one prompt per job: not worth 0.7 GB of VRAM
-        _enc = p.encode_prompt
-        def enc_cpu(*args, **kw):
-            kw["device"] = "cpu"; args = list(args)
-            if len(args) > 1: args[1] = "cpu"
-            return tuple(t.to("cuda", torch.float16) if torch.is_tensor(t) else t for t in _enc(*args, **kw))
-        p.encode_prompt = enc_cpu
+        if self.TEXT_DEV == "cpu":
+            p.text_encoder.to("cpu", torch.float32)        # one prompt per job: not worth 0.7 GB of VRAM
+            _enc = p.encode_prompt
+            def enc_cpu(*args, **kw):
+                kw["device"] = "cpu"; args = list(args)
+                if len(args) > 1: args[1] = "cpu"
+                return tuple(t.to("cuda", torch.float16) if torch.is_tensor(t) else t for t in _enc(*args, **kw))
+            p.encode_prompt = enc_cpu
+        print(f"Paint 2.1 placement: UNet and VAE on the GPU, text encoder on the {self.TEXT_DEV.replace('cuda', 'GPU').upper()}, "
+              f"image encoder (dinov2) on the {self.DINO_DEV.replace('cuda', 'GPU').upper()}; {self.SIZE} px views, "
+              f"attention slices up to {a.attn_mb:g} MiB", flush=True)
         # diffusers takes the pipeline's device from the first of its parts it looks at, in an order that
         # changes from run to run (a set); when that is the text encoder it decides everything runs on the
         # CPU and fails ("Cannot generate a cpu tensor from a generator of type cuda"). It runs on the GPU.
@@ -593,10 +605,11 @@ class Paint21:
         img = img.convert("RGB").resize((S, S))
         kw = {}
         if getattr(self.pipe.unet, "use_dino", False):
-            dino = AutoModel.from_pretrained(self.dino, torch_dtype=torch.float32).eval()
-            px = AutoImageProcessor.from_pretrained(self.dino)(images=[img], return_tensors="pt").pixel_values
+            dt = torch.float16 if self.DINO_DEV == "cuda" else torch.float32
+            dino = AutoModel.from_pretrained(self.dino, torch_dtype=dt).to(self.DINO_DEV).eval()
+            px = AutoImageProcessor.from_pretrained(self.dino)(images=[img], return_tensors="pt").pixel_values.to(self.DINO_DEV, dt)
             with torch.no_grad(): kw["dino_hidden_states"] = dino(px)[0].to("cuda", torch.float16)
-            del dino
+            del dino; torch.cuda.empty_cache()
         with torch.no_grad():
             out = self.pipe([img], num_inference_steps=a.steps or 15, prompt="high quality", guidance_scale=3.0,
                             generator=torch.Generator(device="cuda").manual_seed(a.seed), width=S, height=S,
@@ -629,7 +642,7 @@ if a.method == "hunyuan":
         pipe.models["multiview_model"] = Paint21()
         ref = cutout(Image.open(a.front))
         _mv_call = pipe.models["multiview_model"]
-        if a.offload != "none": print(f"--offload {a.offload} ignored: Paint 2.1 keeps its UNet on the GPU and "
+        if "--offload" in sys.argv and a.offload != "none": print(f"--offload {a.offload} ignored: Paint 2.1 keeps its UNet on the GPU and "
                                       f"its image and text encoders on the CPU", flush=True)
         print(f"paint seed {a.seed}, {a.steps or 15} steps, Paint 2.1 (colour + metal/roughness)", flush=True)
     else:

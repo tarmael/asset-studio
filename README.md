@@ -51,6 +51,17 @@ development builds of PyTorch and ROCm; the first build compiles torchvision, ab
 
 The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
 
+**Updating.** The image holds only the GPU software and the third-party model code. The studio's own code
+(`app/`, `scripts/`) is mounted from this folder, so an update is:
+
+```bash
+docker compose -f compose.nvidia.yaml stop     # or compose.rocm.yaml; wait for the queue to be empty first
+git pull
+docker compose -f compose.nvidia.yaml start
+```
+
+Rebuild (`up -d --build`) only when `git pull` changed something in `docker/`.
+
 ## Accounts
 
 Out of the box there is one user, `studio` (Admin, no password), auto-logged-in from this computer and
@@ -105,10 +116,34 @@ Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:
 
 ## Tuning for your GPU
 
-The defaults were tuned for an 8 GB card and are safe anywhere, but bigger GPUs can go faster:
+Hardware settings live in `config.json` → `gpu` (Settings → GPU). A **GPU profile** is a baseline for a
+card size: which parts of each model sit on the GPU or the CPU, how big Paint 2.1's views are, how
+attention is sliced to fit, and the texture size. `gpu.profile` is `auto` (the largest profile whose
+`vram_gb` fits your card; Settings → GPU shows which is in use) or a profile name, and `gpu.overrides`
+holds your own changes on top, e.g. `{"paint21_view_size": 768, "paint21_image_encoder": "gpu"}`. A
+setting written in a model's own profile (`m2t.offload`, `m2t.attn_mb`) still wins. Each run's log shows
+the profile and values it used under `GPU PROFILE`.
 
-- `RESIDENT_GB` (set to 64 in these Dockerfiles): how much of the 3D shape model stays on the GPU. Lower it
-  (e.g. 4) on an 8 GB card.
+| | 8gb | 12gb | 16gb | 24gb |
+|---|---|---|---|---|
+| Status | **tested** (RX 5500 XT) | estimate | estimate | estimate |
+| `shape_resident_gb` (3D shape model on the GPU; 64 = all) | 4 | 8 | 64 | 64 |
+| `attn_chunk` (attention rows per slice) | 1024 | 2048 | 4096 | 8192 |
+| `texture_size` (atlas px) | 2048 | 4096 | 4096 | 4096 |
+| `upscale_tile` (px) | 256 | 512 | 512 | 1024 |
+| `paint20_offload` (Paint 2.0) | model | model | none | none |
+| `paint21_view_size` (Paint 2.1 views, px) | 512 | 512 | 768 | 768 |
+| `paint21_attn_mb` (largest attention block, MiB) | 192 | 512 | 768 | 2048 |
+| `paint21_text_encoder` | cpu | cpu | gpu | gpu |
+| `paint21_image_encoder` (dinov2) | cpu | gpu | cpu | gpu |
+
+**The 12, 16 and 24 GB profiles are estimates and have not been run on real cards.** They are scaled from
+the 8 GB measurements (Paint 2.1 at 512 px peaked at 6.5 GiB; 768 px ran out of memory on 8 GB). If you
+run one, please [open an issue](https://github.com/tarmael/asset-studio/issues) with your card, the
+profile and overrides you used, which jobs you ran, their times and the "peak VRAM" lines from the logs,
+including anything that ran out of memory. That is how these get verified.
+
+Other things to tune:
 - `config.json` → each `t2i` profile's `args` include `--backend te=cpu`, which runs the text encoder on the
   CPU to save VRAM. With 16 GB+ remove those two entries for faster prompts.
 - `config.json` → `system.free_ram_extra_gb`: Hunyuan Paint refuses to start below its profile's `min_free_gb`

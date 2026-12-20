@@ -27,7 +27,5 @@ RUN P=/audio/sa3/bin/pip && $P install -q --no-cache-dir --no-deps git+https://g
 RUN P=/audio/ace/bin/pip && $P install -q --no-cache-dir --no-deps --ignore-requires-python git+https://github.com/ace-step/ACE-Step-1.5 && \
     $P install -q --no-cache-dir "transformers>=4.51.0,<4.58.0" "diffusers>=0.37.0" loguru einops accelerate diskcache numba \
       vector-quantize-pytorch toml peft pytorch-wavelets pywavelets soundfile scipy typer-slim matplotlib
-COPY app/*.py /app/
-COPY app/static /app/static
-COPY scripts/mcp_server.py /app/mcp_server.py
+# the studio's code comes from the repo, mounted by compose at /opt/asset-studio
 ENV AUDIO_HF_HOME=/models/audio/hf

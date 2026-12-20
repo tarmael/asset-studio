@@ -19,7 +19,7 @@ current and future image, 3D and texture model, and 'admin' covers everything:
         gen.3d.material             tiling materials (also needs the image model it uses)
       gen.audio[.<profile>]         audio
 
-Recovery (run on the host):  docker compose -f compose.<gpu>.yaml exec studio python3 /app/auth.py reset studio
+Recovery (run on the host):  docker compose -f compose.<gpu>.yaml exec studio python3 /opt/asset-studio/app/auth.py reset studio
 """
 import contextvars, fnmatch, hashlib, hmac, ipaddress, json, os, re, secrets, sys, threading, time
 

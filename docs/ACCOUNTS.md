@@ -115,7 +115,7 @@ then `RESULT`: exit code, time taken and every file it wrote.
 On the computer running Asset Studio:
 
 ```bash
-docker compose -f compose.nvidia.yaml exec studio python3 /app/auth.py reset studio
+docker compose -f compose.nvidia.yaml exec studio python3 /opt/asset-studio/app/auth.py reset studio
 ```
 
 It asks for a new password (blank = none), enables the user, gives it Admin and signs it out everywhere.

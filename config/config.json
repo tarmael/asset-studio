@@ -94,7 +94,7 @@
     }
   },
   "m2t": {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; offload and attn_mb come from the GPU profile (gpu section) unless set here; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
       "project": {
@@ -105,14 +105,12 @@
         "description": "Hunyuan3D-2.0 Paint turbo. ~3 min. Uses your back/side images with a view set; otherwise invents them (plain).",
         "method": "hunyuan-paint",
         "paint_model": "hunyuan3d-paint-v2-0-turbo",
-        "offload": "model",
         "min_free_gb": 8
       },
       "hunyuan-full": {
         "description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
         "method": "hunyuan-paint",
         "paint_model": "hunyuan3d-paint-v2-0",
-        "offload": "model",
         "min_free_gb": 14,
         "steps": 30
       },
@@ -120,10 +118,8 @@
         "description": "Hunyuan3D-2.1 Paint: its own clean colour plus a metal/roughness map (PBR), 30 steps. ~40 min on an 8 GB card (RX 5500 XT).",
         "method": "hunyuan-paint",
         "paint_model": "hunyuan3d-paintpbr-v2-1",
-        "offload": "none",
         "min_free_gb": 12,
         "steps": 30,
-        "attn_mb": 192,
         "use_refs": "none"
       },
       "klein": {
@@ -193,5 +189,68 @@
   "system": {
     "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel.",
     "free_ram_extra_gb": 0
+  },
+  "gpu": {
+    "_help": "Hardware baselines. shape_resident_gb 64 = the whole shape model on the GPU. profile: auto (the largest profile whose vram_gb fits this card) or a profile name. overrides: your own settings on top of it, e.g. {\"paint21_view_size\": 768}. A setting in a model's own profile (Image → 3D, Texture) wins over both. Keys: shape_resident_gb (GB of the 3D shape model kept on the GPU, the rest streamed in per step), attn_chunk (attention rows per slice), texture_size (texture atlas px), upscale_tile (upscaler tile px), paint20_offload (model | sequential | none), paint21_view_size (512 | 768 px views Paint 2.1 paints), paint21_attn_mb (largest attention block in MiB, 0 = fixed slices), paint21_text_encoder / paint21_image_encoder (cpu | gpu). Only 8gb is tested; the others are estimates: please report what works on your card.",
+    "profile": "auto",
+    "overrides": {},
+    "profiles": {
+      "8gb": {
+        "vram_gb": 8,
+        "verified": true,
+        "description": "Tested on an RX 5500 XT (8 GB). Paint 2.1 ~40 min at 30 steps, peak 6.5 GiB.",
+        "shape_resident_gb": 4,
+        "attn_chunk": 1024,
+        "texture_size": 2048,
+        "upscale_tile": 256,
+        "paint20_offload": "model",
+        "paint21_view_size": 512,
+        "paint21_attn_mb": 192,
+        "paint21_text_encoder": "cpu",
+        "paint21_image_encoder": "cpu"
+      },
+      "12gb": {
+        "vram_gb": 12,
+        "verified": false,
+        "description": "Estimate, untested. Report your results.",
+        "shape_resident_gb": 8,
+        "attn_chunk": 2048,
+        "texture_size": 4096,
+        "upscale_tile": 512,
+        "paint20_offload": "model",
+        "paint21_view_size": 512,
+        "paint21_attn_mb": 512,
+        "paint21_text_encoder": "cpu",
+        "paint21_image_encoder": "gpu"
+      },
+      "16gb": {
+        "vram_gb": 16,
+        "verified": false,
+        "description": "Estimate, untested. Report your results.",
+        "shape_resident_gb": 64,
+        "attn_chunk": 4096,
+        "texture_size": 4096,
+        "upscale_tile": 512,
+        "paint20_offload": "none",
+        "paint21_view_size": 768,
+        "paint21_attn_mb": 768,
+        "paint21_text_encoder": "gpu",
+        "paint21_image_encoder": "cpu"
+      },
+      "24gb": {
+        "vram_gb": 24,
+        "verified": false,
+        "description": "Estimate, untested. Report your results.",
+        "shape_resident_gb": 64,
+        "attn_chunk": 8192,
+        "texture_size": 4096,
+        "upscale_tile": 1024,
+        "paint20_offload": "none",
+        "paint21_view_size": 768,
+        "paint21_attn_mb": 2048,
+        "paint21_text_encoder": "gpu",
+        "paint21_image_encoder": "gpu"
+      }
+    }
   }
 }

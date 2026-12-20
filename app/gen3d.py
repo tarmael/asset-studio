@@ -14,6 +14,10 @@ Card-specific workarounds baked in:
 """
 import argparse, os, sys, time, json
 
+# Third-party model code (Hunyuan3D 2.0/2.1, TripoSG) lives in the image, not in this repo: /opt/vendor in images
+# built from the current Dockerfiles, /app in older ones. $VENDOR overrides.
+VENDOR = os.environ.get("VENDOR") or next((d for d in ("/opt/vendor", "/app") if os.path.isdir(os.path.join(d, "hy3d2"))), "/opt/vendor")
+
 ap = argparse.ArgumentParser()
 ap.add_argument("output")
 ap.add_argument("--image")
@@ -94,7 +98,7 @@ def run_triposg():
     used (the fast one needs a CUDA-only extension); background removal uses rembg (TripoSG's own
     remover, BRIA RMBG-1.4, is non-commercial)."""
     import numpy as np, trimesh
-    sys.path.insert(0, "/app/triposg")
+    sys.path.insert(0, os.path.join(VENDOR, "triposg"))
     from triposg.pipelines.pipeline_triposg import TripoSGPipeline
     root = os.environ.get("TRIPOSG_MODELS", "/models")
     path = MODEL if os.path.isabs(MODEL) or not os.path.isdir(os.path.join(root, MODEL)) else os.path.join(root, MODEL)
@@ -134,10 +138,10 @@ if CODE == "triposg":
     sys.exit(0)
 
 if CODE == "hy3dgen":
-    sys.path.insert(0, "/app/hy3d2")
+    sys.path.insert(0, os.path.join(VENDOR, "hy3d2"))
     from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 else:
-    sys.path.insert(0, "/app/hy3dshape")
+    sys.path.insert(0, os.path.join(VENDOR, "hy3dshape"))
     from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
 steps = a.steps or int(os.environ.get("STEPS", STEPS))
 

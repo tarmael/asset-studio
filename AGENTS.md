@@ -44,7 +44,8 @@ SKIP_QWEN=0 SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./model
 docker compose -f compose.nvidia.yaml up -d --build               # or: GFX=... docker compose -f compose.rocm.yaml up -d --build
 ```
 
-The first build compiles stable-diffusion.cpp and two GPU extensions: 15–40 minutes. Run it in the
+The studio's code (`app/`, `scripts/`) is mounted, not built in: later updates are `stop`, `git pull`, `start`,
+with a rebuild only when `docker/` changed. The first build compiles stable-diffusion.cpp and two GPU extensions: 15–40 minutes. Run it in the
 background and read the log; don't assume success. If a pip or compile step fails, the likely cause is a
 version mismatch with the CUDA/ROCm base image: fix the Dockerfile, don't skip the step.
 
@@ -65,7 +66,9 @@ Then run one job of each kind and **read each log**, not just the status:
 3. Texture it with `project` and `hunyuan`: two more `.glb` files.
 
 In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of memory, lower
-`RESIDENT_GB` in the compose file (try 4 on an 8 GB card, 8 on 12 GB) and recreate the container.
+settings in `config.json` → `gpu.overrides` (e.g. `{"shape_resident_gb": 3, "paint21_attn_mb": 128}`); it applies from the
+next job, no restart. Check `GPU PROFILE` in the run log for what was used. The 12/16/24 GB profiles are
+unverified estimates: tell the user, and ask them to report their results as a GitHub issue (README, "Tuning for your GPU").
 
 Watch the queue with `GET /api/state` and wait until **no job is queued or running**; report every job
 that finished, including failures, with its error. Don't trust a waiting script you haven't run once.
