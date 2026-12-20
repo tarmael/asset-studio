@@ -3,6 +3,7 @@
 #   bash scripts/download-models.sh            everything
 #   SKIP_QWEN=1 bash scripts/download-models.sh  leave out Qwen-Image (non-commercial licence, ~17 GB)
 #   SKIP_AUDIO=1 ...                             leave out the audio models (~23 GB)
+#   SKIP_PAINT21=1 ...                           leave out Hunyuan3D-2.1 Paint (PBR texturing, ~11.5 GB)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 M=models
@@ -67,6 +68,19 @@ if [ -z "${SKIP_PAINT_FULL:-}" ]; then
            vae/config.json vae/diffusion_pytorch_model.safetensors; do
     get tencent/Hunyuan3D-2 "hunyuan3d-paint-v2-0/$p" "$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0/$p"; done
   python3 scripts/patch_paint_full.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0/unet/modules.py"
+fi
+
+# ---- texturing: Hunyuan3D-2.1 Paint (PBR: colour + metal/roughness), the "hunyuan21" profile (~11.5 GB with
+#      dinov2-giant, which it uses to read your reference image). SKIP_PAINT21=1 leaves it out.
+if [ -z "${SKIP_PAINT21:-}" ]; then
+  for p in model_index.json feature_extractor/preprocessor_config.json scheduler/scheduler_config.json \
+           text_encoder/config.json text_encoder/pytorch_model.bin tokenizer/merges.txt tokenizer/special_tokens_map.json \
+           tokenizer/tokenizer_config.json tokenizer/vocab.json image_encoder/config.json image_encoder/model.safetensors \
+           unet/config.json unet/diffusion_pytorch_model.bin unet/model.py unet/modules.py unet/attn_processor.py \
+           vae/config.json vae/diffusion_pytorch_model.bin; do
+    get tencent/Hunyuan3D-2.1 "hunyuan3d-paintpbr-v2-1/$p" "$H/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/$p"; done
+  for p in config.json preprocessor_config.json model.safetensors; do
+    get facebook/dinov2-giant "$p" "$H/dinov2-giant/$p"; done
 fi
 
 # ---- audio (into models/audio, seen as /models/audio): ~20 GB. SKIP_AUDIO=1 leaves it out.

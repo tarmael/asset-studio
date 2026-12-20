@@ -23,7 +23,11 @@ ap.add_argument("mesh"); ap.add_argument("output")
 ap.add_argument("--method", choices=["hunyuan", "project", "repaint", "repaint-area", "klein", "qwen"], required=True,
                 help="klein/qwen are old names for repaint (the model comes from --sd-args)")
 ap.add_argument("--paint-model", default="hunyuan3d-paint-v2-0-turbo",
-                help="hunyuan: Paint subfolder of tencent/Hunyuan3D-2 (hunyuan3d-paint-v2-0-turbo or hunyuan3d-paint-v2-0)")
+                help="hunyuan: hunyuan3d-paint-v2-0-turbo or hunyuan3d-paint-v2-0 (Paint 2.0, from tencent/Hunyuan3D-2), "
+                     "or hunyuan3d-paintpbr-v2-1 (Paint 2.1: colour plus a metal/roughness map, from tencent/Hunyuan3D-2.1)")
+ap.add_argument("--attn-mb", type=float, default=0,
+                help="Paint: largest attention block in MiB; slices it smaller to fit (0 = fixed 1024-row slices). "
+                     "Paint 2.1 attends across all its views at once and needs this on an 8 GB card (about 192)")
 for v in ("front", "back", "left", "right"):
     ap.add_argument("--" + v)
 ap.add_argument("--offload", choices=["model", "sequential", "none"], default="model",
@@ -52,9 +56,13 @@ import torch, torch.nn.functional as F
 _sdpa = F.scaled_dot_product_attention
 CHUNK = int(os.environ.get("ATTN_CHUNK", "1024"))
 def chunked_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, **kw):
-    if q.is_cuda and attn_mask is None and not is_causal and q.shape[-2] > CHUNK:
-        return torch.cat([_sdpa(q[..., i:i + CHUNK, :], k, v, dropout_p=dropout_p, scale=scale, **kw)
-                          for i in range(0, q.shape[-2], CHUNK)], dim=-2)
+    rows = CHUNK
+    if a.attn_mb:      # as many query rows as keep this slice's attention scores within the budget
+        per_row = q[..., :1, :1].numel() * k.shape[-2] * q.element_size()
+        rows = max(8, int(a.attn_mb * 2**20 // max(per_row, 1)))
+    if q.is_cuda and attn_mask is None and not is_causal and q.shape[-2] > rows:
+        return torch.cat([_sdpa(q[..., i:i + rows, :], k, v, dropout_p=dropout_p, scale=scale, **kw)
+                          for i in range(0, q.shape[-2], rows)], dim=-2)
     return _sdpa(q, k, v, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kw)
 F.scaled_dot_product_attention = chunked_sdpa
 
@@ -429,6 +437,7 @@ def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method
         self.render.set_texture(mix.clamp(0, 1)); self.render.save_mesh().export(os.path.join(d, "views.glb"))
         self.render.set_texture(texture.clamp(0, 1)); self.render.save_mesh().export(os.path.join(d, "raw.glb"))
     return texture, trust > 1e-8
+_tencent_bake = tp.Hunyuan3DPaintPipeline.bake_from_multiview     # plain weighted bake: for Paint 2.1's metal/roughness views
 tp.Hunyuan3DPaintPipeline.bake_from_multiview = confident_bake
 
 def _low(x, ok, sigma):
@@ -532,6 +541,64 @@ def reference_views():
             if f: out[v], weight[v] = f, 0.4; MIRRORED[id(f)] = AZIM[other]; _KEEP.append(f)
     return out, weight
 
+def model_dir(*names):
+    """The first of these folders that exists under $HY3DGEN_MODELS (where download-models.sh puts them)."""
+    root = os.environ.get("HY3DGEN_MODELS", "/models/Hunyuan")
+    for n in names:
+        if os.path.isdir(os.path.join(root, n)): return os.path.join(root, n)
+    sys.exit(f"model folder not found under {root}: {' or '.join(names)} (run scripts/download-models.sh)")
+
+MR_VIEWS = []      # Paint 2.1's metal/roughness views, baked after its colour views
+class Paint21:
+    """Hunyuan3D-2.1 Paint (PBR) standing in for Paint 2.0's multiview model: same six cameras and the same
+    normal + position renders in, colour views out (it paints albedo itself, so it gets your picture as it is,
+    not delighted), plus a metal/roughness view per camera kept in MR_VIEWS.
+    Fitting it on an 8 GB card: dinov2-giant (4.5 GB) and the CLIP text encoder run once per job, on the CPU;
+    the UNet (3.9 GB fp16) and VAE stay on the GPU; attention across all views is sliced (--attn-mb); the
+    12 output images are decoded one at a time. Measured on an RX 5500 XT: 6 views at 512 px, about 130 s a
+    step after the first, 15 steps in 36 min, peak 6.5 GiB."""
+    SIZE = 512
+    def __init__(self):
+        from diffusers import DiffusionPipeline, UniPCMultistepScheduler
+        code = os.environ.get("HY3DPAINT21", "/app/hy3dpaint21/hunyuanpaintpbr")
+        p = DiffusionPipeline.from_pretrained(
+            model_dir("Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1", "tencent/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1"),
+            custom_pipeline=code, torch_dtype=torch.float16)
+        p.scheduler = UniPCMultistepScheduler.from_config(p.scheduler.config, timestep_spacing="trailing")
+        p.set_progress_bar_config(disable=True)
+        p.to("cuda")
+        p.text_encoder.to("cpu", torch.float32)            # one prompt per job: not worth 0.7 GB of VRAM
+        _enc = p.encode_prompt
+        def enc_cpu(*args, **kw):
+            kw["device"] = "cpu"; args = list(args)
+            if len(args) > 1: args[1] = "cpu"
+            return tuple(t.to("cuda", torch.float16) if torch.is_tensor(t) else t for t in _enc(*args, **kw))
+        p.encode_prompt = enc_cpu
+        p.vae.enable_slicing()
+        self.pipe, self.dino = p, model_dir("dinov2-giant", "facebook/dinov2-giant")
+
+    def __call__(self, images, conds, camera_info=None):
+        from transformers import AutoImageProcessor, AutoModel
+        S, nv = self.SIZE, len(conds) // 2
+        img = images[0]
+        if img.mode == "RGBA":
+            bg = Image.new("RGB", img.size, (255, 255, 255)); bg.paste(img, mask=img.getchannel("A")); img = bg
+        img = img.convert("RGB").resize((S, S))
+        kw = {}
+        if getattr(self.pipe.unet, "use_dino", False):
+            dino = AutoModel.from_pretrained(self.dino, torch_dtype=torch.float32).eval()
+            px = AutoImageProcessor.from_pretrained(self.dino)(images=[img], return_tensors="pt").pixel_values
+            with torch.no_grad(): kw["dino_hidden_states"] = dino(px)[0].to("cuda", torch.float16)
+            del dino
+        with torch.no_grad():
+            out = self.pipe([img], num_inference_steps=a.steps or 15, prompt="high quality", guidance_scale=3.0,
+                            generator=torch.Generator(device="cuda").manual_seed(a.seed), width=S, height=S,
+                            num_in_batch=nv, images_normal=[[c.resize((S, S)) for c in conds[:nv]]],
+                            images_position=[[c.resize((S, S)) for c in conds[nv:]]], **kw).images
+        self.pipe.to("cpu"); torch.cuda.empty_cache()     # free the GPU for upscaling and baking (it runs once)
+        MR_VIEWS[:] = out[nv:]
+        return out[:nv]
+
 if a.method == "hunyuan":
     free = free_ram_gb(a.extra_free_gb)
     print(f"free RAM {free:.1f} GiB" + (f" (incl. {a.extra_free_gb:g} GiB from system.free_ram_extra_gb)" if a.extra_free_gb else "")
@@ -544,37 +611,52 @@ if a.method == "hunyuan":
     # offload keeps the pipelines' fp16 weights on the CPU between steps on purpose; diffusers warns about
     # that every time ("cannot run with cpu device"), which is noise here
     import logging; logging.getLogger("diffusers.pipelines.pipeline_utils").setLevel(logging.ERROR)
-    pipe = tp.Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2", subfolder=a.paint_model)
-    pipe.config.device = "cuda"
-    for m in pipe.models.values():
-        m.device = "cuda"
-        if a.offload == "model": m.pipeline.enable_model_cpu_offload()
-        elif a.offload == "sequential": m.pipeline.enable_sequential_cpu_offload()
-        else: m.pipeline.to("cuda")
-        if hasattr(m.pipeline, "encode_prompt"):
-            # the full (non-turbo) Paint builds its prompt embedding from a unet weight, which CPU offload
-            # leaves on the CPU; its guidance step then mixes it with GPU tensors. Hand both back on the GPU.
-            def _enc(*args, _orig=m.pipeline.encode_prompt, **kw):
-                return tuple(t.to("cuda") if torch.is_tensor(t) else t for t in _orig(*args, **kw))
-            m.pipeline.encode_prompt = _enc
-    # Paint 2.0 is a single-reference model: extra views only add attention memory (3 views ran out of
-    # VRAM on 8 GB), so it always gets the front image. Use "project" to apply the other views.
-    ref = cutout(Image.open(a.front))
-    mv = pipe.models["multiview_model"]
-    # Tencent's Multiview_Diffusion_Net hard-codes seed 0 and 30 steps, so --seed did nothing and every run on
-    # the same mesh and image gave the same texture. Swap in ours on the way into the diffusion pipeline.
-    turbo = "turbo" in a.paint_model
-    if a.steps and turbo:
-        print(f"--steps {a.steps} ignored: turbo always runs its 10 distilled steps", flush=True)
-    _pipe_cls = type(mv.pipeline); _pipe_call = _pipe_cls.__call__
-    def seeded_call(self, *args, **kw):
-        if "generator" in kw:
-            kw["generator"] = torch.Generator(device=kw["generator"].device).manual_seed(a.seed)
-        if a.steps and not turbo: kw["num_inference_steps"] = a.steps
-        return _pipe_call(self, *args, **kw)
-    _pipe_cls.__call__ = seeded_call
-    print(f"paint seed {a.seed}" + (f", {a.steps} steps" if a.steps and not turbo else ""), flush=True)
-    _mv_call = mv.__call__
+    PBR21 = "paintpbr" in a.paint_model
+    if PBR21:
+        from hy3dgen.texgen.differentiable_renderer.mesh_render import MeshRender
+        cfg = tp.Hunyuan3DTexGenConfig("", "", "hunyuan3d-paint-v2-0")      # Paint 2.0's cameras, sizes and bake
+        pipe = tp.Hunyuan3DPaintPipeline.__new__(tp.Hunyuan3DPaintPipeline)
+        pipe.config, pipe.models = cfg, {}
+        pipe.render = MeshRender(default_resolution=cfg.render_size, texture_size=cfg.texture_size)
+        pipe.models["delight_model"] = lambda im: im    # Paint 2.1 paints albedo itself, from the picture as it is
+        pipe.models["multiview_model"] = Paint21()
+        ref = cutout(Image.open(a.front))
+        _mv_call = pipe.models["multiview_model"]
+        if a.offload != "none": print(f"--offload {a.offload} ignored: Paint 2.1 keeps its UNet on the GPU and "
+                                      f"its image and text encoders on the CPU", flush=True)
+        print(f"paint seed {a.seed}, {a.steps or 15} steps, Paint 2.1 (colour + metal/roughness)", flush=True)
+    else:
+        pipe = tp.Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2", subfolder=a.paint_model)
+        pipe.config.device = "cuda"
+        for m in pipe.models.values():
+            m.device = "cuda"
+            if a.offload == "model": m.pipeline.enable_model_cpu_offload()
+            elif a.offload == "sequential": m.pipeline.enable_sequential_cpu_offload()
+            else: m.pipeline.to("cuda")
+            if hasattr(m.pipeline, "encode_prompt"):
+                # the full (non-turbo) Paint builds its prompt embedding from a unet weight, which CPU offload
+                # leaves on the CPU; its guidance step then mixes it with GPU tensors. Hand both back on the GPU.
+                def _enc(*args, _orig=m.pipeline.encode_prompt, **kw):
+                    return tuple(t.to("cuda") if torch.is_tensor(t) else t for t in _orig(*args, **kw))
+                m.pipeline.encode_prompt = _enc
+        # Paint 2.0 is a single-reference model: extra views only add attention memory (3 views ran out of
+        # VRAM on 8 GB), so it always gets the front image. Use "project" to apply the other views.
+        ref = cutout(Image.open(a.front))
+        mv = pipe.models["multiview_model"]
+        # Tencent's Multiview_Diffusion_Net hard-codes seed 0 and 30 steps, so --seed did nothing and every run on
+        # the same mesh and image gave the same texture. Swap in ours on the way into the diffusion pipeline.
+        turbo = "turbo" in a.paint_model
+        if a.steps and turbo:
+            print(f"--steps {a.steps} ignored: turbo always runs its 10 distilled steps", flush=True)
+        _pipe_cls = type(mv.pipeline); _pipe_call = _pipe_cls.__call__
+        def seeded_call(self, *args, **kw):
+            if "generator" in kw:
+                kw["generator"] = torch.Generator(device=kw["generator"].device).manual_seed(a.seed)
+            if a.steps and not turbo: kw["num_inference_steps"] = a.steps
+            return _pipe_call(self, *args, **kw)
+        _pipe_cls.__call__ = seeded_call
+        print(f"paint seed {a.seed}" + (f", {a.steps} steps" if a.steps and not turbo else ""), flush=True)
+        _mv_call = mv.__call__
     ORDER = ["front", "left", "back", "right", "top", "bottom"]      # Paint's six cameras, in its order
     ELEV = [0, 0, 0, 0, 90, -90]
     RS = pipe.config.render_size
@@ -635,6 +717,24 @@ if a.method == "hunyuan":
     pipe.models["multiview_model"] = type("MV", (), {"__call__": lambda self, *a2, **k2: mv_save(*a2, **k2)})()
     progress("painting")
     out = pipe(mesh, image=ref)
+    if MR_VIEWS:
+        # Paint 2.1's metal/roughness views: Tencent's plain weighted bake (your pictures hold no such
+        # information, so none of the reference handling applies), with Tencent's view weights. Its images
+        # carry metal in red and roughness in green; glTF wants roughness in green and metal in blue.
+        progress("baking metal/roughness")
+        RSz = pipe.config.render_size
+        mr = [v.convert("RGB").resize((RSz, RSz), Image.BILINEAR) for v in MR_VIEWS]
+        tex, mask = _tencent_bake(pipe, mr, pipe.config.candidate_camera_elevs, pipe.config.candidate_camera_azims,
+                                  [1, 0.1, 0.5, 0.1, 0.05, 0.05], method="fast")
+        mr_np = np.asarray(pipe.render.uv_inpaint(tex, (mask.squeeze(-1).cpu().numpy() * 255).astype(np.uint8)))
+        gltf_mr = np.zeros_like(mr_np[..., :3]); gltf_mr[..., 1] = mr_np[..., 1]; gltf_mr[..., 2] = mr_np[..., 0]
+        mat = out.visual.material
+        base = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+        out.visual.material = trimesh.visual.material.PBRMaterial(
+            baseColorTexture=base, metallicRoughnessTexture=Image.fromarray(gltf_mr.astype(np.uint8)),
+            metallicFactor=1.0, roughnessFactor=1.0)
+        print(f"metal/roughness map baked: roughness {gltf_mr[..., 1].mean() / 255:.2f} on average, "
+              f"metal on {(gltf_mr[..., 2] > 127).mean():.0%} of the atlas", flush=True)
     out.export(a.output)
     print(f"textured {a.output} in {time.time()-t0:.0f}s, peak VRAM {torch.cuda.max_memory_allocated()/2**30:.2f} GiB", flush=True)
     progress("done", seconds=round(time.time() - t0)); sys.exit(0)

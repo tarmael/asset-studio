@@ -40,7 +40,7 @@ prompt through image, 3D and two texture methods, failing if any job fails.
 Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.
 
 ```bash
-bash scripts/download-models.sh          # ~55 GB into ./models; SKIP_QWEN=1 leaves out Qwen-Image, SKIP_PAINT_FULL=1 the full Paint model
+bash scripts/download-models.sh          # ~55 GB into ./models; SKIP_QWEN=1 leaves out Qwen-Image, SKIP_PAINT_FULL=1 the full Paint model, SKIP_PAINT21=1 Paint 2.1 (~11.5 GB)
 docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
 
@@ -93,7 +93,8 @@ stage, each a set of named profiles that appear as tick boxes in the UI:
 - `i2m`: image → 3D models. `input` is `single` or `views`; `code` is `hy3dshape` (Hunyuan3D-2.1) or
   `hy3dgen` (2.0/2mv); `model`/`load_args` say which weights. Tick several to get one model each.
 - `m2t`: texturing. `method` is `project`, `hunyuan-paint` (with `paint_model`: the turbo or full Paint
-  folder) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
+  2.0 folder, or `hunyuan3d-paintpbr-v2-1` for Paint 2.1, which also paints a metal/roughness map; on an
+  8 GB card it needs `attn_mb` ~192 and takes ~40 min) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
   textures just by adding an `m2t` profile that names it.
 
 Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:` (m2t).

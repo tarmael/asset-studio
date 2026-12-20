@@ -186,7 +186,7 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
@@ -194,6 +194,9 @@ DEFAULT_M2T = {
                     "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0-turbo", "offload": "model", "min_free_gb": 8},
         "hunyuan-full": {"description": "Hunyuan3D-2.0 Paint, full (non-turbo) model: more steps, more detail on unseen sides. Slower.",
                          "method": "hunyuan-paint", "paint_model": "hunyuan3d-paint-v2-0", "offload": "model", "min_free_gb": 14, "steps": 30},
+        "hunyuan21": {"description": "Hunyuan3D-2.1 Paint: colour plus a metal/roughness map (PBR). ~40 min on an 8 GB card.",
+                      "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "offload": "none", "min_free_gb": 12,
+                      "steps": 15, "attn_mb": 192},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
                   "method": "repaint", "t2i": "klein"},
         "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
@@ -586,6 +589,7 @@ def run_texturing(job, mesh, refs, methods, prompt):
                     "--offload", prof.get("offload", "model"), "--min-free-gb", str(prof.get("min_free_gb", 0)),
                     "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
             if prof.get("steps"): cmd += ["--steps", str(prof["steps"])]
+            if prof.get("attn_mb"): cmd += ["--attn-mb", str(prof["attn_mb"])]
         for k, flag in (("faces", "--faces"), ("size", "--size")):
             if prof.get(k): cmd += [flag, str(prof[k])]
         try:

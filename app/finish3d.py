@@ -182,8 +182,12 @@ def final(src, dst, high_path, height, normal_size, base_rough, variation):
                 if len(high.faces) > len(m.faces) * 1.5:
                     nm, cover = bake_normals(m, high, normal_size or base.size[0])
                     notes.append(f"normal map {nm.size[0]}px from {len(high.faces)} faces ({cover:.0%} of the atlas)")
-            rough = roughness_map(base, base_rough, variation)
-            notes.append(f"roughness map (base {base_rough})")
+            rough = getattr(mat, "metallicRoughnessTexture", None)
+            if rough is not None:       # the texture model painted its own (Paint 2.1): keep it
+                rough = rough.convert("RGB"); notes.append("metal/roughness map from the texture model")
+            else:
+                rough = roughness_map(base, base_rough, variation)
+                notes.append(f"roughness map (base {base_rough})")
             m.visual.material = trimesh.visual.material.PBRMaterial(
                 baseColorTexture=base, normalTexture=nm, metallicRoughnessTexture=rough,
                 metallicFactor=1.0, roughnessFactor=1.0, doubleSided=False)

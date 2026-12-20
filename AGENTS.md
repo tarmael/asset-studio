@@ -34,6 +34,7 @@ Before downloading, tell the user:
   displayed there (which rules it out for a game sold worldwide). Ask where they are and where they'll
   sell. TripoSG (MIT) + klein (Apache-2.0) + Project texturing has no such limits.
 - `SKIP_PAINT_FULL=1` saves ~5 GB (the full Paint model is slow and rarely better than turbo).
+- `SKIP_PAINT21=1` saves ~11.5 GB (Paint 2.1, colour plus metal/roughness; ~40 min a model on an 8 GB card).
 
 ## 3. Download models and build
 

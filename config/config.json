@@ -94,7 +94,7 @@
     }
   },
   "m2t": {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
       "project": {
@@ -115,6 +115,15 @@
         "offload": "model",
         "min_free_gb": 14,
         "steps": 30
+      },
+      "hunyuan21": {
+        "description": "Hunyuan3D-2.1 Paint: colour plus a metal/roughness map (PBR). ~40 min on an 8 GB card. Uses your back/side images with a view set.",
+        "method": "hunyuan-paint",
+        "paint_model": "hunyuan3d-paintpbr-v2-1",
+        "offload": "none",
+        "min_free_gb": 12,
+        "steps": 15,
+        "attn_mb": 192
       },
       "klein": {
         "description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
