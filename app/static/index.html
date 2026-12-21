@@ -195,6 +195,7 @@ body.modal-open{overflow:hidden}
     </div>
     <label class="inline"><input type="checkbox" id="t2ifront"> Put at the top of the queue</label>
     <button class="go" id="t2igo">Add to queue</button>
+    <button class="btn s" id="t2iclear" title="Empty the prompt and put every text → image setting back to its default (Undo in the message that follows)">Clear</button>
     <button class="btn s" id="adjcancel" hidden title="Discard the adjusted prompt and put back what was in the form before">Cancel adjust</button>
   </div>
 
@@ -315,7 +316,12 @@ const api = async (url, body, isForm) => {
 };
 const fileUrl = p => "file?path=" + encodeURIComponent(p);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-function toast(m) { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500) }
+// act = {label, fn}: a button in the toast (e.g. Undo), shown a little longer
+function toast(m, act) {
+  const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h);
+  if (act) { const b = document.createElement("button"); b.className = "btn s"; b.style.marginLeft = "10px"; b.textContent = act.label;
+    b.onclick = () => { t.style.display = "none"; act.fn() }; t.appendChild(b) }
+  t._h = setTimeout(() => t.style.display = "none", act ? 8000 : 3500) }
 
 // ---------- tabs
 function tabs(attr, show) {
@@ -632,7 +638,9 @@ function areaDialog(path) {
         <div class="hint">Turn: drag to rotate, pinch or scroll to zoom. Brush: drag over the part to change (one finger).
           Paint nothing to refine the whole model.</div>
         <div><label class="inline">size <input type="range" id="asize" min="1" max="15" value="5"></label>
-          <button class="btn s" id="aundo">Undo stroke</button> <button class="btn s" id="aclear">Clear</button></div>
+          <button class="btn s" id="aundo">Undo stroke</button> <button class="btn s" id="aclear">Clear</button>
+          <button class="btn s" id="aprev" title="Show exactly which part the job would repaint (tinted red), without queuing anything">Preview area</button></div>
+        <div class="hint" id="aprevinfo" hidden></div>
         <div class="hint" id="areacount">Nothing painted: the whole model will be refined.</div>
         <textarea id="aprompt" placeholder="What the area should become, e.g. dark leather wraps tied with rope. Empty: match the reference images."></textarea>
         <label>Change <input type="range" id="astr" min="20" max="100" value="60"> <b id="astrv">0.60</b></label>
@@ -653,15 +661,41 @@ function areaDialog(path) {
     brush ? mv.removeAttribute("camera-controls") : mv.setAttribute("camera-controls", "");
     mv.classList.toggle("brushing", brush);
   });
-  const paint = ev => {
-    const hit = mv.positionAndNormalFromPoint(ev.clientX, ev.clientY); if (!hit) return;
-    const p = hit.position, h = mv.getDimensions().y || 1, r = $("#asize").value / 100 * h;
-    if (last && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) < r * 0.4) return;
-    last = p; pts.push([p.x, p.y, p.z, r]); strokes[strokes.length - 1]++;
-    const d = document.createElement("div"), px = Math.max(6, 2 * r / h * mv.clientHeight * 0.8);
-    d.className = "adot"; d.slot = `hotspot-a${pts.length}`; d.style.setProperty("--d", px + "px");
+  // screen pixels per metre at a point, from the real camera (distance and field of view)
+  const pxPerM = q => {
+    const o = mv.getCameraOrbit(), t = mv.getCameraTarget(), s = Math.sin(o.phi);
+    const dist = Math.hypot(q[0] - t.x - o.radius * s * Math.sin(o.theta), q[1] - t.y - o.radius * Math.cos(o.phi),
+                            q[2] - t.z - o.radius * s * Math.cos(o.theta)) || 1;
+    return mv.clientHeight / (2 * dist * Math.tan(mv.getFieldOfView() * Math.PI / 360));
+  };
+  // a dot shows what gets repainted: texels at over half strength lie within 0.825 x radius (areamask.py:
+  // the weight fades from 1 to 0 over the outer 35%); sized again whenever the camera moves
+  const SEL = 0.825;
+  const sizeDot = d => { const q = pts[+d.dataset.i]; if (q) d.style.setProperty("--d", Math.max(4, 2 * SEL * q[3] * pxPerM(q)) + "px") };
+  mv.addEventListener("camera-change", () => mv.querySelectorAll(".adot").forEach(sizeDot));
+  const dab = (x, y, r) => {
+    const hit = mv.positionAndNormalFromPoint(x, y); if (!hit) return;
+    const p = hit.position;
+    if (last?.p && Math.hypot(p.x - last.p.x, p.y - last.p.y, p.z - last.p.z) < r * 0.4) return;
+    last.p = p; pts.push([p.x, p.y, p.z, r]); strokes[strokes.length - 1]++;
+    const d = document.createElement("div");
+    d.className = "adot"; d.slot = `hotspot-a${pts.length}`; d.dataset.i = pts.length - 1; sizeDot(d);
     d.dataset.position = `${p.x}m ${p.y}m ${p.z}m`; d.dataset.normal = `${hit.normal.x}m ${hit.normal.y}m ${hit.normal.z}m`;
-    mv.appendChild(d); count();
+    mv.appendChild(d);
+  };
+  // fast strokes arrive as far-apart events: sample the surface along the screen path between them, so the
+  // stroke has no gaps (points off the model are skipped, so it never bridges across the background)
+  const paint = ev => {
+    const r = $("#asize").value / 100 * (mv.getDimensions().y || 1);
+    if (!last) { last = {x: ev.clientX, y: ev.clientY, p: null}; dab(ev.clientX, ev.clientY, r) }
+    else {
+      const dx = ev.clientX - last.x, dy = ev.clientY - last.y;
+      const stepPx = Math.max(2, 0.4 * r * (last.p ? pxPerM([last.p.x, last.p.y, last.p.z]) : 50));
+      const n = Math.min(200, Math.ceil(Math.hypot(dx, dy) / stepPx));
+      for (let i = 1; i <= n; i++) dab(last.x + dx * i / n, last.y + dy * i / n, r);
+      last.x = ev.clientX; last.y = ev.clientY;
+    }
+    count();
   };
   // one finger paints; a second finger (a pinch) throws that stroke away rather than painting where both fingers are
   const endStroke = () => { painting = null; last = null; if (strokes.at(-1) === 0) strokes.pop(); count() };
@@ -680,11 +714,34 @@ function areaDialog(path) {
   });
   ["pointerup", "pointercancel", "lostpointercapture"].forEach(t => mv.addEventListener(t, e => { if (e.pointerId === painting) endStroke() }));
   const drop = n => { for (let i = 0; i < n; i++) { const el = mv.querySelector(`[slot="hotspot-a${pts.length}"]`); if (el) mv.removeChild(el); pts.pop() } };
-  $("#aundo").onclick = () => { if (strokes.length) drop(strokes.pop()); count() };
-  $("#aclear").onclick = () => { drop(pts.length); strokes = []; count() };
+  // preview: the server marks the texels the job would repaint, on the copy it starts from; the brush dots
+  // are hidden meanwhile (that copy may be moved/scaled), and any brush change goes back to the model
+  let previewing = false, shownBounds = null;
+  const endPreview = () => { if (!previewing) return; previewing = false; mv.src = fileUrl(path);
+    mv.querySelectorAll(".adot").forEach(d => d.hidden = false); $("#aprev").textContent = "Preview area"; $("#aprevinfo").hidden = true };
+  const bbox = () => { const c = mv.getBoundingBoxCenter(), d = mv.getDimensions();
+    return [[c.x - d.x / 2, c.y - d.y / 2, c.z - d.z / 2], [c.x + d.x / 2, c.y + d.y / 2, c.z + d.z / 2]] };
+  $("#aprev").onclick = async () => {
+    if (previewing) return endPreview();
+    const b = $("#aprev"); b.disabled = true; b.textContent = "Working…";
+    try {
+      shownBounds = bbox();
+      const j = await api("api/repaint-area/preview", {path, points: pts, bounds: pts.length ? shownBounds : null});
+      previewing = true; mv.src = fileUrl(j.model);
+      mv.querySelectorAll(".adot").forEach(d => d.hidden = true);
+      m.querySelector('.amode button[data-mode="turn"]').click();
+      b.textContent = "Back to brush";
+      const info = $("#aprevinfo"); info.hidden = false;
+      info.innerHTML = (j.too_small ? "<b>The brush barely touches the model: the job would refuse it.</b> " : "") +
+        `Red = repainted: ${(j.fraction * 100).toFixed(1)}% of the surface (${j.texels.toLocaleString()} texels)` +
+        (j.points ? "" : ", the whole model") + `. <a href="${fileUrl(j.mask)}" target="_blank" rel="noopener">UV mask ↗</a>`;
+    } catch (e) { toast(e.message); b.textContent = "Preview area" } finally { b.disabled = false }
+  };
+  m.querySelector('.amode button[data-mode="brush"]').addEventListener("click", endPreview);
+  $("#aundo").onclick = () => { endPreview(); if (strokes.length) drop(strokes.pop()); count() };
+  $("#aclear").onclick = () => { endPreview(); drop(pts.length); strokes = []; count() };
   $("#areago").onclick = async () => {
-    const c = mv.getBoundingBoxCenter(), d = mv.getDimensions();
-    const bounds = [[c.x - d.x / 2, c.y - d.y / 2, c.z - d.z / 2], [c.x + d.x / 2, c.y + d.y / 2, c.z + d.z / 2]];
+    const bounds = previewing ? shownBounds : bbox(); endPreview();   // the shown file's box, not the preview's
     try { const j = await api("api/repaint-area", {path, points: pts, bounds, prompt: $("#aprompt").value,
         strength: $("#astr").value / 100, method: $("#ameth").value});
       close(); toast(`Queued area repaint: ${j.name}`); refresh() } catch (e) { toast(e.message) }
@@ -699,6 +756,31 @@ function endAdjust(restore) {
   }
   adjustSaved = null; $("#adjcancel").hidden = true;
 }
+// ---------- Clear: the text → image form back to its defaults, with Undo
+const t2iFields = () => $$("#tab-t2i input, #tab-t2i textarea, #tab-t2i select");
+// shape boxes are set quietly: their change handler would tick Auto generate again
+const quiet = el => !!el.closest(".shapechecks");
+const setField = (el, v) => {
+  const k = el.type === "checkbox" ? "checked" : "value"; if (el[k] === v) return;
+  el[k] = v; if (quiet(el)) return; el.dispatchEvent(new Event(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", {bubbles: true}));
+};
+$("#t2iclear").onclick = () => {
+  const saved = t2iFields().map(el => [el, el.type === "checkbox" ? el.checked : el.value]), adj = adjustSaved;
+  endAdjust(false);
+  t2iFields().forEach(el => setField(el,
+    el.closest("#models") ? S.default_models.includes(el.value) :
+    el.closest(".texchecks") ? false :
+    el.closest(".shapechecks") ? ((S.default_shapes || {})[el.closest(".shapechecks").dataset.kind] || []).includes(el.value) :
+    el.type === "checkbox" ? el.defaultChecked :
+    el.tagName === "SELECT" ? (el.querySelector("option[selected]") || el.options[0]).value : el.defaultValue));
+  const saveShapes = () => $$("#tab-t2i .shapechecks").forEach(el =>
+    localStorage[shapeKey(el.dataset.group, el.dataset.kind)] = JSON.stringify(shapePicks(el.dataset.group)));
+  saveShapes(); pipeSum();
+  toast("Text → image cleared", {label: "Undo", fn: () => {
+    saved.forEach(([el, v]) => el.isConnected && setField(el, v));
+    if (adj) { adjustSaved = adj; $("#adjcancel").hidden = false }
+    saveShapes(); pipeSum(); toast("Restored") }});
+};
 $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form restored") };
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }

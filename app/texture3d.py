@@ -791,19 +791,15 @@ if a.method == "repaint-area":
 
     # texel weights: 1 inside the brush, fading to 0 at each sphere's edge
     if a.area:
-        ar = json.load(open(a.area))
-        pts = np.asarray(ar.get("points", []), dtype=np.float64).reshape(-1, 4)
-        if "bounds" in ar:                   # brushed on the finished copy (moved/scaled): map to this model
-            fb, wb = np.asarray(ar["bounds"], float), src.bounds
-            s = (wb[1] - wb[0]).max() / max((fb[1] - fb[0]).max(), 1e-9)
-            pts[:, :3] = (pts[:, :3] - fb[0]) * s + wb[0]; pts[:, 3] *= s
+        from areamask import map_points, FEATHER, MIN_TEXELS   # same maths as the server's area preview
+        pts = map_points(json.load(open(a.area)), src.bounds)   # brushed on the finished copy: map to this model
         w = torch.zeros(cov.shape, device="cuda")
         for x, y, z, r in torch.from_numpy(pts).float().cuda():
             d = torch.linalg.norm(pos - torch.stack([x, y, z]), dim=-1)
-            w = torch.maximum(w, ((r - d) / (0.35 * r)).clamp(0, 1))
+            w = torch.maximum(w, ((r - d) / (FEATHER * r)).clamp(0, 1))
         w = w * cov
         print(f"area: {len(pts)} brush points, {int((w > 0.5).sum())} texels", flush=True)
-        if (w > 0.5).sum() < 50: sys.exit("the brushed area doesn't touch the model")
+        if (w > 0.5).sum() < MIN_TEXELS: sys.exit("the brushed area doesn't touch the model")
     else:
         w = cov.float()
         print("no area given: refining the whole model", flush=True)

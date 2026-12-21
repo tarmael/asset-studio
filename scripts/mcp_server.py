@@ -188,6 +188,42 @@ async def texture_model(ctx: Context, model_path: str, methods: list[str], promp
     return summary(await post(ctx, "/api/texture", body))
 
 
+AREA_HELP = """Say where with picks, points or both (neither = the whole model).
+picks (easiest): [[view, x, y, radius], ...] - a spot in one of the preview image's panels (view = front,
+right, back, left or top; x, y from 0 to 1 across that panel, 0, 0 = its top left under the label; ticks
+mark every 0.1). Like a click with the brush: the brush sphere goes where a ray from that view first meets
+the model. Several picks along a line make a stroke; space them about one radius apart.
+points: brush spheres [[x, y, z, radius], ...] in the model file's own coordinates (metres; Y up, front = +Z).
+radius is in metres: the model's size is in the preview's bounds. A texel is repainted when it is within
+about 0.8 x radius of a sphere's centre. Start with preview_repaint_area and no picks to see the model."""
+
+
+async def preview_repaint_area(ctx: Context, model_path: str, picks: list[list] | None = None,
+                               points: list[list[float]] | None = None) -> list:
+    """Dry run of repaint_area: shows which part of a textured model would be repainted, tinted red, from
+    front/right/back/left/top, plus the share of the surface and the model's bounds. Queues nothing and needs
+    no GPU."""
+    j = await post(ctx, "/api/repaint-area/preview", {"path": model_path, "points": points or [], "picks": picks or []})
+    r = await call(ctx, "GET", "/file", params={"path": j["views"]})
+    info = {k: j[k] for k in ("points", "bounds", "texels", "fraction", "too_small", "picks_missed", "points_used")}
+    return [Image(data=r.content, format="png"), str(info)]
+preview_repaint_area.__doc__ += "\n" + AREA_HELP
+mcp.tool()(preview_repaint_area)                                  # after the help is added: it becomes the description
+
+
+async def repaint_area(ctx: Context, model_path: str, picks: list[list] | None = None,
+                       points: list[list[float]] | None = None, prompt: str = "",
+                       strength: float = 0.6, method: str = "") -> dict:
+    """Repaint part of a textured model (or, with no points, refine all of it) with a repaint method
+    (list_models -> repaint_methods), guided by the reference images of the job that made it; a new file.
+    strength: 1 repaints freely, lower keeps more of the current texture. Check the area with
+    preview_repaint_area first."""
+    return summary(await post(ctx, "/api/repaint-area", {"path": model_path, "points": points or [],
+                                                          "picks": picks or [], "prompt": prompt, "strength": strength, "method": method}))
+repaint_area.__doc__ += "\n" + AREA_HELP
+mcp.tool()(repaint_area)                                  # after the help is added: it becomes the description
+
+
 @mcp.tool()
 async def generate_material(ctx: Context, prompt: str, models: list[str] | None = None, seed: int = -1,
                             width: int | None = None, height: int | None = None, name: str = "") -> dict:

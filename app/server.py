@@ -1195,6 +1195,7 @@ class AreaReq(BaseModel):
     prompt: str = ""
     strength: float = 0.6
     method: str = ""                            # a repaint profile (klein, qwen); default: the first one
+    picks: list[list] = []                      # [view, x, y, radius]: a spot in a preview view (agents), added to points
 
 class FolderTex(BaseModel):
     texture: list[str]
@@ -1525,7 +1526,8 @@ def api_repaint_area(r: AreaReq):
     if method not in methods: raise HTTPException(400, f"'{method}' is not a repaint profile (have: {', '.join(methods) or 'none'})")
     need_gen(m2t=[method])
     if any(len(p) != 4 for p in r.points): raise HTTPException(400, "each point is [x, y, z, radius]")
-    if r.points and not r.bounds: raise HTTPException(400, "bounds are needed with points")
+    if area_picks(r): raise HTTPException(400, "some picks miss the model: check them with the preview first")
+    if r.points and not r.bounds: r.bounds = shown_bounds(r.path)     # an agent: points in the file's own space
     hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
     with lock:
         src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
@@ -1548,6 +1550,49 @@ def api_repaint_area(r: AreaReq):
     if "height" in src["params"]: params["height"] = src["params"]["height"]
     refs = {v: transfer(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}"), why=f"{v} reference image from job {src['id']}") for v, f in refs.items()}
     return add_job("texture", name, params, refs, parent=src["id"], folder=d)
+
+@app.post("/api/repaint-area/preview")
+def api_repaint_area_preview(r: AreaReq):
+    """Dry run of /api/repaint-area: the texels the job would repaint, tinted red on a copy of the model the
+    job starts from (same mapping and weights as texture3d.py), plus a UV mask. Nothing is queued."""
+    import areamask
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    if any(len(p) != 4 for p in r.points): raise HTTPException(400, "each point is [x, y, z, radius]")
+    missed = area_picks(r)
+    bounds = r.bounds or (shown_bounds(r.path) if r.points else None)
+    hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
+    with lock:
+        src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
+    entry = next((o for o in src["outputs"] if hit(o)), None) if src else None
+    start = (entry.get("work") or entry["path"]) if entry else r.path   # a loose file: preview on itself
+    if not os.path.isfile(start): raise HTTPException(400, "the textured model's working copy is gone")
+    d = os.path.join(ROOT, "texture", "preview"); os.makedirs(d, exist_ok=True)
+    for f in os.listdir(d):                      # previews are throwaway: keep the last hour's
+        try:
+            if time.time() - os.path.getmtime(os.path.join(d, f)) > 3600: os.remove(os.path.join(d, f))
+        except OSError: pass
+    out = os.path.join(d, "area_" + uuid.uuid4().hex[:8])
+    area = {"points": r.points} | ({"bounds": bounds} if bounds else {})
+    try: stats = areamask.preview(start, area, out)
+    except ValueError as e: raise HTTPException(400, str(e))
+    if start != r.path: stats["bounds"] = shown_bounds(r.path)   # points are given in the shown file's space
+    return stats | {"model": out + ".glb", "mask": out + "_mask.png", "views": out + "_views.png",
+                    "points_used": r.points, "picks_missed": missed}
+
+def area_picks(r):
+    """Turn an agent's picks (spots in the preview's views) into brush points on the shown file, as clicks would."""
+    if not r.picks: return []
+    import areamask, trimesh
+    if any(len(p) != 4 for p in r.picks): raise HTTPException(400, "each pick is [view, x, y, radius]")
+    try: pts, missed = areamask.pick_points(trimesh.load(r.path, force="mesh", process=False), r.picks)
+    except ValueError as e: raise HTTPException(400, str(e))
+    r.points = list(r.points) + pts
+    return missed
+
+def shown_bounds(path):
+    """[[min xyz], [max xyz]] of a model file: brush points from an agent are in this file's coordinates."""
+    import trimesh
+    return trimesh.load(path, force="mesh", process=False).bounds.round(5).tolist()
 
 @app.post("/api/folder-texture")
 def api_folder_texture(r: FolderTex):
