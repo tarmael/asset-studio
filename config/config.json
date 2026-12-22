@@ -59,7 +59,7 @@
     "_help_edit": "edit_files are extra sd-cli flags used only when a model repaints textures from reference images (Qwen needs its vision projector for that)."
   },
   "i2m": {
-    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code) or hy3dgen (2.0/2mv code). model: folder under /models/Hunyuan (or a HF repo id). load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
+    "_help": "Image -> 3D model profiles. input: single (one image) or views (front/back[/left/right]). code: hy3dshape (Hunyuan3D-2.1 code), hy3dgen (2.0/2mv code) or triposg. model: folder under /models/Hunyuan (TripoSG: under /models), or a HF repo id. rotate: turn the result to front +Z, up +Y, e.g. 'y:90'. load_args: passed to from_pretrained. steps/guidance/octree: defaults a job can override.",
     "default_single": [
       "hy21"
     ],
@@ -90,6 +90,16 @@
         "steps": 10,
         "guidance": 5.0,
         "octree": 256
+      },
+      "triposg": {
+        "description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.",
+        "input": "single",
+        "code": "triposg",
+        "model": "TripoSG",
+        "steps": 30,
+        "guidance": 7.0,
+        "octree": 256,
+        "rotate": ""
       }
     }
   },

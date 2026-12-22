@@ -1,0 +1,298 @@
+// Asset ripping: boards (photos) → pieces → pieces of pieces. Uses the helpers of index.html ($, api, modal, toast, S...).
+// Where you are is in the address: #board/<board>/<photo or piece>, so the browser's Back button goes up a level.
+let R = {board: null, item: null, take: null, view: "clear"}, B = null, boardList = null, ripSig = "", ripSeq = 0;
+const ripOn = () => !$(".ws-rip").hidden;
+const canRip = () => !!S.me?.can?.["gen.3d.rip"];
+const bApi = (path, body, isForm) => api("api/boards" + path, body, isForm);
+async function bDel(path) {
+  const r = await fetch("api/boards" + path, {method: "DELETE"});
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m } catch {} throw new Error(m) }
+  return r.json();
+}
+const itemOf = id => B && (B.sources.find(s => s.id === id) || B.pieces.find(p => p.id === id));
+const kidsOf = id => B.pieces.filter(p => p.parent === id);
+const deepKids = id => kidsOf(id).flatMap(k => [k, ...deepKids(k.id)]);
+const nowTake = p => p.takes?.find(t => t.id === p.pick);
+const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const ripGo = (board, item) => { location.hash = board ? `board/${board}${item ? "/" + item : ""}` : "boards" };
+
+async function ripLoad() {
+  const m = location.hash.match(/^#board\/([0-9a-f]+)(?:\/([0-9a-f]+))?/), seq = ++ripSeq;
+  const next = {board: m?.[1] || null, item: m?.[2] || null};
+  if (next.board !== R.board || next.item !== R.item) R = {...R, ...next, take: null};
+  try {
+    if (R.board) { const b = await bApi("/" + R.board); if (seq !== ripSeq) return; B = b }
+    else { const l = await bApi(""); if (seq !== ripSeq) return; boardList = l; B = null }
+  } catch (e) {
+    if (seq !== ripSeq) return;
+    if (R.board) { toast(e.message); return ripGo() }
+    return $("#rip").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+  ripDraw();
+}
+// called on every refresh of the studio's state: redraw only when something here changed
+function ripTick() {
+  if (!ripOn()) return;
+  const sig = JSON.stringify([S.jobs.filter(j => j.kind === "rip" && j.params.board === R.board).map(j => [j.id, j.status, j.outputs.length]),
+    S.jobs.filter(j => modelBoard(j)?.board === R.board).map(j => [j.id, j.status, j.outputs.map(o => o.path)]), S.me?.can]);
+  if (sig !== ripSig) { ripSig = sig; ripLoad() }
+  $$("#rip [data-job]").forEach(el => { const j = S.jobs.find(j => j.id === el.dataset.job); if (j) el.textContent = jobWords(j) });
+}
+const jobWords = j => j.status === "running" ? `${j.stage || "running"} · ${j.overall ?? 0}%` : j.status === "queued" ? "waiting in the queue" : j.status;
+// the board picture a 3D job was made from; retextured copies follow the job they came from
+function modelBoard(j) { for (let n = 0; j && n < 20; n++) { if (j.board) return j.board; if (j.kind !== "texture") return null; j = S.jobs.find(x => x.id === j.parent) } return null }
+
+// ---------- drawing the page
+const picBox = (thumb, cls = "") => thumb ? `<img class="${cls}" src="${fileUrl(thumb)}" loading="lazy" alt="">` : `<div class="noimg">…</div>`;
+function ripDraw() {
+  const box = $("#rip"), y = scrollY;
+  if (!R.board) box.innerHTML = listHtml();
+  else {
+    if (R.item && !itemOf(R.item)) return ripGo(R.board);
+    if (!R.item) R.item = B.sources[0]?.id;
+    box.innerHTML = itemHtml();
+  }
+  ripBind(); scrollTo(0, y);
+}
+function listHtml() {
+  return `<h2>Boards <span class="sp"></span></h2>
+    ${canRip() ? `<div class="drop ripdrop" id="boardNew" role="button" tabindex="0"><b>New board: drop one or more photos</b><span>or click to choose. Then outline the things you want ripped out of them.</span></div>`
+      : `<div class="hint">Your roles don't include asset ripping, so you can only look.</div>`}
+    <div class="grid boards">${boardList.map(b => `<div class="card">
+      <a href="#board/${b.id}">${picBox(b.cover)}</a>
+      <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>
+    </div>`).join("")}</div>${boardList.length ? "" : `<div class="empty">No boards yet.</div>`}`;
+}
+function trail() {
+  const up = []; let x = itemOf(R.item);
+  while (x) { up.unshift(x); x = x.parent && itemOf(x.parent) }
+  return `<nav class="trail" aria-label="Where you are"><a href="#boards">Boards</a> › <a href="#board/${B.id}">${esc(B.name)}</a>${up.map((x, i) =>
+    ` › ${i === up.length - 1 ? `<b aria-current="page">${esc(x.name)}</b>` : `<a href="#board/${B.id}/${x.id}">${esc(x.name)}</a>`}`).join("")}</nav>`;
+}
+function pieceCard(p) {
+  const t = nowTake(p), busy = p.takes.find(t => ["queued", "running"].includes(t.status)), kids = kidsOf(p.id).length;
+  const j = busy && S.jobs.find(j => j.id === busy.job);
+  return `<div class="card"><a class="check" href="#board/${B.id}/${p.id}">${picBox(t?.thumb, "fit")}</a>
+    <div class="meta"><b title="${esc(p.name)}">${esc(p.name)}</b>${p.left_of ? "what's left · " : ""}${count(p.takes.length, "take")}${kids ? " · " + count(kids, "piece") : ""}
+      ${busy ? `<div class="busy" data-job="${busy.job}">${esc(j ? jobWords(j) : busy.status)}</div>` : !t ? `<div class="bad">failed</div>` : ""}
+      ${p.older ? `<div title="It was ripped from another take than the one now picked">from an older take</div>` : ""}</div>
+    <div class="acts">${t ? `<button class="btn s" data-to3d="${esc(t.path)}" title="Make a 3D model from this">→ 3D</button>` : ""}
+      <a class="btn s" href="#board/${B.id}/${p.id}">Open</a></div></div>`;
+}
+function itemHtml() {
+  const x = itemOf(R.item), src = !x.takes, edit = B.can_edit;
+  const t = src ? null : x.takes.find(t => t.id === R.take) || nowTake(x) || x.takes.at(-1), pic = src ? x : t.path ? t : null;
+  R.take = t?.id || null;
+  const shown = pic && (!src && R.view === "white" ? t.white : pic.path), kids = kidsOf(x.id);
+  const models = S.jobs.filter(j => modelBoard(j)?.item === x.id);
+  const made = models.flatMap(j => j.outputs.filter(o => o.type === "model").map(o => ({...o, job: j}))), making = models.filter(j => ["queued", "running"].includes(j.status));
+  const j = t?.job && S.jobs.find(j => j.id === t.job);
+  return `${trail()}
+    ${src ? `<div class="strip">${B.sources.map((s, i) => `<a href="#board/${B.id}/${s.id}" class="${s.id === x.id ? "on" : ""}" title="${esc(s.name)}">${picBox(s.thumb)}<span>${esc(s.name)} · ${count(kidsOf(s.id).length, "piece")}</span></a>`).join("")}
+      ${edit ? `<button class="btn s" id="addPhotos" title="Add more photos of the same subject, such as other angles">+ Photos</button>` : ""}</div>` : ""}
+    <div class="ripmain">
+      <div class="ripshow ${src || R.view === "white" ? "" : "check"}">${pic ? `<img src="${fileUrl(shown)}" id="ripimg" alt="${esc(x.name)}">` :
+        `<div class="empty">${t.status === "failed" || t.status === "cancelled" ? `<span class="bad">This take ${esc(t.status)}.</span><br>${esc(t.error || "")}` : `<span data-job="${t.job}">${esc(j ? jobWords(j) : t.status)}</span>`}</div>`}</div>
+      <div class="ripside">
+        <div class="riphead"><b>${esc(x.name)}</b>${edit ? ` <button class="btn s" id="rename">Rename</button>` : ""}</div>
+        ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${t.mode === "clean" ? "cleaned up with " + esc(t.model) : "exact"}` : ""}</div>` : ""}
+        ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
+        ${x.older ? `<div class="hint warn">Ripped from an older take of ${esc(itemOf(x.parent).name)} than the one now picked.</div>` : ""}
+        ${pic && edit ? `<button class="go" id="ripnew">✎ Rip ${src ? "a piece out" : "further"}</button>` : ""}
+        ${!src && edit && !x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and try again: a new take, this one is kept">↻ Re-rip</button>` : ""}
+        ${x.left_of && itemOf(x.left_of) ? `<div class="hint">What's left after ripping out <a href="#board/${B.id}/${x.left_of}">${esc(itemOf(x.left_of).name)}</a>. Re-rip that piece with "Also make what's left" ticked for another take.</div>` : ""}
+        ${pic ? `<button class="btn s" data-to3d="${esc(pic.path)}">→ 3D</button>
+          <button class="btn s" id="steps3d" title="Which 3D models and textures → 3D makes (shared with Image → 3D)">3D steps…</button>` : ""}
+        ${pic && !src ? `<div class="tabs"><button data-rv="clear" class="${R.view === "white" ? "" : "on"}">Transparent</button><button data-rv="white" class="${R.view === "white" ? "on" : ""}">White</button></div>` : ""}
+        ${pic ? `<a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split("/").pop())}">⇩ Download</a>` : ""}
+        ${pic && edit ? (B.cover_path === pic.path ? `<div class="hint">This is the board's cover.</div>` : `<button class="btn s" id="setcover">Set as cover</button>`) : ""}
+        ${edit ? `<button class="btn s" id="upcover">Upload a cover…</button>` : ""}
+        ${edit ? `<div class="ripdel">${!src && x.takes.length > 1 ? `<button class="btn s" id="deltake">Delete take</button>` : ""}
+          ${!src || B.sources.length > 1 ? `<button class="btn s del" id="delitem">Delete ${src ? "photo" : "piece"}</button>` : ""}
+          ${src ? `<button class="btn s del" id="delboard">Delete board</button>` : ""}</div>` : ""}
+      </div></div>
+    ${!src ? `<h3 class="riph">Takes</h3><div class="strip">${x.takes.map((k, i) => `<button class="tk ${k.id === t.id ? "on" : ""}" data-take="${k.id}" aria-pressed="${k.id === t.id}">
+        <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${k.mode === "clean" ? "clean up" : "exact"}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}</span></button>`).join("")}</div>` : ""}
+    ${made.length || making.length ? `<h3 class="riph">3D models</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
+      <div class="grid">${made.map(o => `<div class="card"><model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" loading="lazy"></model-viewer>
+        <div class="meta"><b>${esc(o.path.split("/").pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}</div>
+        <div class="acts"><button class="btn s" data-big="${esc(o.path)}">Enlarge</button><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div></div>`).join("")}</div>` : ""}
+    <h3 class="riph">Pieces ripped out of this</h3>
+    ${kids.length ? `<div class="grid">${kids.map(pieceCard).join("")}</div>` : `<div class="empty">None yet.</div>`}`;
+}
+
+// ---------- what the buttons do
+const ripTry = async fn => { try { const b = await fn(); if (b?.sources) { ++ripSeq; B = b; ripDraw() } return true } catch (e) { toast(e.message); return false } };
+function ask(title, html, yes, fn, danger) {
+  modal(`<form class="dialog"><h3>${esc(title)}</h3>${html}<div style="display:flex;gap:8px;margin-top:12px"><button class="btn ${danger ? "danger" : ""}">${esc(yes)}</button>
+    <button class="btn s" type="button" data-close>Cancel</button></div></form>`);
+  const f = $("#modal form"); f.querySelector("[data-close]").onclick = closeModal; (f.querySelector("input") || f.querySelector("[data-close]")).focus(); f.querySelector("input")?.select();
+  f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector("button"); b.disabled = true; if (await fn(f)) closeModal(); else b.disabled = false };
+}
+const chooseFiles = (multiple, fn) => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = multiple; i.onchange = () => i.files.length && fn([...i.files]); i.click() };
+const sendPhotos = files => { const fd = new FormData(); files.forEach(f => fd.append("files", f)); return fd };
+async function newBoard(files) {
+  files = files.filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
+  toast("Uploading…");
+  try { const b = await bApi("", sendPhotos(files), true); toast(`Board made: ${b.name}`); ripGo(b.id) } catch (e) { toast(e.message) }
+}
+const addPhotos = files => { toast("Uploading…"); return ripTry(async () => { const b = await bApi(`/${B.id}/sources`, sendPhotos(files), true); toast(count(files.length, "photo") + " added"); return b }) };
+// photos dropped anywhere on this tab
+const ripDropped = files => R.board ? (B?.can_edit ? addPhotos(files) : toast("Not your board")) : canRip() ? newBoard(files) : toast("Your roles don't include asset ripping");
+function ripBind() {
+  const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn }, x = B && itemOf(R.item), t = x?.takes?.find(t => t.id === R.take), at = () => `/${B.id}/items/${x.id}`;
+  const nb = $("#boardNew");
+  if (nb) { nb.onclick = () => chooseFiles(true, newBoard); nb.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); nb.click() } };
+    nb.ondragover = e => { e.preventDefault(); nb.classList.add("over") }; nb.ondragleave = () => nb.classList.remove("over") }
+  $$("#rip [data-to3d]").forEach(b => b.onclick = () => send3d(b.dataset.to3d));
+  $$("#rip [data-big]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.big)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
+  $$("#rip [data-rv]").forEach(b => b.onclick = () => { R.view = b.dataset.rv; ripDraw() });
+  $$("#rip [data-take]").forEach(b => b.onclick = () => { R.take = b.dataset.take; const k = x.takes.find(k => k.id === R.take);
+    if (B.can_edit && k.path && x.pick !== k.id) ripTry(() => bApi(at(), {pick: k.id})); else ripDraw() });
+  on("steps3d", () => openPipe("job"));
+  on("addPhotos", () => chooseFiles(true, addPhotos));
+  on("ripimg", () => modal(`<img src="${$("#ripimg").src}">`));
+  on("ripnew", () => outlineDialog(x, t));
+  on("rerip", () => { const p = itemOf(x.parent); outlineDialog(p, p.takes?.find(k => k.id === t.parent_take), x, t) });
+  on("rename", () => ask(x.takes ? "Rename piece" : "Rename", `<label for="rnItem">${x.takes ? "Piece" : "Photo"}</label><input type="text" id="rnItem" maxlength="80" value="${esc(x.name)}">` +
+    (x.takes ? "" : `<label for="rnBoard">Board</label><input type="text" id="rnBoard" maxlength="80" value="${esc(B.name)}">`), "Save", async () => {
+      const n = $("#rnItem").value, bn = $("#rnBoard")?.value;
+      return ripTry(async () => { let b = await bApi(at(), {name: n}); if (bn !== undefined && bn !== B.name) b = await bApi("/" + B.id, {name: bn}); return b }) }));
+  on("setcover", () => ripTry(async () => { const b = await bApi("/" + B.id, {cover: (t || x).path}); toast("Cover changed"); return b }));
+  on("upcover", () => chooseFiles(false, ([f]) => ripTry(async () => { const fd = new FormData(); fd.append("file", f); const b = await bApi(`/${B.id}/cover`, fd, true); toast("Cover changed"); return b })));
+  on("deltake", () => ask("Delete this take?", `<div class="hint">The other takes stay. This can't be undone.</div>`, "Delete", () => ripTry(async () => { const b = await bDel(`${at()}/takes/${t.id}`); R.take = null; return b }), true));
+  on("delitem", () => { const n = deepKids(x.id).length;
+    ask(`Delete ${x.name}?`, `<div class="hint">${n ? `<b>${count(n, "piece")} ripped out of it will be deleted too.</b> ` : ""}3D models already made are kept. This can't be undone.</div>`, "Delete",
+      async () => { const up = x.parent || null, id = B.id; try { await bDel(at()); ripGo(id, up); if (!up) { R.item = null; ripLoad() } return true } catch (e) { toast(e.message); return false } }, true) });
+  on("delboard", () => ask(`Delete the board ${B.name}?`, `<div class="hint"><b>${count(B.sources.length, "photo")} and ${count(B.pieces.length, "piece")} will be deleted.</b> 3D models already made are kept. This can't be undone.</div>`, "Delete board",
+    async () => { try { await bDel("/" + B.id); ripGo(); return true } catch (e) { toast(e.message); return false } }, true));
+}
+
+// ---------- the pencil: loose loops that close themselves; each loop adds to the selection or erases from it
+function outlineDialog(parent, ptake, piece, from) {
+  const pic = parent.takes ? ptake : parent;
+  if (!pic?.path) return toast("The picture this was ripped from is gone");
+  const models = Object.keys(S.profiles || {}), title = piece ? `Re-rip ${piece.name}` : `Rip from ${parent.name}`;
+  modal(`<div class="dialog area keep" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
+    <div class="areawrap"><canvas id="olc" tabindex="0" aria-label="Draw a loop round the part to rip out"></canvas>
+      <div class="areactl">
+        <div class="amode"><button data-om="draw" class="on">✎ Pencil</button><button data-om="erase">⌫ Erase</button><button data-om="move">✋ Move</button></div>
+        <div class="hint" id="olhint"></div>
+        <div class="olbar"><button class="btn s" id="olundo" title="Ctrl+Z">Undo</button><button class="btn s" id="olredo" title="Ctrl+Shift+Z">Redo</button><button class="btn s" id="olclear">Clear</button>
+          <button class="btn s" id="olin" aria-label="Zoom in">+</button><button class="btn s" id="olout" aria-label="Zoom out">−</button><button class="btn s" id="olfit">Fit</button></div>
+        <label for="olname">Name</label><input type="text" id="olname" maxlength="80" placeholder="what it is, e.g. mechanised claw" value="${esc(piece?.name)}">
+        <div class="opts two">${optCard("radio", "olmode", "exact", from?.mode !== "clean", "Exact", "Keeps the picture's own pixels. Takes seconds.")}
+          ${models.length ? optCard("radio", "olmode", "clean", from?.mode === "clean", "Clean up", "An image model redraws it, finishing hidden parts. Joins the queue; details can change.") : ""}</div>
+        <div id="olclean"><label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.note)}" placeholder="e.g. finish the hidden left side, remove the rust">
+          <label for="olmodel">Image model</label><select id="olmodel">${models.map(m => `<option${m === (from?.model || S.rip_model) ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
+        <label class="inline" id="olautobox"><input type="checkbox" id="olauto" ${from?.edge === "line" ? "" : "checked"}> Find the object's edge inside my outline</label>
+        <label class="inline"><input type="checkbox" id="olleft"> Also make what's left</label>
+        <div class="areago-bar"><button class="go" id="olgo">Rip</button></div>
+      </div></div></div>`);
+  const m = $("#modal"), cv = $("#olc"), cx = cv.getContext("2d"), img = new Image();
+  let loops = structuredClone(from?.loops || []), past = [], future = [], tool = "draw", stroke = null, V = {s: 1, x: 0, y: 0}, fitS = 1, W = 1, H = 1, ptr = new Map(), pinch = null, drag = null, busy = false;
+  const mask = document.createElement("canvas"), mx = mask.getContext("2d");
+  const cleanUp = () => { ro.disconnect(); removeEventListener("keydown", keys, true) };
+  const close = () => { cleanUp(); closeModal() };
+  m.querySelector("[data-close]").onclick = () => { if (!busy) close() };
+
+  // --- view
+  const fit = () => { fitS = Math.min(cv.clientWidth / W, cv.clientHeight / H) || 1; V = {s: fitS, x: (cv.clientWidth - W * fitS) / 2, y: (cv.clientHeight - H * fitS) / 2}; draw() };
+  const zoom = (k, x = cv.clientWidth / 2, y = cv.clientHeight / 2) => { const s = Math.min(Math.max(V.s * k, fitS * .5), Math.max(fitS * 20, 8)); k = s / V.s; V = {s, x: x - (x - V.x) * k, y: y - (y - V.y) * k}; draw() };
+  function draw() {
+    const d = devicePixelRatio || 1, w = Math.round(cv.clientWidth * d), h = Math.round(cv.clientHeight * d);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, w, h);
+    if (!img.naturalWidth) return;
+    cx.setTransform(d * V.s, 0, 0, d * V.s, d * V.x, d * V.y);
+    cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H); cx.drawImage(img, 0, 0, W, H);
+    // the selection stays clear and everything else is dimmed
+    const all = stroke && stroke.pts.length > 2 ? [...loops, {erase: stroke.erase, points: stroke.pts}] : loops;
+    const path = (c, pts, a, b) => { c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x * a, y * b) : c.moveTo(x * a, y * b)); c.closePath() };
+    if (all.length) {
+      mx.globalCompositeOperation = "source-over"; mx.clearRect(0, 0, mask.width, mask.height); mx.fillStyle = "#000a"; mx.fillRect(0, 0, mask.width, mask.height);
+      for (const l of all) { path(mx, l.points, mask.width, mask.height);
+        if (l.erase) { mx.globalCompositeOperation = "destination-out"; mx.fillStyle = "#000"; mx.fill(); mx.globalCompositeOperation = "source-over"; mx.fillStyle = "#000a"; mx.fill() }
+        else { mx.globalCompositeOperation = "destination-out"; mx.fillStyle = "#000"; mx.fill() } }
+      cx.drawImage(mask, 0, 0, W, H);
+    }
+    cx.lineWidth = 2 / V.s; cx.lineJoin = "round";
+    for (const l of all) { path(cx, l.points, W, H); cx.strokeStyle = l.erase ? "#5aa9e6" : "#ff3d7f"; cx.setLineDash(l.erase ? [6 / V.s, 4 / V.s] : []); cx.stroke() }
+    cx.setLineDash([]);
+  }
+  // --- undo: a list of earlier selections, so Clear can be undone too
+  const buttons = () => { $("#olundo").disabled = !past.length; $("#olredo").disabled = !future.length; $("#olclear").disabled = !loops.length; $("#olgo").disabled = busy || !loops.some(l => !l.erase) };
+  const change = next => { past.push(loops); future = []; loops = next; buttons(); draw() };
+  const undo = () => { if (stroke) { stroke = null; return draw() } if (past.length) { future.push(loops); loops = past.pop(); buttons(); draw() } };
+  const redo = () => { if (future.length) { past.push(loops); loops = future.pop(); buttons(); draw() } };
+  $("#olundo").onclick = undo; $("#olredo").onclick = redo; $("#olclear").onclick = () => change([]);
+  $("#olin").onclick = () => zoom(1.5); $("#olout").onclick = () => zoom(1 / 1.5); $("#olfit").onclick = fit;
+  const HINT = {draw: "Draw a loose loop round the part; it closes itself. More loops add to it. Scroll or pinch to zoom.", erase: "Draw a loop round anything to take out of the selection.", move: "Drag to move the picture. Scroll or pinch to zoom."};
+  const setTool = k => { tool = k; m.querySelectorAll("[data-om]").forEach(b => b.classList.toggle("on", b.dataset.om === k)); $("#olhint").textContent = HINT[k]; cv.style.cursor = k === "move" ? "grab" : "crosshair" };
+  m.querySelectorAll("[data-om]").forEach(b => b.onclick = () => setTool(b.dataset.om));
+  const keys = e => {
+    if (!cv.isConnected) return cleanUp();
+    if (e.key === "Escape" && !busy) { e.preventDefault(); return stroke ? undo() : close() }
+    if (!(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type === "text") return;
+    const k = e.key.toLowerCase();
+    if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo() } else if (k === "y") { e.preventDefault(); redo() }
+  };
+  addEventListener("keydown", keys, true);
+
+  // --- drawing: one pointer draws (or moves); a second finger drops the stroke and pinches instead
+  const spot = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
+  const onPic = ([x, y]) => [Math.min(1, Math.max(0, (x - V.x) / V.s / W)), Math.min(1, Math.max(0, (y - V.y) / V.s / H))];
+  const two = () => { const [a, b] = [...ptr.values()]; return {d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2} };
+  cv.onpointerdown = e => {
+    if (busy || e.button > 1) return; e.preventDefault(); cv.focus({preventScroll: true}); cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, spot(e));
+    if (ptr.size === 2) { stroke = drag = null; pinch = two(); return draw() }
+    if (ptr.size > 2) return;
+    if (tool === "move" || e.button === 1) drag = spot(e); else stroke = {erase: tool === "erase", pts: [onPic(spot(e))], last: spot(e)};
+  };
+  cv.onpointermove = e => {
+    if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, spot(e));
+    if (pinch && ptr.size === 2) { const n = two(); V.x += n.x - pinch.x; V.y += n.y - pinch.y; zoom(n.d / pinch.d, n.x, n.y); pinch = n; return }
+    if (drag) { const p = spot(e); V.x += p[0] - drag[0]; V.y += p[1] - drag[1]; drag = p; return draw() }
+    if (!stroke) return;
+    const all = e.getCoalescedEvents?.() || [];
+    for (const v of all.length ? all : [e]) { const p = spot(v); if (Math.hypot(p[0] - stroke.last[0], p[1] - stroke.last[1]) < 2) continue; stroke.last = p; if (stroke.pts.length < 5000) stroke.pts.push(onPic(p)) }
+    draw();
+  };
+  const up = e => {
+    if (!ptr.delete(e.pointerId)) return; if (ptr.size < 2) pinch = null; drag = null;
+    const s = stroke; stroke = null;
+    if (s && e.type === "pointerup") {
+      const xs = s.pts.map(p => p[0] * W * V.s), ys = s.pts.map(p => p[1] * H * V.s), size = Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys);
+      if (s.pts.length > 2 && size > 8) return change([...loops, {erase: s.erase, points: s.pts}]);      // (a tap isn't a loop)
+    }
+    draw();
+  };
+  cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = up;
+  cv.onwheel = e => { e.preventDefault(); const [x, y] = spot(e); zoom(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0015)), x, y) };
+
+  // --- options
+  const modeNow = () => m.querySelector('[name="olmode"]:checked').value;
+  const opts = () => { $("#olclean").hidden = modeNow() !== "clean" };
+  m.querySelectorAll('[name="olmode"]').forEach(r => r.onchange = opts); opts();
+  $("#olautobox").hidden = !!ptake?.cut;      // a piece's background is already gone: cut along the line
+  $("#olgo").onclick = async () => {
+    const clean = modeNow() === "clean", go = $("#olgo"); busy = true; buttons(); go.textContent = clean ? "Adding…" : "Ripping…";
+    try {
+      const r = await bApi(`/${B.id}/rip`, {parent: parent.id, parent_take: ptake?.id || "", piece: piece?.id || "", name: $("#olname").value, loops, mode: modeNow(),
+        edge: $("#olauto").checked ? "auto" : "line", left: $("#olleft").checked, note: clean ? $("#olnote").value : "", model: clean ? $("#olmodel").value : ""});
+      ++ripSeq; B = r.board; const p = itemOf(r.piece), t = p.takes.find(t => t.id === r.take);
+      toast(clean ? `${p.name}: added to the queue` : t.remark || `Ripped out: ${p.name}`);
+      if (!cv.isConnected) return ripDraw();
+      if (piece) { R.take = r.take; close(); ripDraw(); refresh(); return }
+      // stay here for the next piece: ripping a claw, its arms and its base is three loops in a row
+      ripDraw(); refresh(); loops = []; past = []; future = []; $("#olname").value = ""; $("#olnote") && ($("#olnote").value = ""); $("#olgo").textContent = "Rip next piece"; busy = false; buttons(); draw(); return;
+    } catch (e) { toast(e.message) }
+    busy = false; if (cv.isConnected) { go.textContent = "Rip"; buttons() }
+  };
+  const ro = new ResizeObserver(() => { const was = V.s === fitS; was ? fit() : draw() }); ro.observe(cv);
+  setTool("draw"); buttons();
+  img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; const k = Math.min(1, 1400 / Math.max(W, H)); mask.width = Math.max(1, Math.round(W * k)); mask.height = Math.max(1, Math.round(H * k)); fit() };
+  img.onerror = () => toast("Couldn't load the picture");
+  img.src = fileUrl(pic.path); cv.focus({preventScroll: true});
+}
+addEventListener("hashchange", () => { if (!ripOn() && !location.hash.startsWith("#board")) return; if (!ripOn()) $('[data-ws="rip"]').click(); else { closeModal(); ripLoad() } });

@@ -26,9 +26,10 @@ everything, including roles added in later versions.
 | System administrator | the model settings (`config.json`), fan control, folder texturing |
 | Queue manager | reorder, put first, cancel, retry, remove and delete anyone's jobs and files |
 | Generation → 3D models → Text → image / Image → 3D / Texturing / Materials | each model by name, or all of a kind |
+| Generation → 3D models → Asset ripping | make boards and rip pieces out of photos; Clean up also needs its image model |
 | Generation → Audio | each audio model by name, or all |
 
-Without Queue manager a user can still cancel, retry and remove **their own** jobs and delete their own files.
+Without Queue manager a user can still cancel, retry and remove **their own** jobs, delete their own files and change their own asset ripping boards.
 Everyone signed in can see the whole queue and every output. Jobs record who queued them; pipeline follow-ups
 belong to whoever queued the first job; jobs from the drop folders belong to no one.
 
@@ -73,6 +74,7 @@ Useful endpoints for scripts and agents (the full list is at `/docs`, machine-re
 | `GET /api/jobs/{id}` | one job |
 | `GET /api/jobs/{id}/wait?timeout=120` | returns when the job finishes (or after the timeout): no polling loop |
 | `POST /api/t2i`, `/api/3d`, `/api/texture`, `/api/audio`, `/api/material` | queue work |
+| `GET /api/boards`, `GET`/`POST /api/boards/{id}`, `POST /api/boards/{id}/rip` | asset ripping boards (`app/boards.py`) |
 | `GET /file?path=...` | download an output |
 | `GET /api/health` | no sign-in needed (for health checks) |
 

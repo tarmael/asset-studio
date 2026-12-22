@@ -18,7 +18,7 @@ DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-s
 ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
-STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material", "audio": "audio"}   # job kind -> stage folder
+STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material", "audio": "audio", "rip": "rip"}   # job kind -> stage folder
 SUBS = ("input", "processing", "done", "failed", "output")
 def sdir(kind_or_stage, sub): return os.path.join(ROOT, STAGE.get(kind_or_stage, kind_or_stage), sub)
 T2I_IN, T2I_OUT = sdir("t2i", "input"), sdir("t2i", "output")
@@ -759,6 +759,7 @@ def finish_project(job, status, err):
     move_project(job, "done" if status == "done" else "failed")
     if status != "done":
         open(os.path.join(job["dir"], "error.txt"), "w").write(f"{status}: {err or 'cancelled'}\n")
+    if job["kind"] == "rip": return save()      # its pictures are already on their board (boards.py)
     out_root = sdir(job["kind"], "output"); os.makedirs(out_root, exist_ok=True)
     with lock:
         for o in job["outputs"]:
@@ -781,6 +782,7 @@ def plan_steps(job):
             n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
+        if k == "rip": return 3 if p.get("left") else 2
         if k == "audio": return max(1, int(p.get("count") or 1))
         t = len(p.get("texture") or [])
         if k == "texture": return 2 * t or 1                  # each method, then finishing each result
@@ -936,7 +938,7 @@ def worker():
         journal(job.get("dir"), "JOB STARTED", [f"id: {job['id']}", f"planned steps: {job.get('steps_total')}",
                                                f"queued: {job['created']}   started: {job['started']}"])
         try:
-            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio}.get(job["kind"], run_3d)(job)
+            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip}.get(job["kind"], run_3d)(job)
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
             import traceback
@@ -1253,6 +1255,12 @@ def tune_params(tune, *sections):
     return {"tune": t} if t else {}
 AFTER_IMAGE = ("i2m", "m2t", "finish", "gpu")
 
+def take_off_list(j):
+    """Take a job off the job list. While it still has result files it's only hidden: the results, their
+    history and retexturing (which needs the job's reference images) all read the job. Call with the lock held."""
+    if any(os.path.isfile(o["path"]) for o in j["outputs"]): j["cleared"] = True; j["log"] = []
+    else: state["jobs"].remove(j)
+
 def find(jid):
     j = next((j for j in state["jobs"] if j["id"] == jid), None)
     if not j: raise HTTPException(404, "no such job")
@@ -1261,6 +1269,9 @@ def find(jid):
 def inside(path, roots):
     rp = os.path.realpath(path)
     return any(rp == r or rp.startswith(r + "/") for r in map(os.path.realpath, roots))
+
+@app.get("/boards.js")
+def boards_js(): return FileResponse(here("static", "boards.js"), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -1474,7 +1485,7 @@ def api_state():
         return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
-                "finish": fin, "material_model": material_cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
+                "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
                 "me": me()}
 
 @app.post("/api/t2i")
@@ -1595,7 +1606,11 @@ def api_send3d(r: Send3D):
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
         except ValueError as e: raise HTTPException(400, str(e))
-    return image_to_3d(r.path, params, front=r.front)
+    j = image_to_3d(r.path, params, front=r.front)
+    ref = boards.ref_of(r.path)              # from an asset ripping board: its page lists the models made from it
+    if ref:
+        with lock: j["board"] = ref; save()
+    return j
 
 @app.post("/api/texture")
 def api_texture(r: TexReq):
@@ -1802,7 +1817,7 @@ def api_retry(jid: str):
                 move_project(j, "processing")
                 try: os.remove(os.path.join(j["dir"], "error.txt"))
                 except OSError: pass
-            state["jobs"].remove(j)
+            state["jobs"].remove(j); j.pop("cleared", None)
             j.update(status="queued", error=None, stage=None, outputs=[], log=[])
             state["jobs"].append(j); save()
     wake.set()
@@ -1814,7 +1829,7 @@ def api_remove(jid: str):
         j = find(jid)
         if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
         if j["status"] == "running": raise HTTPException(400, "cancel it first")
-        state["jobs"].remove(j); save()
+        take_off_list(j); save()
     return {"ok": True}
 
 @app.post("/api/delete-output")
@@ -1830,15 +1845,18 @@ def api_delete_output(r: DeleteReq):
     with lock:
         for j in state["jobs"]:
             j["outputs"] = [o for o in j["outputs"] if o.get("path") != r.path]
+        state["jobs"] = [j for j in state["jobs"] if j["outputs"] or not j.get("cleared")]   # nothing left to keep it for
         save()
     log(f"deleted {r.path}")
     return {"deleted": r.path}
 
 @app.post("/api/clear-finished")
 def api_clear():
-    """Clears every finished job for a Queue manager, otherwise only your own."""
+    """Clears every finished job off the list for a Queue manager, otherwise only your own. Results stay."""
     with lock:
-        state["jobs"] = [j for j in state["jobs"] if j["status"] in ("queued", "running") or not may_touch(j)]; save()
+        for j in list(state["jobs"]):
+            if j["status"] not in ("queued", "running") and may_touch(j): take_off_list(j)
+        save()
     return {"ok": True}
 
 @app.post("/api/fan")
@@ -1868,7 +1886,7 @@ def me():
     name, info = auth.current.get(), auth.request_info.get()
     u = auth.store()["users"].get(name or "", {})
     return {"name": name, "roles": u.get("roles", []), "how": info.get("how"), "ip": info.get("ip"),
-            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material")},
+            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material", "gen.3d.rip")},
             "has_password": bool(u.get("password")), "api_enabled": bool(u.get("api", {}).get("enabled")),
             "has_key": bool(u.get("api", {}).get("key")), "key_hint": u.get("api", {}).get("hint", "")}
 
@@ -2059,8 +2077,12 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     us = {auth.current.get() if x == "me" else x for x in user.split(",") if x}
     with lock:
         out = [dict(j) for j in state["jobs"] if (not st or j["status"] in st) and (not kd or j["kind"] in kd)
-               and (not us or j.get("user") in us)]
+               and (not us or j.get("user") in us) and not j.get("cleared")]
     return out[-max(1, min(limit, 1000)):]
+
+# ---------------------------------------------------------------- asset ripping (boards.py)
+import sys, boards
+boards.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():
@@ -2106,7 +2128,7 @@ if __name__ == "__main__":
     updater.boot(log)                    # may hand over to an installed update and not come back
     import uvicorn
     auth.store()
-    for st in ("t2i", "hy3d", "texture", "material", "audio"):
+    for st in ("t2i", "hy3d", "texture", "material", "audio", "rip"):
         for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
     load(); save()
     try: config()

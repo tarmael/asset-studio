@@ -51,7 +51,7 @@ header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.3px}
 .tf :invalid{border-color:var(--bad)!important}
 .fan{margin-left:auto;display:flex;align-items:center;gap:8px}
 .fan input[type=range]{width:150px;accent-color:var(--acc)}
-.tabs.ws{margin:0}.tabs.ws button{font-size:14px;padding:6px 14px}
+.tabs.ws{margin:0}.tabs.ws button{font-size:14px;padding:6px 14px;white-space:nowrap}
 audio{width:100%;margin-top:6px}
 .audiocard{padding:10px}
 main{display:grid;grid-template-columns:minmax(320px,380px) minmax(300px,1fr) minmax(340px,1.3fr);gap:14px;padding:14px;align-items:start}
@@ -167,13 +167,51 @@ body.modal-open{overflow:hidden}
 .hw .err{color:#e77}
 .ho{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ho img{height:72px;border-radius:6px;cursor:zoom-in}
+/* asset ripping */
+.ws-rip{grid-column:span 2}
+.ws-rip[hidden]+section{grid-column:auto}
+.trail{margin-bottom:12px;color:var(--dim)}
+.trail a,.ripside a:not(.btn){color:var(--acc2)}
+.trail b{font-weight:600;color:var(--text)}
+.ripdrop{margin-bottom:14px}
+.grid.boards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.grid.boards .card img{aspect-ratio:4/3;cursor:pointer}
+.card a img{cursor:pointer;display:block}
+.card img.fit,.strip img.fit{object-fit:contain;background:none}
+.check{display:block;background:repeating-conic-gradient(#3a3f4b 0 25%,#2b2f38 0 50%) 0 0/18px 18px}
+.noimg{aspect-ratio:1;display:grid;place-items:center;color:var(--dim)}
+.strip{display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:4px;align-items:center}
+.strip a,.strip .tk{flex:none;width:112px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel2);color:var(--dim);font:12px system-ui;text-decoration:none;padding:0;cursor:pointer;text-align:left}
+.strip a.on,.strip .tk.on{border-color:var(--acc);color:var(--text)}
+.strip img,.strip .noimg{display:block;width:100%;height:78px;object-fit:cover}
+.strip a>span,.strip .tk>span:last-child{display:block;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ripmain{display:flex;gap:14px;flex-wrap:wrap}
+.ripshow{flex:1 1 380px;min-width:0;min-height:240px;display:grid;place-items:center;border-radius:8px;background-color:#0003;overflow:hidden}
+.ripshow img{max-width:100%;max-height:62vh;display:block;cursor:zoom-in}
+.ripside{flex:0 1 230px;display:flex;flex-direction:column;gap:8px}
+.ripside .btn{text-align:center;text-decoration:none}
+.ripside .go{margin:0}
+.ripside .tabs{margin:0}
+.riphead{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:16px;overflow-wrap:anywhere}
+.ripdel{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.riph{margin:18px 0 8px;font-size:13px;color:var(--dim)}
+.warn,.busy{color:var(--acc)}
+.bad{color:var(--bad)}
+.card .acts a.btn{text-decoration:none}
+.areawrap canvas{flex:1 1 520px;min-width:0;width:100%;height:min(74vh,700px);background:#0003;border-radius:8px;touch-action:none;outline-offset:-2px}
+.olbar{display:flex;gap:4px;flex-wrap:wrap}
+.btn:disabled,button.go:disabled{opacity:.45;cursor:default}
+.opts.two{grid-template-columns:1fr}
+.areactl label.inline{margin:0}
+@media(max-width:1100px){.ws-rip{grid-column:auto}}
+@media(max-width:700px){.areawrap canvas{flex-basis:100%;height:50vh}.ripside{flex-basis:100%}}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--acc);padding:9px 16px;border-radius:8px;display:none;z-index:10}
 </style>
 </head>
 <body>
 <header>
   <h1>Asset Studio</h1>
-  <div class="tabs ws"><button data-ws="visual" class="on" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button></div>
+  <div class="tabs ws"><button data-ws="visual" class="on" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button><button data-ws="rip" title="Rip separate assets out of a photo">Asset ripping</button></div>
   <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
   <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Model defaults, hardware, your account, users and LAN access" style="text-decoration:none">Settings ↗</a>
   <button class="btn s" id="newbuild" hidden title="The studio was updated while this page was open" onclick="location.reload()">Studio updated: reload</button>
@@ -265,8 +303,10 @@ body.modal-open{overflow:hidden}
   </div>
 </section>
 
+<section class="ws-rip" id="rip" hidden></section>
+
 <section>
-  <h2>Jobs <span class="sp"></span><button class="btn s" id="clear" title="Remove finished, failed and cancelled jobs from the list (files are kept)">Clear finished</button></h2>
+  <h2>Jobs <span class="sp"></span><button class="btn s" id="clear" title="Remove finished, failed and cancelled jobs from this list (their results and files are kept)">Clear finished</button></h2>
   <div id="queue"></div>
   <div class="hint">Drag waiting jobs to change the order. Files dropped in the input folders join the queue automatically.</div>
   <div id="folderbox"><label>Models from the <code>hy3d/input</code> and <code>texture/input</code> folders get textured with
@@ -316,6 +356,7 @@ body.modal-open{overflow:hidden}
 <div class="modal" id="modal"></div>
 <div id="toast"></div>
 
+<script src="boards.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -347,8 +388,11 @@ tabs("mode", m => { mode = m; $("#mode-single").hidden = m !== "single"; $("#mod
   if (S.shapes) pipeSum() });
 // ---------- workspaces: images & 3D, audio (the queue is shared)
 tabs("ws", w => { $$(".ws-visual").forEach(e => e.hidden = w !== "visual"); $$(".ws-audio").forEach(e => e.hidden = w !== "audio");
-  localStorage.ws = w });
-if (localStorage.ws === "audio") setTimeout(() => $('[data-ws="audio"]').click());
+  $(".ws-rip").hidden = w !== "rip"; localStorage.ws = w; if (S.shapes) pipeSum();
+  if (w === "rip") { if (!location.hash.startsWith("#board")) history.replaceState(null, "", "#boards"); ripLoad() } else if (location.hash.startsWith("#board")) history.replaceState(null, "", location.pathname) });
+{ const w = location.hash.startsWith("#board") ? "rip" : localStorage.ws; if (["audio", "rip"].includes(w)) setTimeout(() => $(`[data-ws="${w}"]`).click()) }
+// "→ 3D" on a ripped picture is always one image, whatever the Image → 3D form is set to
+const kindNow = () => ripOn() ? "single" : mode;
 const AMODE = {
   music: {label: "Style", ph: "Dark orchestral battle theme, driving war drums, low brass, choir stabs, 140 bpm, epic and tense.",
           hint: "A style caption: genre, instruments, mood, tempo. Add lyrics for a song with vocals."},
@@ -447,11 +491,11 @@ async function refresh() {
   }
   buildTex();
   if (!dragId) renderQueue();
-  renderResults();
+  renderResults(); ripTick();
 }
 
 // ---------- queue
-const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio"};
+const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip"};
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -467,6 +511,7 @@ function buildTex() {
 const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map(c => c.value);
 function describe(j) {
   if (j.kind === "t2i") return esc(j.params.prompt);
+  if (j.kind === "rip") return `clean up with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
   if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split("/").pop()) + " with " + esc(j.params.texture.join(", "));
   if (j.kind === "3dmv") return "views: " + Object.keys(j.inputs).join(", ") + tex;
@@ -478,7 +523,7 @@ function renderQueue() {
   const modified = j => j.finished || j.started || j.created || "";
   const running = S.jobs.filter(j => j.status === "running");
   const waiting = S.jobs.filter(j => j.status === "queued");
-  const past = S.jobs.filter(j => !["running", "queued"].includes(j.status)).sort((a, b) => modified(b).localeCompare(modified(a)));
+  const past = S.jobs.filter(j => !j.cleared && !["running", "queued"].includes(j.status)).sort((a, b) => modified(b).localeCompare(modified(a)));
   const keep = new Set(past.filter(j => j.status === "done").slice(0, 8));
   const history = past.filter(j => j.status !== "done" || keep.has(j));
   const shown = [...running, ...waiting, ...history];
@@ -501,7 +546,7 @@ function jobCard(j) {
         ${(q || run) && mine ? `<button class="btn s" data-act="cancel">${run ? "Stop" : "Cancel"}</button>` : ""}
         ${["failed", "cancelled"].includes(j.status) && mine ? `<button class="btn s" data-act="retry">Retry</button>` : ""}
         ${!q ? `<button class="btn s" data-hist title="Everything this job came from and everything made from it">History</button>` : ""}
-        ${!run && mine ? `<button class="btn s" data-act="remove" title="Remove from the list">✕</button>` : ""}
+        ${!run && mine ? `<button class="btn s" data-act="remove" title="Remove from the list (its results are kept)">✕</button>` : ""}
       </span>
       <span class="d">${statusText(j)}</span>
       ${run ? `<div class="bar"><i style="width:${Math.max(3, j.overall ?? 0)}%"></i></div>` : ""}
@@ -559,7 +604,7 @@ function renderResults() {
   // newest first by finish time (queue order puts texture jobs next to their source, not by recency);
   // a running job's outputs are the newest of all
   const when = j => j.status === "running" ? "~" : (j.finished || j.created || "");
-  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse().forEach(o => o.type !== "audio" && (o.type === "image" ? imgs : models).push({...o, job: j})));
+  [...S.jobs].sort((a, b) => when(b).localeCompare(when(a))).forEach(j => [...j.outputs].reverse().forEach(o => o.type !== "audio" && j.kind !== "rip" && (o.type === "image" ? imgs : models).push({...o, job: j})));
   renderAudio();
   const key = imgs.map(o => o.path).join() + "|" + models.map(o => o.path).join();
   if (key === lastResKey) return; lastResKey = key;
@@ -584,12 +629,7 @@ function renderResults() {
   bindDelete();
   $$("[data-zoom]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.zoom)}">`));
   $$("button[data-zoom3d]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.zoom3d)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
-  $$("[data-send]").forEach(b => b.onclick = async () => {
-    const P = PIPE.job, tex = texOf(P);
-    try { const j = await api("api/send3d", {path: b.dataset.send, shape: shapesOf(P, "single"), texture: tex, tex_prompt: notesOf(P),
-      faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "single")});
-      toast(`Queued 3D: ${j.name}` + (tex.length ? ` (texture: ${tex.join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
-  });
+  $$("[data-send]").forEach(b => b.onclick = () => send3d(b.dataset.send));
   $$("[data-tex]").forEach(b => b.onclick = () => openPipe("tex", b.dataset.tex));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
@@ -604,6 +644,13 @@ function renderResults() {
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
     toast("Prompt loaded with the same seed and model: edit it and add to queue");
   });
+}
+// queue one picture for Image → 3D with the steps chosen there
+async function send3d(path) {
+  const P = PIPE.job, tex = texOf(P);
+  try { const j = await api("api/send3d", {path, shape: shapesOf(P, "single"), texture: tex, tex_prompt: notesOf(P),
+      faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "single")});
+      toast(`Queued 3D: ${j.name}` + (tex.length ? ` (texture: ${tex.join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
 }
 // ---------- repaint area: brush spheres on the model (in the shown file's coordinates), then klein/qwen
 // repaints just that part from close-up renders, guided by the job's reference images
@@ -777,6 +824,7 @@ async function showHistory(id) {
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
   const what = n => n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
     n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split("/").pop()) :
+    n.kind === "rip" ? "ripped out and cleaned up with " + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
     "from " + esc((n.inputs.image || "").split("/").pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
   const outs = n => n.outputs.map(o => o.type === "image" || /\.(png|jpe?g|webp)$/i.test(o.path)
@@ -812,7 +860,7 @@ function bindDelete() {
 }
 function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on"); m.scrollTop = 0; document.body.classList.add("modal-open") }
 function closeModal() { const m = $("#modal"); m.classList.remove("on"); m.innerHTML = ""; document.body.classList.remove("modal-open") }
-$("#modal").onclick = e => { if (e.target.id === "modal") closeModal() };
+$("#modal").onclick = e => { if (e.target.id === "modal" && !e.target.querySelector(".keep")) closeModal() };
 
 // ---------- pipeline: which steps run, chosen in an overlay. One set for Text → image, one for Image → 3D
 // (also used by an image's "→ 3D" button); materials and audio have one step, so only its settings.
@@ -848,7 +896,7 @@ const heightOf = P => P.heightMode === "keep" ? "0" : P.heightMode === "set" ? P
 const imageModels = () => $$("#models input:checked").map(c => c.value);
 let TUNE = null;             // GET /api/tuning: every setting that can be tuned, with its value now
 // the models this pipeline would run, as [section, profile, heading]; finish and gpu have no profile
-function stagesOf(P, which, kind = mode) {
+function stagesOf(P, which, kind = kindNow()) {
   if (which === "mat") return [...$$("#matmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]), ["material", null, "Material maps"]];
   if (which === "audio") return $$("#aprofiles input:checked").map(c => ["audio", c.value, "Audio · " + c.value]);
   const out = [], made = which !== "t2i" || P.goal !== "images";
@@ -883,7 +931,7 @@ function flowHtml(P, which) {
   }
   if (!ONE_STEP[which] && (which !== "t2i" || P.goal !== "images")) {
     if (which !== "tex") {
-      const sh = shapesOf(P, which === "t2i" ? (P.goal === "turnaround" ? "views" : "single") : mode);
+      const sh = shapesOf(P, which === "t2i" ? (P.goal === "turnaround" ? "views" : "single") : kindNow());
       models *= Math.max(1, sh.length); out.push(`${many(models, "3D model")}: ${sh.join(", ") || "none available"}`) }
     out.push(tex.length ? `${many(models * tex.length, "textured file")}: ${tex.join(", ")}` : which === "t2i" && P.goal === "turnaround" ? "textured: project" : "no texture");
     const fin = [P.facesMode === "all" ? "every face" : P.facesMode === "set" && P.faces ? (+P.faces).toLocaleString() + " faces" : "",
@@ -932,7 +980,7 @@ async function openPipe(which, mesh) {
   const sum = () => { box.querySelector(".flow").innerHTML = flowHtml(P, which); if (which !== "tex") savePipe() };
   function draw() {
     const fin = S.finish || {}, turn = which === "t2i" && P.goal === "turnaround", made = !one && (which !== "t2i" || P.goal !== "images");
-    const kind = which === "job" ? mode : turn ? "views" : "single";
+    const kind = which === "job" ? kindNow() : turn ? "views" : "single";
     let h = "";
     if (which === "t2i") h += step("What to make", "", `<div class="opts">` +
       optCard("radio", "goal", "images", P.goal === "images", "Images only", "Stop after the pictures.") +
@@ -985,7 +1033,7 @@ async function openPipe(which, mesh) {
     if (el.name === "goal") P.goal = el.value;
     else if (el.name === "shape") {
       const got = ticked("shape"); if (!got.length) { el.checked = true; return toast("At least one 3D model is needed") }
-      P.shapes[which === "job" ? mode : P.goal === "turnaround" ? "views" : "single"] = got }
+      P.shapes[which === "job" ? kindNow() : P.goal === "turnaround" ? "views" : "single"] = got }
     else if (el.name === "tex") P.tex = ticked("tex");
     else if (el.id === "pfacesmode") P.facesMode = el.value;
     else if (el.id === "pheightmode") P.heightMode = el.value;
@@ -1116,7 +1164,9 @@ $("#fan").onchange = sendFan; $("#fanauto").onchange = sendFan;
 document.addEventListener("dragover", e => { if (!dragId && e.dataTransfer.types.includes("Files")) e.preventDefault() });
 document.addEventListener("drop", e => {
   if (dragId || e.defaultPrevented || !e.dataTransfer.files.length) return;
-  e.preventDefault(); showTab("i3d");
+  e.preventDefault(); if (document.body.classList.contains("modal-open")) return;
+  if (ripOn()) return ripDropped([...e.dataTransfer.files].filter(f => f.type.startsWith("image/")));
+  showTab("i3d");
   const files = [...e.dataTransfer.files];
   if (files.length > 1 || viewOf(files[0].name)) { $('[data-mode="views"]').click(); accept(files, "front") }
   else { $('[data-mode="single"]').click(); accept(files, "single") }

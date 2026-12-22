@@ -1,0 +1,468 @@
+"""Boards: the Asset ripping tab. A board holds one or more photos and the pieces ripped out of them.
+
+    board    sources (the photos, never changed), pieces, a cover
+    piece    something ripped out of a source or out of another piece; has one or more takes, one of them picked
+    take     one attempt at a piece: a transparent PNG, the same on white, the outline it was cut along, and the
+             take of the parent it was cut from (so a later take of the parent changes nothing here)
+
+Each board is a folder, <studio>/boards/<id>/, with board.json next to its images: nothing here depends on the
+job list. An Exact rip runs straight away on the CPU (app/rip.py); Clean up is a job in the queue, because it
+needs the graphics card. server.py calls mount() once and hands over itself for the queue and the helpers.
+"""
+import json, os, re, shutil, subprocess, sys, threading, time, uuid
+from fastapi import File, Form, HTTPException, UploadFile
+from PIL import Image, ImageOps
+from pydantic import BaseModel
+import auth
+
+S = None                       # server.py
+PERM = "gen.3d.rip"
+MAX_PIXELS = 100_000_000
+cutting = threading.Semaphore(1)
+
+DEFAULT_RIP = {
+    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). left_prompt: how it paints the gap in \"what's left\".",
+    "model": "klein",
+    "clean_prompt": "Image 1 shows {name}, roughly cut out of a photo; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
+                    "Draw exactly this one object again, complete and clean: the same design, shapes, proportions, colours, materials, wear and camera angle. "
+                    "Finish the missing parts so they fit the rest, and leave out everything that isn't part of the object. {note} "
+                    "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
+    "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
+                   "The same materials, colours, lighting and style as the rest of the picture. Add no new objects."}
+
+def cfg(): return {**DEFAULT_RIP, **S.config().get("rip", {})}
+def root(): return os.path.join(S.ROOT, "boards")
+def new_id(): return uuid.uuid4().hex[:10]
+def user(): return auth.current.get()
+
+# ---------------------------------------------------------------- storage
+def bdir(bid):
+    if not re.fullmatch(r"[0-9a-f]{10}", bid or ""): raise HTTPException(404, "no such board")
+    return os.path.join(root(), bid)
+
+def read(bid):
+    try: return json.load(open(os.path.join(bdir(bid), "board.json"), encoding="utf-8"))
+    except FileNotFoundError: raise HTTPException(404, "no such board")
+
+def write(b):
+    b["updated"] = S.now(); p = os.path.join(bdir(b["id"]), "board.json")
+    with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(b, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+def can_edit(b): return auth.can(PERM) and (auth.can("queue") or (b.get("user") and b["user"] == user()))
+
+def mine(bid):
+    """The board, for changing it. Call with the lock held."""
+    S.require(PERM); b = read(bid)
+    if not can_edit(b): raise HTTPException(403, "not your board (needs Queue manager)")
+    return b
+
+def item(b, i):
+    x = next((x for x in b["sources"] + b["pieces"] if x["id"] == i), None)
+    if not x: raise HTTPException(404, "that picture is no longer on the board")
+    return x
+
+def take_of(piece, tid): return next((t for t in piece["takes"] if t["id"] == tid), None)
+
+def picked(piece):
+    """The take in use: the picked one, or the newest that is finished."""
+    t = take_of(piece, piece.get("pick"))
+    return t if t and t.get("file") else next((t for t in reversed(piece["takes"]) if t.get("file")), None)
+
+def picture(b, i, tid=None):
+    """(file name, take id) of a source, or of a piece's take (the one in use when `tid` is empty)."""
+    x = item(b, i)
+    if "takes" not in x: return x["file"], None
+    t = take_of(x, tid) if tid else picked(x)
+    if not t or not t.get("file"): raise HTTPException(400, f"{x['name']}: that take has no picture")
+    return t["file"], t["id"]
+
+def under(b, i):
+    """The ids of every piece ripped out of item `i`, at any depth."""
+    out, todo = [], [i]
+    while todo:
+        kids = [p["id"] for p in b["pieces"] if p["parent"] in todo]; out += kids; todo = kids
+    return out
+
+def thumb_name(f): return f"thumb_{os.path.splitext(f)[0]}.webp"
+
+def make_thumb(d, f):
+    im = Image.open(os.path.join(d, f)); im.thumbnail((480, 480)); im.save(os.path.join(d, thumb_name(f)), quality=85)
+
+def drop_file(d, f):
+    if not f: return
+    for n in (f, os.path.splitext(f)[0] + "_white.png", thumb_name(f)):
+        try: os.remove(os.path.join(d, n))
+        except FileNotFoundError: pass
+
+def save_upload(d, up, prefix):
+    """Check an uploaded picture and store it upright. An ordinary JPEG is kept byte for byte."""
+    raw = os.path.join(d, f"up_{new_id()}")
+    try:
+        with open(raw, "wb") as o: shutil.copyfileobj(up.file, o)
+        try:
+            im = Image.open(raw)
+            if im.width * im.height > MAX_PIXELS: raise HTTPException(400, f"{up.filename}: over {MAX_PIXELS // 10**6} megapixels")
+            im.load()
+        except HTTPException: raise
+        except Exception: raise HTTPException(400, f"{up.filename}: not a picture the studio can read (use JPEG, PNG or WebP)")
+        if min(im.size) < 16: raise HTTPException(400, f"{up.filename}: too small")
+        jpeg = im.format == "JPEG"; f = f"{prefix}_{new_id()}" + (".jpg" if jpeg else ".png")
+        if jpeg and im.mode == "RGB" and im.getexif().get(274, 1) == 1: os.replace(raw, os.path.join(d, f))
+        else:
+            im = ImageOps.exif_transpose(im)
+            im = im.convert("RGB" if jpeg or not (im.mode in ("RGBA", "LA") or "transparency" in im.info) else "RGBA")
+            im.save(os.path.join(d, f), **({"quality": 97, "subsampling": 0} if jpeg else {}))
+        make_thumb(d, f)
+        return f, im.size
+    finally:
+        if os.path.exists(raw): os.remove(raw)
+
+def cover_file(b):
+    """The cover, or the first photo when the cover's picture is gone."""
+    c = b.get("cover")
+    if c and os.path.isfile(os.path.join(bdir(b["id"]), c)): return c
+    return b["sources"][0]["file"] if b["sources"] else None
+
+# ---------------------------------------------------------------- what the page gets
+def view(b):
+    d = bdir(b["id"]); path = lambda f: os.path.join(d, f)
+    pics = lambda f: {"path": path(f), "thumb": path(thumb_name(f))}
+    with S.lock: jobs = {j["id"]: (j["status"], j.get("error")) for j in S.state["jobs"]}
+    cov = cover_file(b); out = {k: b.get(k) for k in ("id", "name", "user", "created", "updated")}
+    out |= {"can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
+            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | pics(s["file"]) for s in b["sources"]], "pieces": []}
+    use = {p["id"]: (picked(p) or {}).get("id") for p in b["pieces"]}
+    for p in b["pieces"]:
+        takes = []
+        for t in p["takes"]:
+            v = {k: t[k] for k in ("id", "mode", "edge", "note", "remark", "model", "seed", "loops", "parent_take", "job", "created", "w", "h", "cut") if t.get(k) is not None}
+            if t.get("file"): v |= {"status": "done", "white": path(os.path.splitext(t["file"])[0] + "_white.png")} | pics(t["file"])
+            else:
+                st, err = jobs.get(t.get("job"), ("failed", "its job was removed from the list"))
+                v |= {"status": "running" if st == "done" else st, "error": err}
+            takes.append(v)
+        now = take_of(p, use[p["id"]])
+        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | {"takes": takes, "pick": use[p["id"]],
+            "older": bool(now and p["parent"] in use and now.get("parent_take") != use[p["parent"]])})
+    return out
+
+def summary(b):
+    c = cover_file(b)
+    return {k: b.get(k) for k in ("id", "name", "user", "created", "updated")} | {"photos": len(b["sources"]), "pieces": len(b["pieces"]),
+            "can_edit": bool(can_edit(b)), "cover": os.path.join(bdir(b["id"]), thumb_name(c)) if c else None}
+
+def ref_of(path):
+    """Which board, item and take a picture belongs to, for a job made from it. None for any other file."""
+    d, f = os.path.split(os.path.realpath(path))
+    if os.path.dirname(d) != os.path.realpath(root()): return None
+    try: b = read(os.path.basename(d))
+    except (HTTPException, ValueError): return None
+    for s in b["sources"]:
+        if s["file"] == f: return {"board": b["id"], "item": s["id"], "name": s["name"]}
+    for p in b["pieces"]:
+        for t in p["takes"]:
+            if t.get("file") and f in (t["file"], os.path.splitext(t["file"])[0] + "_white.png"):
+                return {"board": b["id"], "item": p["id"], "take": t["id"], "name": p["name"]}
+    return None
+
+# ---------------------------------------------------------------- ripping
+def helper(*args): return [sys.executable, S.here("rip.py"), *args]
+
+def result(text):
+    line = next((l for l in reversed(text.splitlines()) if l.startswith("@@")), "@@{}")
+    return json.loads(line[2:])
+
+def run_now(*args):
+    """rip.py outside the queue, one at a time."""
+    with cutting:
+        try: r = subprocess.run(helper(*args), capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired: raise HTTPException(500, "ripping took over 10 minutes and was stopped")
+    if r.returncode:
+        lines = (r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}").splitlines()
+        S.log("rip failed: " + " | ".join(lines[-3:])); raise HTTPException(400 if len(lines) == 1 else 500, lines[-1][:300])
+    return result(r.stdout)
+
+def finish_take(bid, pid, tid, src, remark=""):
+    """Put a finished picture (and its white copy) into the board as this take. False if the take was deleted meanwhile."""
+    d = bdir(bid)
+    with S.lock:
+        try: b = read(bid); p = item(b, pid); t = take_of(p, tid)
+        except HTTPException: return False
+        if not t: return False
+        f = f"{S.safe_name(p['name'], 'piece')}_{tid}.png"
+        shutil.copyfile(src, os.path.join(d, f)); shutil.copyfile(os.path.splitext(src)[0] + "_white.png", os.path.join(d, os.path.splitext(f)[0] + "_white.png"))
+        make_thumb(d, f)
+        with Image.open(os.path.join(d, f)) as im: (t["w"], t["h"]), t["cut"] = im.size, im.getextrema()[-1][0] < 250     # cut: has a transparent background
+        t["file"], p["pick"] = f, tid
+        if remark: t["remark"] = remark
+        write(b)
+    return os.path.join(d, f)
+
+def run_rip(job):
+    """The Clean up job: an image model redraws the outlined part, then (optionally) paints the gap it leaves."""
+    p, d = job["params"], job["dir"]; at = lambda n: os.path.join(d, n)
+    cf = S.profiles(); model = p["model"]; c = cfg()
+    if model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
+    src, outline, t0 = job["inputs"]["image"], at("outline.json"), [time.time()]
+    def step(log, *args):
+        with cutting: rc = S.run_logged(job, list(args), at(log + ".log"))
+        if job.get("cancel"): raise InterruptedError
+        if rc: raise RuntimeError(f"{log} failed: " + (job["log"][-1] if job["log"] else f"exit {rc}"))
+        return result(open(at(log + ".log"), encoding="utf-8", errors="replace").read())
+    def draw(log, prompt, size, out, refs=(), extra=()):
+        prof, s, seed = S.t2i_settings(cf, model, {"seed": p["seed"], "width": size[0], "height": size[1]})
+        step(log, *S.sd_cmd(prof, s, prompt, out, seed, refs, extra))
+        if not os.path.isfile(out): raise RuntimeError(f"{log}: the model made no picture")
+    def keep(target, f):
+        out = finish_take(p["board"], target["piece"], target["take"], f)
+        if out:
+            with S.lock: job["outputs"].append({"type": "image", "path": out, "model": model, "seed": p["seed"], "seconds": round(time.time() - t0[0])}); S.save()
+        t0[0] = time.time()
+    try:
+        S.set_stage(job, f"{model} redraw")
+        with Image.open(src) as im: im.verify()
+        step("outline", *helper("ref", src, outline, at("ref.png")))
+        with Image.open(at("ref.png")) as im: size = im.size
+        note = p.get("note", "").strip()
+        words = c["clean_prompt"].replace("{name}", p.get("what") or "an object").replace("{note}", note and note.rstrip(".") + ".")
+        draw("redraw", " ".join(words.split()), size, at("drawn.png"), [at("ref.png")])
+        S.set_stage(job, "background")
+        step("background", *helper("key", at("drawn.png"), at("piece.png")))
+        keep(p, at("piece.png"))
+        if p.get("left"):
+            S.set_stage(job, "what's left")
+            step("cut", *helper("cut", src, outline, at("cut.png"), "--edge", p["edge"], "--left", at("left.png")))
+            z = step("gap", *helper("hole", src, at("left.png"), at("init.png"), at("mask.png"), at("gap.json")))
+            draw("fill", c["left_prompt"], (1024, 1024), at("painted.png"), extra=["-i", at("init.png"), "--mask", at("mask.png"), "--strength", "1"])
+            step("join", *helper("fill", at("left.png"), at("gap.json"), at("painted.png"), at("whole.png"), "--original", src))
+            keep(p["left"], at("whole.png"))
+    except InterruptedError: return
+
+class RipReq(BaseModel):
+    parent: str                       # the source or piece to rip from
+    parent_take: str = ""             # which take of it (empty = the one in use)
+    piece: str = ""                   # rip this piece again: a new take of it
+    name: str = ""
+    loops: list[dict]                 # [{"erase": false, "points": [[x, y], ...]}], x and y from 0 to 1
+    mode: str = "exact"               # exact | clean
+    edge: str = "auto"                # auto = find the object's edge inside the outline, line = cut along it
+    left: bool = False                # also make what's left
+    note: str = ""                    # clean: extra words for the image model
+    model: str = ""                   # clean: a t2i profile
+    seed: int = -1
+
+class ItemReq(BaseModel):
+    name: str | None = None
+    pick: str | None = None
+
+class BoardReq(BaseModel):
+    name: str | None = None
+    cover: str | None = None          # the path of any picture on this board; "" = back to the first photo
+
+def clean_loops(loops):
+    if len(loops) > 200: raise HTTPException(400, "too many loops in the outline")
+    out = []
+    for l in loops:
+        try: pts = [[round(min(1.0, max(0.0, float(x))), 5), round(min(1.0, max(0.0, float(y))), 5)] for x, y in l["points"]]
+        except (KeyError, TypeError, ValueError): raise HTTPException(400, "each loop needs points: [[x, y], ...] from 0 to 1")
+        if len(pts) > 5000: raise HTTPException(400, "a loop has too many points")
+        if len(pts) >= 3: out.append({"erase": bool(l.get("erase")), "points": pts})
+    if not any(not l["erase"] for l in out): raise HTTPException(400, "draw a loop round something first")
+    return out
+
+def rip(bid, r):
+    if r.mode not in ("exact", "clean") or r.edge not in ("auto", "line"): raise HTTPException(400, "mode is exact or clean, edge is auto or line")
+    loops = clean_loops(r.loops); clean = r.mode == "clean"
+    model = (r.model or cfg()["model"]) if clean else None
+    if clean:
+        if model not in S.profiles()["profiles"]: raise HTTPException(400, f"no image model named {model}")
+        S.need_gen(t2i=[model])
+    seed = r.seed if r.seed >= 0 else S.random.randrange(2**31)
+    with S.lock:
+        b = mine(bid); again = item(b, r.piece) if r.piece else None
+        if again and ("takes" not in again or again["parent"] != r.parent): raise HTTPException(400, "that piece wasn't ripped from this picture")
+        file, ptake = picture(b, r.parent, r.parent_take)
+    d = bdir(bid); src = os.path.join(d, file)
+    take = {"id": new_id(), "mode": r.mode, "edge": r.edge, "loops": loops, "parent_take": ptake, "created": S.now(), "seed": seed if clean else None,
+            "model": model, "note": r.note.strip()[:500] or None}
+    pid = r.piece or new_id()
+    names = {p["name"] for p in b["pieces"]}; n = len(b["pieces"]) + 1
+    while f"Piece {n}" in names: n += 1
+    name = " ".join(r.name.split())[:80] or (again["name"] if again else f"Piece {n}")
+    left = {"id": new_id(), "mode": r.mode, "edge": r.edge, "loops": loops, "parent_take": ptake, "created": take["created"], "model": model} if r.left else None
+
+    def record():
+        """Add the takes to the board as it is now (it may have changed while the picture was being cut)."""
+        b = mine(bid); parent = item(b, r.parent)
+        p = next((p for p in b["pieces"] if p["id"] == pid), None)
+        if not p:
+            if r.piece: raise HTTPException(404, "that piece was deleted")
+            p = {"id": pid, "name": name, "parent": r.parent, "created": S.now(), "takes": [], "pick": None}; b["pieces"].append(p)
+        p["name"] = name; p["takes"].append(take); lp = None
+        if left:
+            lp = next((x for x in b["pieces"] if x.get("left_of") == pid and x["parent"] == r.parent), None)
+            if not lp:
+                lp = {"id": new_id(), "name": f"{parent['name']}, without {name}"[:120], "parent": r.parent, "left_of": pid, "created": S.now(), "takes": [], "pick": None}
+                b["pieces"].append(lp)
+            lp["takes"].append(left)
+        write(b)
+        return lp and lp["id"]
+
+    if not clean:
+        work = os.path.join(d, "work_" + take["id"]); os.makedirs(work)
+        try:
+            outline, out, rest = (os.path.join(work, n) for n in ("outline.json", "piece.png", "left.png"))
+            json.dump({"loops": loops}, open(outline, "w"))
+            got = run_now("cut", src, outline, out, "--edge", r.edge, *(["--left", rest] if left else []))
+            with S.lock:
+                lid = record(); finish_take(bid, pid, take["id"], out, got.get("note", ""))
+                if left: finish_take(bid, lid, left["id"], rest)
+        finally: shutil.rmtree(work, ignore_errors=True)
+    else:
+        pname, folder = S.new_project("rip", S.safe_name(name, "piece"))
+        try:
+            json.dump({"loops": loops}, open(os.path.join(folder, "outline.json"), "w"))
+            # the job and its takes appear together: the worker can't finish it before the board knows the take
+            with S.lock:
+                params = {"board": bid, "piece": pid, "take": take["id"], "what": name if r.name.strip() or again else "", "model": model,
+                          "seed": seed, "edge": r.edge, "note": r.note.strip()[:500]}
+                lid = record()
+                if left: params["left"] = {"piece": lid, "take": left["id"]}
+                j = S.add_job("rip", pname, params, {"image": src}, parent=S.job_that_made(src), folder=folder)
+                b = mine(bid)
+                for p in b["pieces"]:
+                    for t in p["takes"]:
+                        if t["id"] in (take["id"], left and left["id"]): t["job"] = j["id"]
+                write(b)
+        except Exception: shutil.rmtree(folder, ignore_errors=True); raise
+    return {"piece": pid, "take": take["id"], "board": view(read(bid))}
+
+def forget(b, takes):
+    """Remove takes' files and stop any job still making them. Call with the lock held."""
+    d = bdir(b["id"]); gone = set()
+    ids = {t["id"] for t in takes}
+    for t in takes:
+        if t.get("file"): gone.add(os.path.join(d, t["file"]))
+        drop_file(d, t.get("file"))
+        j = next((j for j in S.state["jobs"] if j["id"] == t.get("job")), None)
+        if j and j["status"] in ("queued", "running"):
+            # a job also making "what's left" goes on if that is being kept
+            wants = {j["params"]["take"], (j["params"].get("left") or {}).get("take")} - {None}
+            if wants <= ids:
+                try: S.api_cancel(j["id"])
+                except HTTPException: pass
+    for j in S.state["jobs"]: j["outputs"] = [o for o in j["outputs"] if o.get("path") not in gone]
+    S.state["jobs"] = [j for j in S.state["jobs"] if j["outputs"] or not j.get("cleared")]; S.save()
+
+# ---------------------------------------------------------------- API
+def mount(app, server):
+    global S; S = server
+
+    @app.get("/api/boards")
+    def boards():
+        out = []
+        for n in (os.listdir(root()) if os.path.isdir(root()) else []):
+            try: out.append(summary(read(n)))
+            except (HTTPException, ValueError): continue
+        return sorted(out, key=lambda b: b["updated"], reverse=True)
+
+    def add_sources(b, files):
+        d = bdir(b["id"]); saved = []
+        try:
+            for up in files:
+                f, (w, h) = save_upload(d, up, "photo")
+                n = " ".join(os.path.splitext(os.path.basename(up.filename or ""))[0].replace("_", " ").split())[:80]
+                saved.append({"id": new_id(), "name": n or "Photo", "file": f, "w": w, "h": h})
+        except Exception:
+            for s in saved: drop_file(d, s["file"])
+            raise
+        return saved
+
+    @app.post("/api/boards")
+    def board_new(files: list[UploadFile] = File(...), name: str = Form("")):
+        S.require(PERM)
+        b = {"id": new_id(), "name": "", "user": user(), "created": S.now(), "cover": None, "sources": [], "pieces": []}
+        d = bdir(b["id"]); os.makedirs(d)
+        try: b["sources"] = add_sources(b, files)
+        except Exception: shutil.rmtree(d, ignore_errors=True); raise
+        b["name"] = " ".join(name.split())[:80] or b["sources"][0]["name"]
+        with S.lock: write(b)
+        return view(b)
+
+    @app.get("/api/boards/{bid}")
+    def board_get(bid: str): return view(read(bid))
+
+    @app.post("/api/boards/{bid}")
+    def board_change(bid: str, r: BoardReq):
+        with S.lock:
+            b = mine(bid)
+            if r.name is not None and r.name.strip(): b["name"] = " ".join(r.name.split())[:80]
+            if r.cover is not None:
+                f = os.path.basename(r.cover); old = b.get("cover")
+                files = {s["file"] for s in b["sources"]} | {t["file"] for p in b["pieces"] for t in p["takes"] if t.get("file")}
+                if f and f not in files: raise HTTPException(400, "that picture isn't on this board")
+                b["cover"] = f or None
+                if old and old.startswith("cover_"): drop_file(bdir(bid), old)
+            write(b)
+        return view(b)
+
+    @app.post("/api/boards/{bid}/cover")
+    def board_cover(bid: str, file: UploadFile = File(...)):
+        with S.lock: mine(bid)
+        f, _ = save_upload(bdir(bid), file, "cover")
+        with S.lock:
+            b = mine(bid); old = b.get("cover"); b["cover"] = f; write(b)
+            if old and old.startswith("cover_"): drop_file(bdir(bid), old)
+        return view(b)
+
+    @app.post("/api/boards/{bid}/sources")
+    def board_sources(bid: str, files: list[UploadFile] = File(...)):
+        with S.lock: b = mine(bid)
+        new = add_sources(b, files)
+        with S.lock: b = mine(bid); b["sources"] += new; write(b)
+        return view(b)
+
+    @app.post("/api/boards/{bid}/rip")
+    def board_rip(bid: str, r: RipReq): return rip(bid, r)
+
+    @app.post("/api/boards/{bid}/items/{iid}")
+    def item_change(bid: str, iid: str, r: ItemReq):
+        with S.lock:
+            b = mine(bid); x = item(b, iid)
+            if r.name is not None and r.name.strip(): x["name"] = " ".join(r.name.split())[:80]
+            if r.pick is not None: picture(b, iid, r.pick); x["pick"] = r.pick
+            write(b)
+        return view(b)
+
+    @app.delete("/api/boards/{bid}")
+    def board_delete(bid: str):
+        with S.lock:
+            b = mine(bid); forget(b, [t for p in b["pieces"] for t in p["takes"]]); shutil.rmtree(bdir(bid))
+        S.log(f"board '{b['name']}' deleted by {user()}")
+        return {"ok": True}
+
+    @app.delete("/api/boards/{bid}/items/{iid}")
+    def item_delete(bid: str, iid: str):
+        """Deletes a photo or a piece, and every piece ripped out of it."""
+        with S.lock:
+            b = mine(bid); x = item(b, iid)
+            if x in b["sources"] and len(b["sources"]) == 1: raise HTTPException(400, "a board needs at least one photo: delete the board instead")
+            ids = {iid, *under(b, iid)}
+            forget(b, [t for p in b["pieces"] if p["id"] in ids for t in p["takes"]])
+            if x in b["sources"]: drop_file(bdir(bid), x["file"]); b["sources"].remove(x)
+            b["pieces"] = [p for p in b["pieces"] if p["id"] not in ids]; write(b)
+        return view(b)
+
+    @app.delete("/api/boards/{bid}/items/{iid}/takes/{tid}")
+    def take_delete(bid: str, iid: str, tid: str):
+        with S.lock:
+            b = mine(bid); p = item(b, iid); t = take_of(p, tid) if "takes" in p else None
+            if not t: raise HTTPException(404, "no such take")
+            used = [c["name"] for c in b["pieces"] if c["parent"] == iid and any(x.get("parent_take") == tid for x in c["takes"])]
+            if used: raise HTTPException(400, f"{', '.join(used)} came from this take: delete {'it' if len(used) == 1 else 'them'} first")
+            if len(p["takes"]) == 1: raise HTTPException(400, "this is the only take: delete the piece instead")
+            forget(b, [t]); p["takes"].remove(t)
+            if p.get("pick") == tid: p["pick"] = None
+            write(b)
+        return view(b)

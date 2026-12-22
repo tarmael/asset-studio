@@ -10,8 +10,12 @@ ARG GFX=gfx1151
 # ---- stable-diffusion.cpp with Vulkan (works well on Strix Halo and needs no ROCm)
 FROM debian:13 AS sd
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates libvulkan-dev glslc spirv-headers && rm -rf /var/lib/apt/lists/*
-RUN git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp /src
+# pinned so a rebuild gives the same sd-cli; to move it, change this in all three Dockerfiles and run scripts/smoke-test.py
+ARG SDCPP_REF=f5917dd27b6297f65683d1d8aaabf1990dc21e60
 WORKDIR /src
+RUN git init -q && git remote add origin https://github.com/leejet/stable-diffusion.cpp \
+ && git fetch -q --depth 1 origin "$SDCPP_REF" && git checkout -q FETCH_HEAD \
+ && git submodule update -q --init --recursive --depth 1
 RUN cmake -B build -DSD_VULKAN=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)"
 
 # ---- app

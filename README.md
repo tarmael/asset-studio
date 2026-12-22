@@ -10,6 +10,9 @@ A local web app with one GPU queue for game assets:
 - **Turnaround**: one prompt → front, side and back views of the same character → one view-set model
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
+- **Asset ripping** (its own tab): put photos on a board, outline things with a pencil and rip each into its own
+  picture (transparent and on white); rip pieces out of pieces, try again as a new take, optionally keep what's left,
+  and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
@@ -92,10 +95,11 @@ asset-studio/
   t2i/        text -> image
   hy3d/       image -> 3D model
   texture/    model -> textured model
+  boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   system/     queue state and caches
 ```
 
-Each stage has the same subfolders:
+Each stage (not `boards/`) has the same subfolders:
 
 - `input/`: drop files here and they join the queue. `t2i/input/` takes prompt `.txt` files (copy
   `config/TEMPLATE.txt`); `hy3d/input/` takes an image, or a view set named `name_front.png`, `name_back.png`

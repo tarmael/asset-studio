@@ -73,14 +73,16 @@ and seed.
 Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder` to
 `hunyuan3d-dit-v2-mv` and `steps` to 30. `default_single` / `default_views` set the starting ticks.
 
-## finish, turnaround, material
+## finish, turnaround, material, rip
 
 - `finish`: `faces` (reduce before texturing, default 20000, 0 = off), `height` (metres, null = keep),
   `roughness`, `roughness_variation`, `normal_size`, `normal_map`.
 - `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`.
 - `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
 
-All three are optional in `config.json`; missing keys use the built-in defaults.
+- `rip`: `model` (the image model Clean up starts with), `clean_prompt` and `left_prompt` (asset ripping's wording).
+
+All are optional in `config.json`; missing keys use the built-in defaults.
 
 ## m2t: texturing
 
