@@ -63,6 +63,24 @@ rip.cut(NS(image=at("photo.png"), outline=outline("edge.json", (False, box(-5, -
 rip.hole(NS(image=at("photo.png"), left=at("e_left.png"), init=at("i2.png"), mask=at("k2.png"), meta=at("m2.json")))
 rip.fill(NS(image=at("e_left.png"), meta=at("m2.json"), painted=at("painted.png"), out=at("w2.png"), original=at("photo.png")))
 f = px("w2.png"); check(f.shape[:2] == (H, W) and f[..., 3].min() == 255 and tuple(f[250, 350]) == (120, 120, 120, 255) and f[50, 50, 1] > 150, "a gap at the picture's edge fills too")
+# Focus: repaint only the outlined spot of a cut-out piece
+def focus(src, name, loop, **k):
+    o = outline(name + ".json", loop)
+    rip.spot(NS(image=at(src), outline=o, init=at("s.png"), mask=at("sm.png"), whole=at("sw.png"), meta=at("s.json")))
+    rip.patch(NS(image=at(src), outline=o, meta=at("s.json"), painted=at("painted.png"), out=at(name + ".png"), **{"shape": False, **k}))
+    return px(name + ".png")
+f = focus("a.png", "foc", (False, box(20, 20, 60, 60), w, h)); hard = np.zeros((h, w), bool); hard[19:62, 19:62] = True
+check(f[40, 40, 1] > 150 and (f[~hard] == a[~hard]).all(), "focus: the spot is repainted and nothing outside the outline changes")
+o = outline("same.json", (False, box(70, 70, 330, 230), W, H))
+rip.spot(NS(image=at("photo.png"), outline=o, init=at("s.png"), mask=at("sm.png"), whole=at("sw.png"), meta=at("s.json")))
+rip.patch(NS(image=at("photo.png"), outline=o, meta=at("s.json"), painted=at("s.png"), out=at("same.png"), shape=False))
+moved = np.abs(px("same.png") - np.asarray(photo.convert("RGBA")).astype(int)); inner = np.ones((H, W), bool)
+for x in (100, 200, 300): inner[:, x - 3:x + 3] = False
+for y in (100, 200): inner[y - 3:y + 3] = False
+check(moved[inner].max() <= 4, "focus: a crop that comes back unchanged lands exactly where it was")
+f = focus("a.png", "foe", (False, box(-5, -5, 40, h + 5), w, h))
+check((f[..., 3] == a[..., 3]).all() and f[h // 2, 12, 1] > 150, "focus over the edge keeps the object's shape")
+f = focus("photo.png", "fop", (False, box(0, 0, 60, 60), W, H)); check(f[..., 3].min() == 255 and f[20, 20, 1] > 150, "focus in a picture's corner")
 z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"))); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
 for bad in ([], [(True, box(0, 0, 9, 9), W, H)]):
     try: rip.cut(NS(image=at("photo.png"), outline=outline("bad.json", *bad), out=at("x.png"), edge="line", left=None)); check(False, "empty outline refused")

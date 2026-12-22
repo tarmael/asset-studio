@@ -7,37 +7,41 @@ Everything lives in one `asset-studio/` folder:
 ```
 asset-studio/
   config/     config.json, TEMPLATE.txt, GUIDE.md (this file), IDEAS.md
-  t2i/        text -> image
-  hy3d/       image -> 3D model
-  texture/    model -> textured model
-  system/     the queue and caches (leave alone)
+  library/    finished files, in the same projects and folders as in the app: library/<project>/<folder>/
+              (Unsorted/ holds what isn't in a project)
+  inbox/      drop files here and they join the queue: images/, models/, textures/
+  boards/     asset ripping: one folder per board, with its photos, pieces and board.json
+  jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
+              (kinds: images, models, textures, materials, audio, rips)
+  system/     the queue, the list of folders, and caches (leave alone)
 ```
 
-Each stage folder has the same five subfolders:
+Each kind of work has the same name in `inbox/` and `jobs/`:
 
 | Folder | What's in it |
 |---|---|
-| `input/` | Drop files here and they join the queue (see below) |
-| `processing/<project>/` | A queued or running project: its inputs, logs and work files |
-| `done/<project>/` | The same folder once it finished: inputs, every log, every file it made |
-| `failed/<project>/` | Same, for projects that failed or were cancelled, with `error.txt` saying why |
-| `output/` | Just the finished images and models, copied here so they're easy to grab |
+| `jobs/<kind>/processing/<job>/` | A queued or running job: its inputs, logs and work files |
+| `jobs/<kind>/done/<job>/` | The same folder once it finished: inputs, every log, every file it made |
+| `jobs/<kind>/failed/<job>/` | Same, for jobs that failed or were cancelled, with `error.txt` saying why |
+| `library/<project>/<folder>/` | Just the finished files, copied here so they're easy to grab |
 
-What each `input/` folder takes:
-- `t2i/input/`: a prompt `.txt` file (copy `config/TEMPLATE.txt`).
-- `hy3d/input/`: one image, or a view set named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`).
-- `texture/input/`: `name.glb` with `name_front.png` (+ optional `_back`, `_left`, `_right`). Uses the methods ticked
-  under "Models from the input folders get textured with" in the web UI, or Project if none are ticked.
+What the inbox takes (results go to Unsorted; move them to a project in the app):
+- `inbox/images/`: a prompt `.txt` file (copy `config/TEMPLATE.txt`).
+- `inbox/models/`: one image, or a view set named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`).
+- `inbox/textures/`: `name.glb` with `name_front.png` (+ optional `_back`, `_left`, `_right`). Uses the methods ticked
+  under Jobs in the web UI, or Project if none are ticked.
+
+Rename, move and delete library files in the app rather than on disk: it keeps track of each one.
 
 ## Using the text-to-image queue
 
-1. Copy `config/TEMPLATE.txt` into `t2i/input/` and give it a name, for example `kobold-scout.txt`.
+1. Copy `config/TEMPLATE.txt` into `inbox/images/` and give it a name, for example `kobold-scout.txt`.
 2. Edit the settings above the `---` line and the prompt below it.
-3. While it runs, everything is in `t2i/processing/kobold-scout/`. When it finishes, that folder moves to
-   `t2i/done/kobold-scout/` (your prompt file, one `.log` per image starting with the full `sd-cli` command,
-   the images and their settings), and the images are copied to `t2i/output/`:
+3. While it runs, everything is in `jobs/images/processing/kobold-scout/`. When it finishes, that folder moves to
+   `jobs/images/done/kobold-scout/` (your prompt file, one `.log` per image starting with the full `sd-cli` command,
+   the images and their settings), and the images are copied to `library/Unsorted/`:
    `kobold-scout_klein_<seed>.png`, `kobold-scout_qwen_<seed>.png`.
-4. A prompt file that can't be read goes to `t2i/failed/<name>/` with an `error.txt` beside it.
+4. A prompt file that can't be read goes to `jobs/images/failed/<name>/` with an `error.txt` beside it.
 
 Prompts run oldest first, one at a time. Within a prompt, each model runs in turn.
 `config/config.json` is re-read before every job, so changes apply without restarting the app. It has three
@@ -67,7 +71,7 @@ The seed is in every filename. To refine an image you like, put `seed: <that num
 
 ## Game-ready models
 
-Every model gets finished before it's copied to `output/` (the `finish` section of `config.json`):
+Every model gets finished before it's copied to the library (the `finish` section of `config.json`):
 
 - **Fewer faces.** Shapes are reduced to `faces` (default 20,000) before texturing. The full-detail
   mesh stays in the project folder as `<name>_high.glb`.
@@ -78,8 +82,8 @@ Every model gets finished before it's copied to `output/` (the `finish` section 
   every model to a real size, or set it per job.
 - Per job: the **Faces** and **Height (m)** boxes in the web UI, or `faces3d:` and `height3d:` in a
   prompt file. Faces 0 keeps every face (and skips the normal map).
-- `done/<project>/` keeps the unfinished working files (used by Texture/Repaint); `done/<project>/final/`
-  and `output/` have the finished ones.
+- `done/<job>/` keeps the unfinished working files (used by Texture/Repaint); `done/<job>/final/`
+  and the library have the finished ones.
 
 ## Turnaround: one prompt to a model that's right on every side
 
@@ -92,13 +96,13 @@ model it draws:
 
 then builds one model from all three with the view-set 3D model, textured with Project unless you
 pick other methods. Side and back views from an image model don't always match the front perfectly,
-so check the three images in `t2i/done/<project>/` if the model looks odd. The wording used for each
+so check the three images in `jobs/images/done/<job>/` if the model looks odd. The wording used for each
 view is in the `turnaround` section of `config.json`.
 
 ## Materials: seamless textures for buildings and scenery
 
 The **Material** tab (or `material: yes` in a prompt file) makes a tiling texture set in
-`material/done/<project>/` and `material/output/`:
+`jobs/materials/done/<job>/` and the library:
 
 | File | What it is |
 |---|---|

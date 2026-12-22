@@ -61,8 +61,8 @@ curl -s localhost:29995/api/state | python3 -m json.tool | head -40   # gpu.fami
 `python3 scripts/smoke-test.py` does the steps below in one go and waits for the queue; still read its output.
 
 Then run one job of each kind and **read each log**, not just the status:
-1. Text → image with `klein`: an image in `asset-studio/t2i/output/` in about 1 minute (longer on first load).
-2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `asset-studio/hy3d/output/`.
+1. Text → image with `klein`: an image in `asset-studio/library/Unsorted/` in about 1 minute (longer on first load).
+2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `asset-studio/library/Unsorted/`.
 3. Texture it with `project` and `hunyuan`: two more `.glb` files.
 
 In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of memory, lower

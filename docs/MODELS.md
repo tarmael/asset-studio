@@ -80,7 +80,8 @@ Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder`
 - `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`.
 - `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
 
-- `rip`: `model` (the image model Clean up starts with), `clean_prompt` and `left_prompt` (asset ripping's wording).
+- `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `left_prompt`, `redraw_prompt`,
+  `regenerate_prompt`, `focus_prompt`.
 
 All are optional in `config.json`; missing keys use the built-in defaults.
 
@@ -98,7 +99,7 @@ painting, default 40000), `size` (texture size, default 2048).
 A new image model can texture models with no code: add a `t2i` profile for it, then an `m2t` profile
 with `"method": "repaint", "t2i": "<its name>"`.
 
-`default_folder` lists the methods applied to images dropped in the 3D input folder.
+`default_folder` lists the methods applied to images dropped in `inbox/models/`.
 
 ## Prompt files and the UI use the same names
 

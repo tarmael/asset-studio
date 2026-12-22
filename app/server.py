@@ -1,6 +1,6 @@
 """Asset Studio: one GPU queue for text-to-image (stable-diffusion.cpp) and image-to-3D (Hunyuan3D).
 
-Jobs come from the web UI or from the watched input folders and run one at a time, top of the
+Jobs come from the web UI or from the inbox folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
 import json, os, random, re, secrets, shutil, signal, subprocess, threading, time, urllib.parse, uuid
@@ -15,15 +15,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))     # this folder: the studio'
 here = lambda *p: os.path.join(HERE, *p)
 
 DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-studio/system)
-ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, t2i/, hy3d/, texture/
+ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, inbox/, library/, boards/, jobs/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
-STAGE = {"t2i": "t2i", "3d": "hy3d", "3dmv": "hy3d", "texture": "texture", "material": "material", "audio": "audio", "rip": "rip"}   # job kind -> stage folder
-SUBS = ("input", "processing", "done", "failed", "output")
-def sdir(kind_or_stage, sub): return os.path.join(ROOT, STAGE.get(kind_or_stage, kind_or_stage), sub)
-T2I_IN, T2I_OUT = sdir("t2i", "input"), sdir("t2i", "output")
-HY_IN, HY_OUT = sdir("hy3d", "input"), sdir("hy3d", "output")
-TEX_IN, TEX_OUT = sdir("texture", "input"), sdir("texture", "output")
+# On disk every kind of work has one name: inbox/<kind>/ is watched for files, jobs/<kind>/<state>/<job>/ holds a job's
+# working files, and finished files go to library/<project>/<folder>/ (library.py)
+STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips"}
+SUBS = ("processing", "done", "failed")
+def sdir(kind, sub): return os.path.join(ROOT, "jobs", STAGE[kind], sub)
+def inbox(kind): return os.path.join(ROOT, "inbox", STAGE[kind])
+T2I_IN, HY_IN, TEX_IN = inbox("t2i"), inbox("3d"), inbox("texture")
 GPU = os.environ.get("GPU_SYSFS", "/gpu")
 SETTLE = int(os.environ.get("SETTLE_SECONDS", "30"))   # a view set must be untouched this long
 POLL = int(os.environ.get("POLL", "10"))
@@ -34,7 +35,8 @@ T2I_KEYS = {"turnaround", "material", "to3d", "shape3d", "texture", "texture_not
 lock = threading.RLock()
 wake = threading.Event()
 state = {"jobs": [], "fan": {"percent": int(os.environ.get("FAN_PERCENT", "85")), "auto_when_idle": True},
-         "folder_texture": []}   # texture methods applied to 3D jobs that come from the input folder
+         "folders": [],          # projects and folders (library.py)
+         "folder_texture": []}   # texture methods applied to 3D jobs that come from the inbox
 current = {"proc": None, "job": None}
 
 def now(): return datetime.now().isoformat(timespec="seconds")
@@ -104,14 +106,17 @@ def new_project(kind, base):
         d = os.path.join(sdir(kind, "processing"), name); os.makedirs(d)
     return name, d
 
-def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None, parent=None, folder=None):
-    """`folder` is the project's processing folder (made by new_project); inputs should already be in it."""
+def add_job(kind, name, params, inputs=None, source="ui", front=False, after=None, parent=None, folder=None, place=""):
+    """`folder` is the job's own processing folder (made by new_project); inputs should already be in it.
+    `place` is the library folder its results go to (None = Unsorted; not given = the same as the parent job's)."""
     if folder is None: name, folder = new_project(kind, name)
     j = {"id": uuid.uuid4().hex[:10], "kind": kind, "name": name, "params": params, "inputs": inputs or {},
          "status": "queued", "source": source, "created": now(), "outputs": [], "stage": None, "error": None,
          "log": [], "dir": folder}
     if parent: j["parent"] = parent
     with lock:
+        if place == "": place = next((x.get("folder") for x in state["jobs"] if x["id"] in (parent, after)), None)
+        if place: j["folder"] = place
         owner = auth.current.get()
         if not owner:   # follow-up jobs made by the worker belong to whoever queued the first one
             src = next((x for x in state["jobs"] if x["id"] in (parent, after)), None)
@@ -144,17 +149,14 @@ def safe_name(s, fallback="job"):
     return s or fallback
 
 def unique_name(base, kind, ext=""):
-    """A project name not used yet in this stage (processing, done, failed, output or the queue)."""
+    """A job name not used yet for this kind of work (processing, done, failed or the queue)."""
     taken = set()
     for sub in ("processing", "done", "failed"):
         d = sdir(kind, sub)
         if os.path.isdir(d): taken.update(os.listdir(d))
-    od = sdir(kind, "output")
-    outs = os.listdir(od) if os.path.isdir(od) else []
-    st = STAGE.get(kind, kind)
-    taken.update(j["name"] for j in state["jobs"] if STAGE.get(j["kind"]) == st)
+    taken.update(j["name"] for j in state["jobs"] if STAGE.get(j["kind"]) == STAGE[kind])
     n, i = base, 2
-    while n in taken or any(f.startswith(n + ".") or f.startswith(n + "_") for f in outs):
+    while n in taken:
         n, i = f"{base}-{i}", i + 1
     return n
 
@@ -713,7 +715,7 @@ def run_texture_job(job):
 
 def finish_models(job):
     """Game-ready copies of every model the job made, in <project>/final/: normal + roughness maps
-    baked for textured models, origin at the feet, optional scale. output/ gets these copies."""
+    baked for textured models, origin at the feet, optional scale. The library gets these copies."""
     if job.get("cancel"): return
     fc = {**finish_cfg(), **job_tune(job, "finish")}; p = job["params"]
     height = p["height"] if "height" in p else fc.get("height")
@@ -751,24 +753,23 @@ def move_project(job, sub):
     dst, i = os.path.join(dst_root, job["name"]), 2
     while os.path.exists(dst): dst, i = os.path.join(dst_root, f"{job['name']}-{i}"), i + 1
     transfer(src, dst, "move", f"project folder → {sub}/")
-    with lock: _repath(job, src, dst)
+    with lock:
+        for j in state["jobs"]:                  # (a duplicate in the library shares the folder of the job it came from)
+            if j is job or j.get("dir") == src: _repath(j, src, dst)
 
 def finish_project(job, status, err):
-    """done -> done/<project>/ and copy the finished images/models to output/;
-    failed or cancelled -> failed/<project>/ with error.txt (finished files still copied to output/)."""
+    """done -> done/<job>/ and copy the finished files to the job's folder in the library;
+    failed or cancelled -> failed/<job>/ with error.txt (files it did finish still go to the library)."""
     move_project(job, "done" if status == "done" else "failed")
     if status != "done":
         open(os.path.join(job["dir"], "error.txt"), "w").write(f"{status}: {err or 'cancelled'}\n")
     if job["kind"] == "rip": return save()      # its pictures are already on their board (boards.py)
-    out_root = sdir(job["kind"], "output"); os.makedirs(out_root, exist_ok=True)
     with lock:
         for o in job["outputs"]:
             if not os.path.isfile(o["path"]): continue
             src = o["final"] if o.get("final") and os.path.isfile(o["final"]) else o["path"]
-            base, ext = os.path.splitext(os.path.basename(o["path"]))
-            dst, i = os.path.join(out_root, base + ext), 2
-            while os.path.exists(dst): dst, i = os.path.join(out_root, f"{base}-{i}{ext}"), i + 1
-            transfer(src, dst, "copy2", "finished file → output folder", d=job["dir"])
+            dst = library.free(library.home(job, o), os.path.basename(o["path"]))
+            transfer(src, dst, "copy2", "finished file → library", d=job["dir"])
             o["work"], o["path"] = o["path"], dst
         save()
 
@@ -782,7 +783,7 @@ def plan_steps(job):
             n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
-        if k == "rip": return 3 if p.get("left") else 2
+        if k == "rip": return 3 if p.get("left") else 2          # (Focus: repaint, join)
         if k == "audio": return max(1, int(p.get("count") or 1))
         t = len(p.get("texture") or [])
         if k == "texture": return 2 * t or 1                  # each method, then finishing each result
@@ -903,7 +904,7 @@ def run_logged(job, cmd, logfile, extra_env=None):
     journal(job.get("dir"), "MODEL RUN END", [f"log:       {logfile}"] + res)
     return rc
 
-scanning = threading.Lock()              # held while the watcher takes files out of the input folders
+scanning = threading.Lock()              # held while the watcher takes files out of the inbox
 inflight = {"n": 0}                      # requests that change something (uploads...), counted by AuthMiddleware
 
 def restart_for_update():
@@ -972,7 +973,7 @@ def take(paths, d):
     """Move input files out of the watched folder into the project's processing folder."""
     moved = {}
     for key, p in paths.items():
-        moved[key] = transfer(p, os.path.join(d, os.path.basename(p)), "move", f"{key}: picked up from the watched input folder")
+        moved[key] = transfer(p, os.path.join(d, os.path.basename(p)), "move", f"{key}: picked up from the inbox")
     return moved
 
 def scan_t2i():
@@ -991,7 +992,7 @@ def scan_t2i():
             log(f"rejected {f}: {e}"); continue
         kind = "material" if params.pop("material", False) else "t2i"
         name, d = new_project(kind, base)
-        transfer(f, os.path.join(d, os.path.basename(f)), "move", "prompt file picked up from the watched input folder")
+        transfer(f, os.path.join(d, os.path.basename(f)), "move", "prompt file picked up from the inbox")
         add_job(kind, name, params, source="folder", folder=d)
 
 def view_of(fname):
@@ -1023,7 +1024,7 @@ def scan_hy3d():
             add_job("3d", name, folder_params(), take({"image": p}, d), source="folder", folder=d)
 
 def scan_texture():
-    """texture/input: <name>.glb plus <name>_front.png (and optional _back/_left/_right). Waits for the
+    """inbox/textures: <name>.glb plus <name>_front.png (and optional _back/_left/_right). Waits for the
     front image; a model still without one after 10 minutes goes to failed/ with a note."""
     files = [f for f in os.listdir(TEX_IN) if os.path.isfile(os.path.join(TEX_IN, f))]
     for g in sorted((f for f in files if f.lower().endswith(".glb")), key=lambda f: os.path.getmtime(os.path.join(TEX_IN, f))):
@@ -1172,6 +1173,7 @@ class T2IReq(BaseModel):
     faces3d: str = ""
     height3d: str = ""
     tune: dict = {}                             # see tuning.py; GET /api/tuning lists what can be set
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class MaterialReq(BaseModel):
     prompt: str
@@ -1183,6 +1185,7 @@ class MaterialReq(BaseModel):
     normal_strength: float | None = None
     front: bool = False
     tune: dict = {}
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class AudioReq(BaseModel):
     profile: str
@@ -1196,6 +1199,7 @@ class AudioReq(BaseModel):
     steps: int | None = None
     front: bool = False
     tune: dict = {}
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class DeleteReq(BaseModel):
     path: str
@@ -1217,6 +1221,7 @@ class Send3D(BaseModel):
     faces: str = ""
     height: str = ""
     tune: dict = {}
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class TexReq(BaseModel):
     path: str
@@ -1225,6 +1230,7 @@ class TexReq(BaseModel):
     front: bool = False
     height: str | None = None
     tune: dict = {}
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class AreaReq(BaseModel):
     path: str                                   # the textured model the brush was used on (as shown)
@@ -1236,6 +1242,7 @@ class AreaReq(BaseModel):
     angles: int = 0                             # most camera angles to paint (0 = 3 for an area, 6 for the whole model)
     tune: dict = {}                             # m2t settings of the method: steps, cfg, sampler, seed
     picks: list[list] = []                      # [view, x, y, radius]: a spot in a preview view (agents), added to points
+    folder: str = ""                            # the library folder for the results (GET /api/folders)
 
 class FolderTex(BaseModel):
     texture: list[str]
@@ -1270,8 +1277,11 @@ def inside(path, roots):
     rp = os.path.realpath(path)
     return any(rp == r or rp.startswith(r + "/") for r in map(os.path.realpath, roots))
 
+def script(name): return FileResponse(here("static", name), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 @app.get("/boards.js")
-def boards_js(): return FileResponse(here("static", "boards.js"), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+def boards_js(): return script("boards.js")
+@app.get("/folders.js")
+def folders_js(): return script("folders.js")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -1482,7 +1492,7 @@ def api_state():
                       "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
-        return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
+        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
@@ -1491,6 +1501,7 @@ def api_state():
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    place = library.check(r.folder)
     shapes = [x for x in r.shape if x in shape_profiles("views")] if r.turnaround else r.shape    # a turnaround builds from a view set
     if r.then3d or r.texture or r.shape or r.turnaround:
         tex = r.texture or (turnaround_cfg().get("texture", []) if r.turnaround else [])
@@ -1513,11 +1524,12 @@ def api_t2i(r: T2IReq):
     base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
     name, d = new_project("t2i", base)
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
-    return add_job("t2i", name, params, front=r.front, folder=d)
+    return add_job("t2i", name, params, front=r.front, folder=d, place=place)
 
 @app.post("/api/audio")
 def api_audio(r: AudioReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    place = library.check(r.folder)
     if r.profile not in audio_profiles(): raise HTTPException(400, f"unknown audio profile: {r.profile}")
     need_gen(audio=[r.profile]); r.front = r.front and auth.can("queue")
     params = {"profile": r.profile, "prompt": r.prompt.strip(), "seed": r.seed, "count": max(1, min(8, r.count))}
@@ -1526,11 +1538,12 @@ def api_audio(r: AudioReq):
     params.update(tune_params(r.tune, "audio"))
     name, d = new_project("audio", safe_name(r.name or " ".join(r.prompt.split()[:5]), "audio"))
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + ("\n\n" + r.lyrics.strip() if r.lyrics.strip() else "") + "\n")
-    return add_job("audio", name, params, front=r.front, folder=d)
+    return add_job("audio", name, params, front=r.front, folder=d, place=place)
 
 @app.post("/api/material")
 def api_material(r: MaterialReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    place = library.check(r.folder)
     need_gen(t2i=r.models or [material_cfg()["model"]], material=True); r.front = r.front and auth.can("queue")
     params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "seed": r.seed}
     for k in ("width", "height", "normal_strength"):
@@ -1538,16 +1551,17 @@ def api_material(r: MaterialReq):
     params.update(tune_params(r.tune, "t2i", "material"))
     name, d = new_project("material", safe_name(r.name or " ".join(r.prompt.split()[:4]), "material"))
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
-    return add_job("material", name, params, front=r.front, folder=d)
+    return add_job("material", name, params, front=r.front, folder=d, place=place)
 
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
                  steps: str = Form(""), front: str = Form(""), texture: str = Form(""), tex_prompt: str = Form(""),
                  shape: str = Form(""), seed: str = Form(""), faces: str = Form(""), height: str = Form(""),
-                 tune: str = Form("")):
+                 tune: str = Form(""), folder: str = Form("")):
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
+    place = library.check(folder)
     multi = len(files) > 1 or bool(vlist and vlist[0])
     need_gen(i2m=default_shapes([x.strip() for x in shape.split(",") if x.strip()], "views" if multi else "single"),
              m2t=[x.strip() for x in texture.split(",") if x.strip()])
@@ -1581,7 +1595,7 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         except ValueError as e: reject(str(e))
         params["shape"] = shapes
     if single:
-        return add_job("3d", pname, params, {"image": saved[0][1]}, front=front == "1", folder=d)
+        return add_job("3d", pname, params, {"image": saved[0][1]}, front=front == "1", folder=d, place=place)
     inputs = {}
     for v, p, fn in saved:
         if v not in VIEWS: reject(f"{fn}: can't tell which view this is")
@@ -1589,28 +1603,34 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         inputs[v] = p
     if "front" not in inputs or "back" not in inputs:
         reject("a view set needs at least a front and a back image")
-    return add_job("3dmv", pname, params, inputs, front=front == "1", folder=d)
+    return add_job("3dmv", pname, params, inputs, front=front == "1", folder=d, place=place)
 
-def image_to_3d(path, params, front=False, source="ui", after=None, parent=None):
+def image_to_3d(path, params, front=False, source="ui", after=None, parent=None, place=""):
     name, d = new_project("3d", os.path.splitext(os.path.basename(path))[0])
     p = transfer(path, d, why="image sent on to image → 3D")
     return add_job("3d", name, params, {"image": p}, source=source, front=front, after=after,
-                   parent=parent or after or job_that_made(path), folder=d)
+                   parent=parent or after or job_that_made(path), folder=d, place=place)
 
 @app.post("/api/send3d")
 def api_send3d(r: Send3D):
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
+    place = library.where(r.folder, r.path)
     need_gen(i2m=default_shapes(r.shape, "single"), m2t=r.texture); r.front = r.front and auth.can("queue")
     params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt) | finish_params(r.faces, r.height) \
         | tune_params(r.tune, *AFTER_IMAGE)
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
         except ValueError as e: raise HTTPException(400, str(e))
-    j = image_to_3d(r.path, params, front=r.front)
+    j = image_to_3d(r.path, params, front=r.front, place=place)
     ref = boards.ref_of(r.path)              # from an asset ripping board: its page lists the models made from it
     if ref:
         with lock: j["board"] = ref; save()
     return j
+
+def bare_mesh(j, o):
+    """The untextured model that a job's textured output `o` was painted on."""
+    return j["params"].get("mesh") or next((x.get("work") or x["path"] for x in j["outputs"]
+                                            if x.get("type") == "model" and not x.get("method")), None)
 
 @app.post("/api/texture")
 def api_texture(r: TexReq):
@@ -1618,6 +1638,7 @@ def api_texture(r: TexReq):
     model is repainted from its untextured base mesh, so textures never stack; the result is a new
     file next to the old one."""
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    place = library.where(r.folder, r.path)
     need_gen(m2t=r.texture); r.front = r.front and auth.can("queue")
     params = tex_params(r.texture, r.tex_prompt)
     if not params: raise HTTPException(400, "pick at least one texture method")
@@ -1631,8 +1652,7 @@ def api_texture(r: TexReq):
     entry = next(o for o in src["outputs"] if hit(o))
     mesh = entry.get("work") or entry["path"]     # the unfinished working copy (finishing moves and scales it)
     if entry.get("method"):                      # textured: go back to the bare mesh it was made from
-        mesh = src["params"].get("mesh") or next((o.get("work") or o["path"] for o in src["outputs"]
-                                                  if o.get("type") == "model" and not o.get("method")), None)
+        mesh = bare_mesh(src, entry)
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
     name, d = new_project("texture", os.path.splitext(os.path.basename(mesh))[0])
     params["mesh"] = transfer(mesh, os.path.join(d, name + ".glb"), why=f"untextured model from job {src['id']}")
@@ -1641,13 +1661,14 @@ def api_texture(r: TexReq):
     if r.height is not None: params.update(finish_params("", r.height))
     elif "height" in src["params"]: params["height"] = src["params"]["height"]
     refs = {v: transfer(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}"), why=f"{v} reference image from job {src['id']}") for v, f in refs.items()}
-    return add_job("texture", name, params, refs, front=r.front, parent=src["id"], folder=d)
+    return add_job("texture", name, params, refs, front=r.front, parent=src["id"], folder=d, place=place)
 
 @app.post("/api/repaint-area")
 def api_repaint_area(r: AreaReq):
     """Repaint the brushed part of a textured model (or refine all of it) with a repaint profile, guided by
     the reference images of the job that made it. Starts from this texture: the result is a new file."""
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated model")
+    place = library.where(r.folder, r.path)
     m2t = config()["m2t"]["profiles"]
     methods = [k for k, v in m2t.items() if v.get("method") == "repaint"]
     method = r.method or next((m for m in methods if auth.can(f"gen.3d.m2t.{m}")), methods[0] if methods else "")
@@ -1680,7 +1701,7 @@ def api_repaint_area(r: AreaReq):
     if high and os.path.exists(high): transfer(high, os.path.join(d, name + "_high.glb"), why="full-detail model (for the normal map)")
     if "height" in src["params"]: params["height"] = src["params"]["height"]
     refs = {v: transfer(f, os.path.join(d, f"{name}_{v}{os.path.splitext(f)[1]}"), why=f"{v} reference image from job {src['id']}") for v, f in refs.items()}
-    return add_job("texture", name, params, refs, parent=src["id"], folder=d)
+    return add_job("texture", name, params, refs, parent=src["id"], folder=d, place=place)
 
 @app.post("/api/repaint-area/preview")
 def api_repaint_area_preview(r: AreaReq):
@@ -1812,7 +1833,7 @@ def api_retry(jid: str):
         if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
         if j["status"] in ("failed", "cancelled"):
             if j.get("dir") and os.path.isdir(j["dir"]) and "/processing/" not in j["dir"]:
-                for o in j["outputs"]:          # copies already in output/ from the failed run
+                for o in j["outputs"]:          # copies already in the library from the failed run
                     if o.get("work") and os.path.isfile(o["path"]): os.remove(o["path"])
                 move_project(j, "processing")
                 try: os.remove(os.path.join(j["dir"], "error.txt"))
@@ -1834,12 +1855,13 @@ def api_remove(jid: str):
 
 @app.post("/api/delete-output")
 def api_delete_output(r: DeleteReq):
-    """Delete one finished file from a stage's output/ folder and drop it from its job's results.
-    The project's working copy in done/ is kept."""
-    outs = [sdir(st, "output") for st in set(STAGE.values())]
-    if not inside(r.path, outs) or not os.path.isfile(r.path): raise HTTPException(400, "not a file in an output folder")
+    """Delete one finished file from the library and drop it from its job's results, in every folder it is shared with.
+    The job's working copy in jobs/<kind>/done/ is kept."""
     with lock:
         owner = next((j for j in state["jobs"] if any(o.get("path") == r.path for o in j["outputs"])), None)
+    known = owner and owner["kind"] != "rip" or owner and owner.get("copy")
+    if not readable(r.path) or not os.path.isfile(r.path) or not (known or inside(r.path, [library.root()])): raise HTTPException(400, "not a file in the library")
+    if owner and owner["status"] in ("queued", "running"): raise HTTPException(400, "its job is still running")
     if not (auth.can("queue") or (owner and may_touch(owner))): raise HTTPException(403, "not your file (needs Queue manager)")
     os.remove(r.path)
     with lock:
@@ -2080,9 +2102,9 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
                and (not us or j.get("user") in us) and not j.get("cleared")]
     return out[-max(1, min(limit, 1000)):]
 
-# ---------------------------------------------------------------- asset ripping (boards.py)
-import sys, boards
-boards.mount(app, sys.modules[__name__])
+# ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
+import sys, boards, library
+boards.mount(app, sys.modules[__name__]); library.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():
@@ -2128,8 +2150,9 @@ if __name__ == "__main__":
     updater.boot(log)                    # may hand over to an installed update and not come back
     import uvicorn
     auth.store()
-    for st in ("t2i", "hy3d", "texture", "material", "audio", "rip"):
-        for sub in SUBS: os.makedirs(sdir(st, sub), exist_ok=True)
+    for kind in STAGE:
+        for sub in SUBS: os.makedirs(sdir(kind, sub), exist_ok=True)
+    for d in (T2I_IN, HY_IN, TEX_IN, library.disk(None), boards.root()): os.makedirs(d, exist_ok=True)
     load(); save()
     try: config()
     except Exception as e: log(f"config problem: {e}")

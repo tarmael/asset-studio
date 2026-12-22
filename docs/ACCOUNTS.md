@@ -29,7 +29,8 @@ everything, including roles added in later versions.
 | Generation → 3D models → Asset ripping | make boards and rip pieces out of photos; Clean up also needs its image model |
 | Generation → Audio | each audio model by name, or all |
 
-Without Queue manager a user can still cancel, retry and remove **their own** jobs, delete their own files and change their own asset ripping boards.
+Without Queue manager a user can still cancel, retry and remove **their own** jobs, delete their own files and change their own asset ripping boards and folders. Everyone signed in can see every project, make their own, and send
+their jobs to any folder.
 Everyone signed in can see the whole queue and every output. Jobs record who queued them; pipeline follow-ups
 belong to whoever queued the first job; jobs from the drop folders belong to no one.
 
@@ -74,6 +75,8 @@ Useful endpoints for scripts and agents (the full list is at `/docs`, machine-re
 | `GET /api/jobs/{id}` | one job |
 | `GET /api/jobs/{id}/wait?timeout=120` | returns when the job finishes (or after the timeout): no polling loop |
 | `POST /api/t2i`, `/api/3d`, `/api/texture`, `/api/audio`, `/api/material` | queue work |
+| `GET`/`POST /api/folders`, `POST /api/assets/place` | projects and folders; move, share or duplicate assets (`app/library.py`). The endpoints that queue work take a `folder` id; without one, results go to Unsorted or to the folder of the asset they are made from |
+| `POST /api/boards/{id}/items/{piece}/remake` | redraw, regenerate or focus: a new take of a ripped piece |
 | `GET /api/boards`, `GET`/`POST /api/boards/{id}`, `POST /api/boards/{id}/rip` | asset ripping boards (`app/boards.py`) |
 | `GET /file?path=...` | download an output |
 | `GET /api/health` | no sign-in needed (for health checks) |
@@ -129,5 +132,5 @@ studio only the models they should use. It is not meant for exposing the studio 
 
 - It's plain HTTP: on a shared network a password can be sniffed. For anything beyond a home LAN, put it
   behind a reverse proxy with HTTPS (Caddy does this in two lines), or reach it over Tailscale/WireGuard.
-- The drop folders (`asset-studio/*/input`) bypass accounts: anyone who can write there can queue jobs.
+- The drop folders (`asset-studio/inbox/`) bypass accounts: anyone who can write there can queue jobs.
 - Anyone with shell access to the host can reset passwords (by design: that's the recovery path).

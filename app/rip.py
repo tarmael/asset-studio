@@ -8,6 +8,10 @@
   ref   IMAGE OUTLINE.json OUT.png        the outlined part on white, sized for an image model to redraw
   key   DRAWN.png OUT.png                 a redrawn picture (plain background) -> transparent
   hole  IMAGE LEFT.png INIT.png MASK.png META.json     a square crop round the gap in LEFT, to be painted in
+  spot  IMAGE OUTLINE.json INIT.png MASK.png WHOLE.png META.json    a square crop round the outlined part, to be
+        repainted, and the whole picture on white as a reference
+  patch IMAGE OUTLINE.json META.json PAINTED.png OUT.png [--shape]    puts the repainted part back, changing nothing
+        outside the outline. --shape: the object's outer edge may change there too
   fill  LEFT.png META.json PAINTED.png OUT.png --original IMAGE    puts the painted crop back, changing only the gap
 
 Every result X.png also gets X_white.png, the same on a white background. OUTLINE.json is
@@ -119,27 +123,64 @@ def key(a):
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
     return {}
 
+K = 1024                    # side of a crop an image model repaints
+
+def window(img, area, least=0):
+    """A square round `area` (0..1 mask) with some of its surroundings: its box in the picture (it may stick out), then
+    the picture on white and the area in it, both K x K."""
+    import cv2
+    x0, y0, x1, y1 = bounds(area); W, H = img.size
+    side = max(least, int(max(x1 - x0, y1 - y0) * 1.7) + 32)
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    box = [int(v) for v in (cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)]
+    # beyond the picture's edge: white round a cut-out piece, the nearest pixels round a photo
+    pad = (max(0, -box[1]), max(0, box[3] - H), max(0, -box[0]), max(0, box[2] - W))
+    how = dict(borderType=cv2.BORDER_CONSTANT, value=(255, 255, 255)) if is_cut(img) else dict(borderType=cv2.BORDER_REPLICATE)
+    y, x = slice(max(0, box[1]), min(H, box[3])), slice(max(0, box[0]), min(W, box[2]))
+    view = cv2.copyMakeBorder(np.ascontiguousarray(np.asarray(on_white(img))[y, x]), *pad, **how)
+    g = cv2.copyMakeBorder((np.ascontiguousarray(area[y, x]) > 0.5).astype(np.uint8) * 255, *pad, cv2.BORDER_CONSTANT, value=0)
+    return box, cv2.resize(view, (K, K), interpolation=cv2.INTER_AREA if side > K else cv2.INTER_CUBIC), \
+        cv2.dilate(cv2.resize(g, (K, K), interpolation=cv2.INTER_NEAREST), np.ones((9, 9), np.uint8))
+
+def spot(a):
+    img = load(a.image); area = outline_mask(img.size, loops_of(a.outline))
+    if (area > 0.5).sum() < 16: sys.exit("there is nothing inside the outline")
+    box, view, g = window(img, area, min(256, max(img.size)))
+    Image.fromarray(view).save(a.init); Image.fromarray(g).save(a.mask)
+    whole = on_white(img); whole.thumbnail((K, K), Image.LANCZOS); whole.save(a.whole)
+    json.dump({"box": box}, open(a.meta, "w"))
+    return {"width": K, "height": K}
+
+def patch(a):
+    img = load(a.image); W, H = img.size; box = json.load(open(a.meta))["box"]; side = box[2] - box[0]; note = ""
+    area = Image.fromarray((outline_mask(img.size, loops_of(a.outline)) * 255).astype(np.uint8))
+    # soft towards the inside, so the join doesn't show and nothing outside the outline changes
+    r = min(12.0, max(1.0, side / 80)); hard = np.asarray(area, np.float32) / 255
+    soft = np.clip(np.asarray(area.filter(ImageFilter.GaussianBlur(r)), np.float32) / 255 * 2 - 1, 0, 1) * (hard > 0.5)
+    page = Image.new("RGB", img.size, (255, 255, 255))
+    page.paste(Image.open(a.painted).convert("RGB").resize((side, side), Image.LANCZOS), (box[0], box[1]))
+    own = np.asarray(img, np.float32); alpha = own[..., 3] / 255; new = np.asarray(page, np.float32); m = soft[..., None]
+    white = np.asarray(on_white(img), np.float32) * (1 - m) + new * m
+    if a.shape and is_cut(img):
+        x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(W, box[2]), min(H, box[3]); found = np.zeros_like(alpha)
+        found[y0:y1, x0:x1] = subject(Image.fromarray(white[y0:y1, x0:x1].astype(np.uint8)))
+        if (found * soft).sum() < 0.05 * (alpha * soft).sum(): note = "No clear edge found in the repainted part, so the old edge was kept."
+        else: alpha = alpha * (1 - soft) + found * soft
+    # where the new colours sit on a half transparent edge, take the white they were painted on out again
+    a_ = np.clip(alpha, 0.1, 1)[..., None]; clear = np.clip((new - 255 * (1 - a_)) / a_, 0, 255)
+    rgb = np.where(own[..., 3:] > 0, own[..., :3], clear) * (1 - m) + clear * m
+    save(with_alpha(Image.fromarray(np.dstack([rgb, own[..., 3:]]).astype(np.uint8), "RGBA"), alpha), a.out)
+    return {"note": note}
+
 def hole(a):
     """The gap = where LEFT lost something IMAGE had. INIT has it filled with the colours around it."""
     import cv2
     img, left = load(a.image), load(a.left)
     gap = np.asarray(img.getchannel("A"), np.int16) - np.asarray(left.getchannel("A"), np.int16) > 8
     if not gap.any(): sys.exit("there is no gap to fill")
-    x0, y0, x1, y1 = bounds(gap.astype(np.float32)); W, H = img.size
-    side = int(max(x1 - x0, y1 - y0) * 1.7) + 32
-    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    box = (cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)     # may stick out of the picture
-    K = 1024
-    # beyond the picture's edge: white round a cut-out piece, the nearest pixels round a photo
-    pad = (max(0, -box[1]), max(0, box[3] - H), max(0, -box[0]), max(0, box[2] - W))
-    how = dict(borderType=cv2.BORDER_CONSTANT, value=(255, 255, 255)) if is_cut(img) else dict(borderType=cv2.BORDER_REPLICATE)
-    y, x = slice(max(0, box[1]), min(H, box[3])), slice(max(0, box[0]), min(W, box[2]))
-    view = cv2.copyMakeBorder(np.ascontiguousarray(np.asarray(on_white(img))[y, x]), *pad, **how)
-    g = cv2.copyMakeBorder(gap[y, x].astype(np.uint8) * 255, *pad, cv2.BORDER_CONSTANT, value=0)
-    view = cv2.resize(view, (K, K), interpolation=cv2.INTER_AREA if side > K else cv2.INTER_CUBIC)
-    g = cv2.dilate(cv2.resize(g, (K, K), interpolation=cv2.INTER_NEAREST), np.ones((9, 9), np.uint8))
+    box, view, g = window(img, gap.astype(np.float32))
     Image.fromarray(cv2.inpaint(view, g, 9, cv2.INPAINT_TELEA)).save(a.init); Image.fromarray(g).save(a.mask)
-    json.dump({"box": [int(v) for v in box], "cut": is_cut(img)}, open(a.meta, "w"))
+    json.dump({"box": box, "cut": is_cut(img)}, open(a.meta, "w"))
     return {"width": K, "height": K}
 
 def fill(a):
@@ -169,6 +210,8 @@ if __name__ == "__main__":
     cmd("ref", ref, "image", "outline", "out")
     cmd("key", key, "image", "out")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
+    cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")
+    cmd("patch", patch, "image", "outline", "meta", "painted", "out").add_argument("--shape", action="store_true")
     cmd("fill", fill, "image", "meta", "painted", "out").add_argument("--original", required=True)
     a = ap.parse_args()
     print("@@" + json.dumps({"stage": "done", **a.fn(a)}), flush=True)

@@ -2,6 +2,8 @@
 
 A local web app with one GPU queue for game assets:
 
+- **Projects and folders**: everything you make lives in a project. Any asset or board can be moved, shared with another
+  folder (one asset, shown in both) or duplicated into one
 - **Text → image** with FLUX.2 klein 4B and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
 - **Image → 3D** with Hunyuan3D-2.1 or TripoSG (one image), or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
@@ -12,7 +14,8 @@ A local web app with one GPU queue for game assets:
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
 - **Asset ripping** (its own tab): put photos on a board, outline things with a pencil and rip each into its own
   picture (transparent and on white); rip pieces out of pieces, try again as a new take, optionally keep what's left,
-  and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it
+  and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it.
+  *Redraw*, *Regenerate* and *Focus* (one outlined detail) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
@@ -92,21 +95,24 @@ Everything the app reads and writes is under `asset-studio/` (plus `config/` fro
 
 ```
 asset-studio/
-  t2i/        text -> image
-  hy3d/       image -> 3D model
-  texture/    model -> textured model
+  library/    finished files, in the same projects and folders as in the app: library/<project>/<folder>/
+              (Unsorted/ holds what isn't in a project)
+  inbox/      drop files here and they join the queue: images/, models/, textures/
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
-  system/     queue state and caches
+  jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
+              (kinds: images, models, textures, materials, audio, rips)
+  system/     the queue, the list of folders, and caches (leave alone)
 ```
 
-Each stage (not `boards/`) has the same subfolders:
+Each kind of work has the same name in `inbox/` and `jobs/`. What the inbox takes (results go to Unsorted):
 
-- `input/`: drop files here and they join the queue. `t2i/input/` takes prompt `.txt` files (copy
-  `config/TEMPLATE.txt`); `hy3d/input/` takes an image, or a view set named `name_front.png`, `name_back.png`
-  (+ optional `_left`, `_right`); `texture/input/` takes `name.glb` with `name_front.png` (+ optional views).
-- `processing/<project>/`: a queued or running project with its inputs, logs and work files.
-- `done/<project>/` / `failed/<project>/`: where that folder moves when it finishes (failed ones get `error.txt`).
-- `output/`: just the finished images and models, copied here.
+- `inbox/images/`: a prompt `.txt` file (copy `config/TEMPLATE.txt`).
+- `inbox/models/`: one image, or a view set named `name_front.png`, `name_back.png` (+ optional `_left`, `_right`).
+- `inbox/textures/`: `name.glb` with `name_front.png` (+ optional `_back`, `_left`, `_right`).
+
+A job's folder has its inputs, logs and work files. It starts in `processing/` and moves to `done/`, or to `failed/` with an
+`error.txt`; the finished files are copied to the library. Rename, move and delete library files in the app rather than
+on disk: it keeps track of each one. A shared asset is one file, in the first folder it was put in.
 
 `config/` holds `config.json` (every model and texture method, re-read every job), `GUIDE.md` (folders, the
 queue, how stable-diffusion.cpp works) and `IDEAS.md` (a big searchable list of prompt descriptors).

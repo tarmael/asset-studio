@@ -3,17 +3,20 @@
     board    sources (the photos, never changed), pieces, a cover
     piece    something ripped out of a source or out of another piece; has one or more takes, one of them picked
     take     one attempt at a piece: a transparent PNG, the same on white, the outline it was cut along, and the
-             take of the parent it was cut from (so a later take of the parent changes nothing here)
+             take of the parent it was cut from (so a later take of the parent changes nothing here).
+             exact and clean takes are ripped from the parent; redraw, regenerate and focus takes are made from
+             another take of the same piece ("from") and keep its outline, so it can still be ripped again
 
 Each board is a folder, <studio>/boards/<id>/, with board.json next to its images: nothing here depends on the
-job list. An Exact rip runs straight away on the CPU (app/rip.py); Clean up is a job in the queue, because it
-needs the graphics card. server.py calls mount() once and hands over itself for the queue and the helpers.
+job list. A board lists the library folders it is in ("folders"), and so does a photo or piece that is shared
+with one. An Exact rip runs straight away on the CPU (app/rip.py); everything else is a job in the queue, because
+it needs the graphics card. server.py calls mount() once and hands over itself for the queue and the helpers.
 """
 import json, os, re, shutil, subprocess, sys, threading, time, uuid
 from fastapi import File, Form, HTTPException, UploadFile
 from PIL import Image, ImageOps
 from pydantic import BaseModel
-import auth
+import auth, library
 
 S = None                       # server.py
 PERM = "gen.3d.rip"
@@ -21,14 +24,23 @@ MAX_PIXELS = 100_000_000
 cutting = threading.Semaphore(1)
 
 DEFAULT_RIP = {
-    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). left_prompt: how it paints the gap in \"what's left\".",
+    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons.",
     "model": "klein",
     "clean_prompt": "Image 1 shows {name}, roughly cut out of a photo; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
                     "Draw exactly this one object again, complete and clean: the same design, shapes, proportions, colours, materials, wear and camera angle. "
                     "Finish the missing parts so they fit the rest, and leave out everything that isn't part of the object. {note} "
                     "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
     "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
-                   "The same materials, colours, lighting and style as the rest of the picture. Add no new objects."}
+                   "The same materials, colours, lighting and style as the rest of the picture. Add no new objects.",
+    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again as a clean, sharp, finished picture: the same design, shapes, proportions, "
+                     "colours, materials and camera angle. Correct ragged edges, blur and smudged detail. {note} "
+                     "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
+    "regenerate_prompt": "Image 1 shows {name}. Design a new version of it: the same kind of object with the same purpose, style and overall colours, "
+                         "but with its own shapes and details rather than a copy. {note} "
+                         "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
+    "focus_prompt": "This is a close-up of part of {name}, which image 1 shows whole. Repaint this part: {note} "
+                    "Keep the camera angle, lighting, colours and style of the rest, and join up with what is around it. Plain white background where there is no object."}
+MADE = {"clean": "clean up", "redraw": "redraw", "regenerate": "regenerate", "focus": "focus"}     # takes an image model makes
 
 def cfg(): return {**DEFAULT_RIP, **S.config().get("rip", {})}
 def root(): return os.path.join(S.ROOT, "boards")
@@ -130,27 +142,68 @@ def view(b):
     pics = lambda f: {"path": path(f), "thumb": path(thumb_name(f))}
     with S.lock: jobs = {j["id"]: (j["status"], j.get("error")) for j in S.state["jobs"]}
     cov = cover_file(b); out = {k: b.get(k) for k in ("id", "name", "user", "created", "updated")}
-    out |= {"can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
-            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | pics(s["file"]) for s in b["sources"]], "pieces": []}
+    out |= {"folders": b.get("folders") or [], "can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
+            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | {"folders": s.get("folders") or []} | pics(s["file"]) for s in b["sources"]], "pieces": []}
     use = {p["id"]: (picked(p) or {}).get("id") for p in b["pieces"]}
     for p in b["pieces"]:
         takes = []
         for t in p["takes"]:
-            v = {k: t[k] for k in ("id", "mode", "edge", "note", "remark", "model", "seed", "loops", "parent_take", "job", "created", "w", "h", "cut") if t.get(k) is not None}
+            v = {k: t[k] for k in ("id", "mode", "edge", "note", "remark", "model", "seed", "loops", "parent_take", "from", "focus", "strength", "job", "created", "w", "h", "cut") if t.get(k) is not None}
             if t.get("file"): v |= {"status": "done", "white": path(os.path.splitext(t["file"])[0] + "_white.png")} | pics(t["file"])
             else:
                 st, err = jobs.get(t.get("job"), ("failed", "its job was removed from the list"))
                 v |= {"status": "running" if st == "done" else st, "error": err}
             takes.append(v)
         now = take_of(p, use[p["id"]])
-        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | {"takes": takes, "pick": use[p["id"]],
+        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | {"folders": p.get("folders") or [], "takes": takes, "pick": use[p["id"]],
             "older": bool(now and p["parent"] in use and now.get("parent_take") != use[p["parent"]])})
     return out
 
 def summary(b):
-    c = cover_file(b)
+    c = cover_file(b); d = bdir(b["id"]); shared = []
+    for x in b["sources"] + b["pieces"]:         # photos and pieces that are shown in library folders themselves
+        f = x.get("folders") and (x["file"] if "file" in x else (picked(x) or {}).get("file"))
+        if f: shared.append({"id": x["id"], "name": x["name"], "folders": x["folders"], "path": os.path.join(d, f), "thumb": os.path.join(d, thumb_name(f))})
     return {k: b.get(k) for k in ("id", "name", "user", "created", "updated")} | {"photos": len(b["sources"]), "pieces": len(b["pieces"]),
-            "can_edit": bool(can_edit(b)), "cover": os.path.join(bdir(b["id"]), thumb_name(c)) if c else None}
+            "folders": b.get("folders") or [], "shared": shared,
+            "can_edit": bool(can_edit(b)), "cover": os.path.join(d, thumb_name(c)) if c else None}
+
+# ---------------------------------------------------------------- in the library
+def every():
+    for n in (os.listdir(root()) if os.path.isdir(root()) else []):
+        try: yield read(n)
+        except (HTTPException, ValueError): continue
+
+def place(bid, iid, action, to, frm):
+    """Move, share, duplicate or take out a board, or one photo or piece of it. Call with the lock held."""
+    if iid:
+        b = read(bid) if action == "duplicate" else mine(bid); x = item(b, iid)
+        if action == "duplicate":                # a picture of its own, no longer tied to the board
+            f, _ = picture(b, iid); ext = os.path.splitext(f)[1]
+            return {"path": library.new_copy("rip", x["name"], {"type": "image", "as": S.safe_name(x["name"], "piece") + ext}, os.path.join(bdir(bid), f), to)}
+        now = x.get("folders") or []
+        if action == "move" and frm not in now: raise HTTPException(400, "a piece stays on its board: share it with a folder, or duplicate it there")
+        x["folders"] = library.relist(now, action, to, frm); write(b)
+        return {"board": bid, "item": iid}
+    if action == "duplicate":
+        S.require(PERM); b = read(bid); src = bdir(bid); b["id"] = new_id()
+        shutil.copytree(src, bdir(b["id"]), ignore=shutil.ignore_patterns("work_*", "up_*", "board.json*"))
+        for p in b["pieces"]: p["takes"] = [t for t in p["takes"] if t.get("file")]       # nothing that is still being made
+        b["pieces"] = [p for p in b["pieces"] if p["takes"]]
+        for x in b["sources"] + b["pieces"]: x.pop("folders", None)
+        b.update(name=f"{b['name']} copy"[:80], user=user(), created=S.now(), folders=[to] if to else []); write(b)
+        return {"board": b["id"]}
+    b = mine(bid); b["folders"] = library.relist([f for f in b.get("folders") or [] if library.get(f)], action, to, frm); write(b)
+    return {"board": bid}
+
+def folders_gone(gone, left):
+    """Library folders were deleted: `left` gives a board's new list. Pieces were only shared there."""
+    for b in every():
+        hit = set(b.get("folders") or []) & set(gone)
+        if hit: b["folders"] = left(b["folders"])
+        for x in b["sources"] + b["pieces"]:
+            if set(x.get("folders") or []) & set(gone): hit = True; x["folders"] = [f for f in x["folders"] if f not in gone]
+        if hit: write(b)
 
 def ref_of(path):
     """Which board, item and take a picture belongs to, for a job made from it. None for any other file."""
@@ -200,7 +253,8 @@ def finish_take(bid, pid, tid, src, remark=""):
     return os.path.join(d, f)
 
 def run_rip(job):
-    """The Clean up job: an image model redraws the outlined part, then (optionally) paints the gap it leaves."""
+    """Clean up: an image model redraws the outlined part, then (optionally) paints the gap it leaves.
+    Redraw and Regenerate do the same with a whole take. Focus repaints only the outlined part of a take."""
     p, d = job["params"], job["dir"]; at = lambda n: os.path.join(d, n)
     cf = S.profiles(); model = p["model"]; c = cfg()
     if model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
@@ -214,19 +268,26 @@ def run_rip(job):
         prof, s, seed = S.t2i_settings(cf, model, {"seed": p["seed"], "width": size[0], "height": size[1]})
         step(log, *S.sd_cmd(prof, s, prompt, out, seed, refs, extra))
         if not os.path.isfile(out): raise RuntimeError(f"{log}: the model made no picture")
-    def keep(target, f):
-        out = finish_take(p["board"], target["piece"], target["take"], f)
+    def keep(target, f, remark=""):
+        out = finish_take(p["board"], target["piece"], target["take"], f, remark)
         if out:
             with S.lock: job["outputs"].append({"type": "image", "path": out, "model": model, "seed": p["seed"], "seconds": round(time.time() - t0[0])}); S.save()
         t0[0] = time.time()
+    mode = p.get("mode", "clean"); note = p.get("note", "").strip(); note = note and note.rstrip(".") + "."
+    def words(key, note): return " ".join(c[key].replace("{name}", p.get("what") or "an object").replace("{note}", note).split())
     try:
-        S.set_stage(job, f"{model} redraw")
+        S.set_stage(job, f"{model} {MADE[mode]}")
         with Image.open(src) as im: im.verify()
+        if mode == "focus":
+            step("spot", *helper("spot", src, outline, at("init.png"), at("mask.png"), at("whole.png"), at("spot.json")))
+            draw("repaint", words("focus_prompt", note or "make it clean, sharp and correct, matching the rest."), (1024, 1024), at("painted.png"), [at("whole.png")],
+                 ["-i", at("init.png"), "--mask", at("mask.png"), "--strength", f"{p['strength']:g}"])
+            S.set_stage(job, "join")
+            got = step("join", *helper("patch", src, outline, at("spot.json"), at("painted.png"), at("piece.png"), *(["--shape"] if p.get("shape") else [])))
+            return keep(p, at("piece.png"), got.get("note", ""))
         step("outline", *helper("ref", src, outline, at("ref.png")))
         with Image.open(at("ref.png")) as im: size = im.size
-        note = p.get("note", "").strip()
-        words = c["clean_prompt"].replace("{name}", p.get("what") or "an object").replace("{note}", note and note.rstrip(".") + ".")
-        draw("redraw", " ".join(words.split()), size, at("drawn.png"), [at("ref.png")])
+        draw("redraw", words(mode + "_prompt", note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
         step("background", *helper("key", at("drawn.png"), at("piece.png")))
         keep(p, at("piece.png"))
@@ -250,6 +311,16 @@ class RipReq(BaseModel):
     left: bool = False                # also make what's left
     note: str = ""                    # clean: extra words for the image model
     model: str = ""                   # clean: a t2i profile
+    seed: int = -1
+
+class RemakeReq(BaseModel):
+    mode: str                         # redraw = the same design drawn cleanly | regenerate = a new design like it | focus = only the outlined part
+    take: str = ""                    # which take to start from (empty = the one in use)
+    note: str = ""                    # what should be different
+    loops: list[dict] = []            # focus: the outline of the part, as in a rip
+    strength: float = 0.75            # focus: 1 = paint freely, lower keeps more of what is there
+    shape: bool = False               # focus: the object's outer edge may change there
+    model: str = ""
     seed: int = -1
 
 class ItemReq(BaseModel):
@@ -329,7 +400,7 @@ def rip(bid, r):
                           "seed": seed, "edge": r.edge, "note": r.note.strip()[:500]}
                 lid = record()
                 if left: params["left"] = {"piece": lid, "take": left["id"]}
-                j = S.add_job("rip", pname, params, {"image": src}, parent=S.job_that_made(src), folder=folder)
+                j = S.add_job("rip", pname, params, {"image": src}, parent=S.job_that_made(src), folder=folder, place=None)
                 b = mine(bid)
                 for p in b["pieces"]:
                     for t in p["takes"]:
@@ -337,6 +408,32 @@ def rip(bid, r):
                 write(b)
         except Exception: shutil.rmtree(folder, ignore_errors=True); raise
     return {"piece": pid, "take": take["id"], "board": view(read(bid))}
+
+def remake(bid, iid, r):
+    """Queue a new take of a piece, made from one of its takes."""
+    if r.mode not in ("redraw", "regenerate", "focus"): raise HTTPException(400, "mode is redraw, regenerate or focus")
+    focus = r.mode == "focus"
+    loops = clean_loops(r.loops) if focus else [{"erase": False, "points": [[0, 0], [1, 0], [1, 1], [0, 1]]}]
+    model = r.model or cfg()["model"]
+    if model not in S.profiles()["profiles"]: raise HTTPException(400, f"no image model named {model}")
+    S.need_gen(t2i=[model])
+    seed = r.seed if r.seed >= 0 else S.random.randrange(2**31); note = r.note.strip()[:500]
+    with S.lock:
+        b = mine(bid); p = item(b, iid)
+        if "takes" not in p: raise HTTPException(400, "photos are never changed: rip a piece out of it first")
+        file, tid = picture(b, iid, r.take); old = take_of(p, tid); src = os.path.join(bdir(bid), file)
+        take = {k: old[k] for k in ("edge", "loops", "parent_take") if k in old} | {"id": new_id(), "mode": r.mode, "from": tid, "created": S.now(),
+                "seed": seed, "model": model, "note": note or None}
+        named = not p.get("left_of") and not re.fullmatch(r"Piece \d+", p["name"])
+        params = {"board": bid, "piece": iid, "take": take["id"], "mode": r.mode, "what": p["name"] if named else "", "model": model, "seed": seed, "note": note}
+        if focus: params |= {"strength": min(1.0, max(0.2, r.strength)), "shape": r.shape}; take |= {"focus": loops, "strength": params["strength"]}
+        pname, folder = S.new_project("rip", S.safe_name(p["name"], "piece"))
+        try:
+            json.dump({"loops": loops}, open(os.path.join(folder, "outline.json"), "w"))
+            take["job"] = S.add_job("rip", pname, params, {"image": src}, parent=S.job_that_made(src), folder=folder, place=None)["id"]
+        except Exception: shutil.rmtree(folder, ignore_errors=True); raise
+        p["takes"].append(take); write(b)
+    return {"piece": iid, "take": take["id"], "board": view(read(bid))}
 
 def forget(b, takes):
     """Remove takes' files and stop any job still making them. Call with the lock held."""
@@ -361,11 +458,7 @@ def mount(app, server):
 
     @app.get("/api/boards")
     def boards():
-        out = []
-        for n in (os.listdir(root()) if os.path.isdir(root()) else []):
-            try: out.append(summary(read(n)))
-            except (HTTPException, ValueError): continue
-        return sorted(out, key=lambda b: b["updated"], reverse=True)
+        return sorted((summary(b) for b in every()), key=lambda b: b["updated"], reverse=True)
 
     def add_sources(b, files):
         d = bdir(b["id"]); saved = []
@@ -380,9 +473,14 @@ def mount(app, server):
         return saved
 
     @app.post("/api/boards")
-    def board_new(files: list[UploadFile] = File(...), name: str = Form("")):
-        S.require(PERM)
-        b = {"id": new_id(), "name": "", "user": user(), "created": S.now(), "cover": None, "sources": [], "pieces": []}
+    def board_new(files: list[UploadFile] = File([]), name: str = Form(""), path: str = Form(""), folder: str = Form("")):
+        """From uploaded photos, or from an image that is in the library already (`path`)."""
+        S.require(PERM); at = library.check(folder) if folder or not path else library.where("", path)
+        if path:
+            if not S.readable(path) or not os.path.isfile(path): raise HTTPException(400, "that image is gone")
+            files = [UploadFile(open(path, "rb"), filename=os.path.basename(path))]
+        if not files: raise HTTPException(400, "a board needs at least one photo")
+        b = {"id": new_id(), "name": "", "user": user(), "created": S.now(), "folders": [at] if at else [], "cover": None, "sources": [], "pieces": []}
         d = bdir(b["id"]); os.makedirs(d)
         try: b["sources"] = add_sources(b, files)
         except Exception: shutil.rmtree(d, ignore_errors=True); raise
@@ -425,6 +523,9 @@ def mount(app, server):
 
     @app.post("/api/boards/{bid}/rip")
     def board_rip(bid: str, r: RipReq): return rip(bid, r)
+
+    @app.post("/api/boards/{bid}/items/{iid}/remake")
+    def item_remake(bid: str, iid: str, r: RemakeReq): return remake(bid, iid, r)
 
     @app.post("/api/boards/{bid}/items/{iid}")
     def item_change(bid: str, iid: str, r: ItemReq):

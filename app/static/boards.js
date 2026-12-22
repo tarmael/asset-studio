@@ -1,5 +1,5 @@
 // Asset ripping: boards (photos) → pieces → pieces of pieces. Uses the helpers of index.html ($, api, modal, toast, S...).
-// Where you are is in the address: #board/<board>/<photo or piece>, so the browser's Back button goes up a level.
+// Where you are is in the address: #board/<board>/<photo or piece>, so the browser's Back button goes up a level (folders.js).
 let R = {board: null, item: null, take: null, view: "clear"}, B = null, boardList = null, ripSig = "", ripSeq = 0;
 const ripOn = () => !$(".ws-rip").hidden;
 const canRip = () => !!S.me?.can?.["gen.3d.rip"];
@@ -14,14 +14,16 @@ const kidsOf = id => B.pieces.filter(p => p.parent === id);
 const deepKids = id => kidsOf(id).flatMap(k => [k, ...deepKids(k.id)]);
 const nowTake = p => p.takes?.find(t => t.id === p.pick);
 const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const ripGo = (board, item) => { location.hash = board ? `board/${board}${item ? "/" + item : ""}` : "boards" };
+const ripGo = (board, item) => go(board ? `board/${board}${item ? "/" + item : ""}` : `folder/${target()}/rip`);
+const RIPMODE = {exact: "exact", clean: "clean up", redraw: "redraw", regenerate: "regenerate", focus: "focus"};
 
 async function ripLoad() {
   const m = location.hash.match(/^#board\/([0-9a-f]+)(?:\/([0-9a-f]+))?/), seq = ++ripSeq;
   const next = {board: m?.[1] || null, item: m?.[2] || null};
   if (next.board !== R.board || next.item !== R.item) R = {...R, ...next, take: null};
   try {
-    if (R.board) { const b = await bApi("/" + R.board); if (seq !== ripSeq) return; B = b }
+    if (R.board) { const b = await bApi("/" + R.board); if (seq !== ripSeq) return; B = b;
+      if (!within(B.folders, F)) { F = B.folders.find(folderOf) || "unsorted"; drawPlace() } }
     else { const l = await bApi(""); if (seq !== ripSeq) return; boardList = l; B = null }
   } catch (e) {
     if (seq !== ripSeq) return;
@@ -40,7 +42,7 @@ function ripTick() {
 }
 const jobWords = j => j.status === "running" ? `${j.stage || "running"} · ${j.overall ?? 0}%` : j.status === "queued" ? "waiting in the queue" : j.status;
 // the board picture a 3D job was made from; retextured copies follow the job they came from
-function modelBoard(j) { for (let n = 0; j && n < 20; n++) { if (j.board) return j.board; if (j.kind !== "texture") return null; j = S.jobs.find(x => x.id === j.parent) } return null }
+function modelBoard(j) { if (j.copy) return null; for (let n = 0; j && n < 20; n++) { if (j.board) return j.board; if (j.kind !== "texture") return null; j = S.jobs.find(x => x.id === j.parent) } return null }
 
 // ---------- drawing the page
 const picBox = (thumb, cls = "") => thumb ? `<img class="${cls}" src="${fileUrl(thumb)}" loading="lazy" alt="">` : `<div class="noimg">…</div>`;
@@ -54,19 +56,21 @@ function ripDraw() {
   }
   ripBind(); scrollTo(0, y);
 }
+const boardCard = b => `<div class="card">
+      <a href="#board/${b.id}">${picBox(b.cover)}</a>
+      <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>
+      <div class="acts">${canRip() ? placeBtns({board: b.id}, b.folders, b.name, b.can_edit ? null : ["duplicate"]) : ""}</div></div>`;
 function listHtml() {
+  const list = boardList.filter(b => within(b.folders, F));
   return `<h2>Boards <span class="sp"></span></h2>
     ${canRip() ? `<div class="drop ripdrop" id="boardNew" role="button" tabindex="0"><b>New board: drop one or more photos</b><span>or click to choose. Then outline the things you want ripped out of them.</span></div>`
       : `<div class="hint">Your roles don't include asset ripping, so you can only look.</div>`}
-    <div class="grid boards">${boardList.map(b => `<div class="card">
-      <a href="#board/${b.id}">${picBox(b.cover)}</a>
-      <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>
-    </div>`).join("")}</div>${boardList.length ? "" : `<div class="empty">No boards yet.</div>`}`;
+    <div class="grid boards">${list.map(boardCard).join("")}</div>${list.length ? "" : `<div class="empty">No boards in this folder yet.</div>`}`;
 }
 function trail() {
   const up = []; let x = itemOf(R.item);
   while (x) { up.unshift(x); x = x.parent && itemOf(x.parent) }
-  return `<nav class="trail" aria-label="Where you are"><a href="#boards">Boards</a> › <a href="#board/${B.id}">${esc(B.name)}</a>${up.map((x, i) =>
+  return `<nav class="trail" aria-label="Where you are"><a href="#folder/${target()}/rip">Boards</a> › <a href="#board/${B.id}">${esc(B.name)}</a>${up.map((x, i) =>
     ` › ${i === up.length - 1 ? `<b aria-current="page">${esc(x.name)}</b>` : `<a href="#board/${B.id}/${x.id}">${esc(x.name)}</a>`}`).join("")}</nav>`;
 }
 function pieceCard(p) {
@@ -95,16 +99,20 @@ function itemHtml() {
         `<div class="empty">${t.status === "failed" || t.status === "cancelled" ? `<span class="bad">This take ${esc(t.status)}.</span><br>${esc(t.error || "")}` : `<span data-job="${t.job}">${esc(j ? jobWords(j) : t.status)}</span>`}</div>`}</div>
       <div class="ripside">
         <div class="riphead"><b>${esc(x.name)}</b>${edit ? ` <button class="btn s" id="rename">Rename</button>` : ""}</div>
-        ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${t.mode === "clean" ? "cleaned up with " + esc(t.model) : "exact"}` : ""}</div>` : ""}
+        ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
         ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
         ${x.older ? `<div class="hint warn">Ripped from an older take of ${esc(itemOf(x.parent).name)} than the one now picked.</div>` : ""}
         ${pic && edit ? `<button class="go" id="ripnew">✎ Rip ${src ? "a piece out" : "further"}</button>` : ""}
         ${!src && edit && !x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and try again: a new take, this one is kept">↻ Re-rip</button>` : ""}
+        ${pic && !src && edit && Object.keys(S.profiles || {}).length ? `<div class="two"><button class="btn s" data-remake="redraw" title="The same design, drawn cleanly: a new take">Redraw…</button>
+          <button class="btn s" data-remake="regenerate" title="A new design in the same spirit: a new take">Regenerate…</button></div>
+          <button class="btn s" id="focus" title="Outline a detail that came out wrong and redo only that: a new take">◎ Focus on a part</button>` : ""}
         ${x.left_of && itemOf(x.left_of) ? `<div class="hint">What's left after ripping out <a href="#board/${B.id}/${x.left_of}">${esc(itemOf(x.left_of).name)}</a>. Re-rip that piece with "Also make what's left" ticked for another take.</div>` : ""}
         ${pic ? `<button class="btn s" data-to3d="${esc(pic.path)}">→ 3D</button>
           <button class="btn s" id="steps3d" title="Which 3D models and textures → 3D makes (shared with Image → 3D)">3D steps…</button>` : ""}
         ${pic && !src ? `<div class="tabs"><button data-rv="clear" class="${R.view === "white" ? "" : "on"}">Transparent</button><button data-rv="white" class="${R.view === "white" ? "on" : ""}">White</button></div>` : ""}
         ${pic ? `<a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split("/").pop())}">⇩ Download</a>` : ""}
+        ${pic && canRip() ? placeBtns({board: B.id, item: x.id}, x.folders, x.name, [...(edit ? ["share"] : []), "duplicate"]) : ""}
         ${pic && edit ? (B.cover_path === pic.path ? `<div class="hint">This is the board's cover.</div>` : `<button class="btn s" id="setcover">Set as cover</button>`) : ""}
         ${edit ? `<button class="btn s" id="upcover">Upload a cover…</button>` : ""}
         ${edit ? `<div class="ripdel">${!src && x.takes.length > 1 ? `<button class="btn s" id="deltake">Delete take</button>` : ""}
@@ -112,7 +120,7 @@ function itemHtml() {
           ${src ? `<button class="btn s del" id="delboard">Delete board</button>` : ""}</div>` : ""}
       </div></div>
     ${!src ? `<h3 class="riph">Takes</h3><div class="strip">${x.takes.map((k, i) => `<button class="tk ${k.id === t.id ? "on" : ""}" data-take="${k.id}" aria-pressed="${k.id === t.id}">
-        <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${k.mode === "clean" ? "clean up" : "exact"}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}</span></button>`).join("")}</div>` : ""}
+        <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}</span></button>`).join("")}</div>` : ""}
     ${made.length || making.length ? `<h3 class="riph">3D models</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
       <div class="grid">${made.map(o => `<div class="card"><model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" loading="lazy"></model-viewer>
         <div class="meta"><b>${esc(o.path.split("/").pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}</div>
@@ -130,7 +138,7 @@ function ask(title, html, yes, fn, danger) {
   f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector("button"); b.disabled = true; if (await fn(f)) closeModal(); else b.disabled = false };
 }
 const chooseFiles = (multiple, fn) => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = multiple; i.onchange = () => i.files.length && fn([...i.files]); i.click() };
-const sendPhotos = files => { const fd = new FormData(); files.forEach(f => fd.append("files", f)); return fd };
+const sendPhotos = files => { const fd = new FormData(); fd.append("folder", target()); files.forEach(f => fd.append("files", f)); return fd };
 async function newBoard(files) {
   files = files.filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
   toast("Uploading…");
@@ -153,6 +161,8 @@ function ripBind() {
   on("addPhotos", () => chooseFiles(true, addPhotos));
   on("ripimg", () => modal(`<img src="${$("#ripimg").src}">`));
   on("ripnew", () => outlineDialog(x, t));
+  $$("#rip [data-remake]").forEach(b => b.onclick = () => remakeDialog(x, t, b.dataset.remake));
+  on("focus", () => outlineDialog(x, t, null, null, true));
   on("rerip", () => { const p = itemOf(x.parent); outlineDialog(p, p.takes?.find(k => k.id === t.parent_take), x, t) });
   on("rename", () => ask(x.takes ? "Rename piece" : "Rename", `<label for="rnItem">${x.takes ? "Piece" : "Photo"}</label><input type="text" id="rnItem" maxlength="80" value="${esc(x.name)}">` +
     (x.takes ? "" : `<label for="rnBoard">Board</label><input type="text" id="rnBoard" maxlength="80" value="${esc(B.name)}">`), "Save", async () => {
@@ -168,11 +178,22 @@ function ripBind() {
     async () => { try { await bDel("/" + B.id); ripGo(); return true } catch (e) { toast(e.message); return false } }, true));
 }
 
+// Redraw and Regenerate: a whole new take made from this one
+function remakeDialog(x, t, mode) {
+  const re = mode === "redraw";
+  ask(`${re ? "Redraw" : "Regenerate"} ${x.name}`, `<div class="hint">${re ? "Draws the same design again, clean and sharp. Small details can change." : "Uses this as a loose guide for a new design of the same kind."} It joins the queue as a new take; this one is kept.</div>
+    <label for="rmnote">${re ? "Notes (optional)" : "What should be different (optional)"}</label><input type="text" id="rmnote" maxlength="500" placeholder="${re ? "e.g. remove the rust, sharpen the rivets" : "e.g. heavier, with three fingers instead of two"}">
+    <label for="rmmodel">Image model</label><select id="rmmodel">${modelOptions(t.model)}</select>`, re ? "Redraw" : "Regenerate",
+    () => remake(x, {mode, take: t.id, note: $("#rmnote").value, model: $("#rmmodel").value}));
+}
+const modelOptions = now => { const all = Object.keys(S.profiles || {}), on = all.includes(now) ? now : S.rip_model; return all.map(m => `<option${m === on ? " selected" : ""}>${esc(m)}</option>`).join("") };
+const remake = (x, body) => ripTry(async () => { const r = await bApi(`/${B.id}/items/${x.id}/remake`, body); toast(`${x.name}: added to the queue`); R.take = r.take; refresh(); return r.board });
+
 // ---------- the pencil: loose loops that close themselves; each loop adds to the selection or erases from it
-function outlineDialog(parent, ptake, piece, from) {
+function outlineDialog(parent, ptake, piece, from, focus) {        // focus: redo the outlined part of this take
   const pic = parent.takes ? ptake : parent;
   if (!pic?.path) return toast("The picture this was ripped from is gone");
-  const models = Object.keys(S.profiles || {}), title = piece ? `Re-rip ${piece.name}` : `Rip from ${parent.name}`;
+  const models = Object.keys(S.profiles || {}), title = focus ? `Focus on a part of ${parent.name}` : piece ? `Re-rip ${piece.name}` : `Rip from ${parent.name}`;
   modal(`<div class="dialog area keep" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
     <div class="areawrap"><canvas id="olc" tabindex="0" aria-label="Draw a loop round the part to rip out"></canvas>
       <div class="areactl">
@@ -180,14 +201,18 @@ function outlineDialog(parent, ptake, piece, from) {
         <div class="hint" id="olhint"></div>
         <div class="olbar"><button class="btn s" id="olundo" title="Ctrl+Z">Undo</button><button class="btn s" id="olredo" title="Ctrl+Shift+Z">Redo</button><button class="btn s" id="olclear">Clear</button>
           <button class="btn s" id="olin" aria-label="Zoom in">+</button><button class="btn s" id="olout" aria-label="Zoom out">−</button><button class="btn s" id="olfit">Fit</button></div>
-        <label for="olname">Name</label><input type="text" id="olname" maxlength="80" placeholder="what it is, e.g. mechanised claw" value="${esc(piece?.name)}">
+        ${focus ? `<label for="olnote">What this part should become (optional)</label><input type="text" id="olnote" maxlength="500" placeholder="e.g. a clean steel hinge with two bolts">
+        <label>Change <input type="range" id="olstr" min="20" max="100" value="75"> <b id="olstrv">75%</b></label><div class="hint">Low keeps the layout and colours that are there; 100% paints freely.</div>
+        ${ptake.cut ? `<label class="inline"><input type="checkbox" id="olshape"> The object's outer edge may change here</label>` : ""}
+        <label for="olmodel">Image model</label><select id="olmodel">${modelOptions(ptake.model)}</select>
+        <div class="areago-bar"><button class="go" id="olgo">Redo this part</button></div>` : `<label for="olname">Name</label><input type="text" id="olname" maxlength="80" placeholder="what it is, e.g. mechanised claw" value="${esc(piece?.name)}">
         <div class="opts two">${optCard("radio", "olmode", "exact", from?.mode !== "clean", "Exact", "Keeps the picture's own pixels. Takes seconds.")}
           ${models.length ? optCard("radio", "olmode", "clean", from?.mode === "clean", "Clean up", "An image model redraws it, finishing hidden parts. Joins the queue; details can change.") : ""}</div>
-        <div id="olclean"><label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.note)}" placeholder="e.g. finish the hidden left side, remove the rust">
-          <label for="olmodel">Image model</label><select id="olmodel">${models.map(m => `<option${m === (from?.model || S.rip_model) ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
+        <div id="olclean"><label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.mode === "clean" ? from.note : "")}" placeholder="e.g. finish the hidden left side, remove the rust">
+          <label for="olmodel">Image model</label><select id="olmodel">${modelOptions(from?.model)}</select></div>
         <label class="inline" id="olautobox"><input type="checkbox" id="olauto" ${from?.edge === "line" ? "" : "checked"}> Find the object's edge inside my outline</label>
         <label class="inline"><input type="checkbox" id="olleft"> Also make what's left</label>
-        <div class="areago-bar"><button class="go" id="olgo">Rip</button></div>
+        <div class="areago-bar"><button class="go" id="olgo">Rip</button></div>`}
       </div></div></div>`);
   const m = $("#modal"), cv = $("#olc"), cx = cv.getContext("2d"), img = new Image();
   let loops = structuredClone(from?.loops || []), past = [], future = [], tool = "draw", stroke = null, V = {s: 1, x: 0, y: 0}, fitS = 1, W = 1, H = 1, ptr = new Map(), pinch = null, drag = null, busy = false;
@@ -271,6 +296,12 @@ function outlineDialog(parent, ptake, piece, from) {
   cv.onwheel = e => { e.preventDefault(); const [x, y] = spot(e); zoom(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0015)), x, y) };
 
   // --- options
+  if (focus) {
+    $("#olstr").oninput = e => $("#olstrv").textContent = e.target.value + "%";
+    $("#olgo").onclick = async () => { busy = true; buttons();
+      const ok = await remake(parent, {mode: "focus", take: ptake.id, note: $("#olnote").value, loops, strength: $("#olstr").value / 100, shape: !!$("#olshape")?.checked, model: $("#olmodel").value});
+      busy = false; if (cv.isConnected) ok ? close() : buttons() };
+  } else {
   const modeNow = () => m.querySelector('[name="olmode"]:checked').value;
   const opts = () => { $("#olclean").hidden = modeNow() !== "clean" };
   m.querySelectorAll('[name="olmode"]').forEach(r => r.onchange = opts); opts();
@@ -289,10 +320,10 @@ function outlineDialog(parent, ptake, piece, from) {
     } catch (e) { toast(e.message) }
     busy = false; if (cv.isConnected) { go.textContent = "Rip"; buttons() }
   };
+  }
   const ro = new ResizeObserver(() => { const was = V.s === fitS; was ? fit() : draw() }); ro.observe(cv);
   setTool("draw"); buttons();
   img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; const k = Math.min(1, 1400 / Math.max(W, H)); mask.width = Math.max(1, Math.round(W * k)); mask.height = Math.max(1, Math.round(H * k)); fit() };
   img.onerror = () => toast("Couldn't load the picture");
   img.src = fileUrl(pic.path); cv.focus({preventScroll: true});
 }
-addEventListener("hashchange", () => { if (!ripOn() && !location.hash.startsWith("#board")) return; if (!ripOn()) $('[data-ws="rip"]').click(); else { closeModal(); ripLoad() } });

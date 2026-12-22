@@ -101,7 +101,5 @@ if [ -z "${SKIP_AUDIO:-}" ]; then
 fi
 
 # ---- work folders + config
-for st in t2i hy3d texture material audio; do for sub in input processing done failed output; do
-  mkdir -p "asset-studio/$st/$sub"; done; done
-mkdir -p asset-studio/system
+mkdir -p asset-studio/inbox/{images,models,textures} asset-studio/{library,boards,jobs,system}
 echo "done. Models are in ./$M"

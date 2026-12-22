@@ -20,7 +20,7 @@ services:
         reservations:
           devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
     volumes:
-      - ./asset-studio:/studio            # t2i/, hy3d/, texture/: input, processing, done, failed, output
+      - ./asset-studio:/studio            # library/, inbox/, boards/, jobs/ (see README, Folders)
       - ./config:/studio/config           # config.json, TEMPLATE.txt, GUIDE.md, IDEAS.md
       - ./asset-studio/system:/data       # queue state and caches
       - ./models:/models:ro          # filled by scripts/download-models.sh
