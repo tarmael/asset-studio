@@ -4,9 +4,9 @@ The download itself is scripts/get_models.py in a process of its own, one at a t
 graphics card). What is waiting is kept in DATA/downloads.json, so it goes on after a restart where it stopped. When a
 model is complete its profile is added to config.json, or pointed at the new size, with the settings for this card.
 """
-import json, os, signal, subprocess, sys, threading, time
+import json, os, subprocess, sys, threading, time
 
-import catalog
+import catalog, plat
 sys.path.insert(0, os.path.join(catalog.HERE, "..", "scripts"))
 import get_models as gm, image_models as im
 
@@ -31,8 +31,9 @@ def writable(): return os.path.isdir(catalog.ROOT) and os.access(catalog.ROOT, o
 
 def problem(name):
     """Why a model can't be downloaded from here, in words, or None."""
+    if plat.NO_3D and gm.M[name]["kind"] in ("i2m", "m2t"): return plat.NO_3D_TEXT + "."
     if not os.path.isdir(catalog.ROOT): return "The studio has no models folder."
-    if not writable(): return ("The studio may only read the models folder. In the compose file, take :ro off the line that ends in /models:ro (a git pull does it for the "
+    if not writable(): return f"The studio may not write to {catalog.ROOT}." if plat.NATIVE else ("The studio may only read the models folder. In the compose file, take :ro off the line that ends in /models:ro (a git pull does it for the "
                                "shipped files), then run  docker compose -f <your compose file> up -d  once the queue is empty.")
     if gm.M[name].get("gated") and not gm.token() and gm.missing([name], 8): return "Accept its terms on Hugging Face and save an access token first."
 
@@ -112,10 +113,9 @@ def worker():
 
 def kill():
     if p := now_["proc"]:
-        try: os.killpg(p.pid, signal.SIGTERM)
-        except OSError: pass
+        plat.kill_tree(p)
         try: p.wait(10)
-        except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL)
+        except subprocess.TimeoutExpired: plat.kill_tree(p, force=True)
 
 def halt():
     """Before the studio replaces its own process: stop, keep the list."""

@@ -3,7 +3,7 @@
 Jobs come from the web UI or from the inbox folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
-import hashlib, hmac, json, os, random, re, secrets, shutil, signal, subprocess, threading, time, urllib.parse, uuid
+import hashlib, hmac, json, os, random, re, secrets, shutil, signal, subprocess, sys, threading, time, urllib.parse, uuid
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -18,7 +18,8 @@ here = lambda *p: os.path.join(HERE, *p)
 DATA = os.environ.get("DATA", "/data")                 # queue + caches (asset-studio/system)
 ROOT = os.environ.get("STUDIO", "/studio")             # asset-studio/: config/, inbox/, library/, boards/, jobs/
 CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
-OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
+CONFIG_DIR = os.path.dirname(CONFIG)
+OLD_T2I_CFG = os.path.join(CONFIG_DIR, "profiles.json")
 # On disk every kind of work has one name: inbox/<kind>/ is watched for files, jobs/<kind>/<state>/<job>/ holds a job's
 # working files, and finished files go to library/<project>/<folder>/ (library.py)
 STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "rig": "rigs", "export": "packs", "update": "updates"}
@@ -182,7 +183,7 @@ def unique_name(base, kind, ext=""):
     return n
 
 # ---------------------------------------------------------------- gpu / fan
-import catalog, tuning, updater
+import catalog, plat, tuning, updater
 from gpuinfo import GPU as _GPU, host_stats
 gpu = _GPU(GPU)
 _fan_last = ["unset"]
@@ -291,13 +292,14 @@ def disk_low():
     return f"only {free:g} GB of disk space is free: the queue waits until there is {least:g} GB" if least and free is not None and free < least else None
 
 # ---- models that aren't downloaded (catalog.py): not offered, and refused with the command that gets them
-def absent(sec, name, cfg=None): return catalog.missing(sec, name, cfg or config())
+def absent(sec, name, cfg=None): return ["PyTorch for this card"] if plat.NO_3D and sec in ("i2m", "m2t") else catalog.missing(sec, name, cfg or config())
 
 def present(sec, names, cfg=None):
     """Defaults without the models that aren't downloaded; all of them if none is, so the error can say how to get them."""
     return [n for n in names if not absent(sec, n, cfg)] or list(names)
 
 def absent_text(sec, name, cfg):
+    if plat.NO_3D and sec in ("i2m", "m2t"): return plat.NO_3D_TEXT
     m = catalog.model_of(sec, name, cfg); gone = absent(sec, name, cfg)
     return f"{name} isn't downloaded" + (f": get it under Settings → Models, or run  bash scripts/download-models.sh {m}" if m else f" (missing: {', '.join(gone[:3])})")
 
@@ -614,8 +616,7 @@ def run_audio(job):
         stem = f"{job['name']}_{p['profile']}_{seed + i}"
         out = os.path.join(job["dir"], stem + ".wav")
         # models are read-only under /models/audio (Stable Audio's Hugging Face cache is in /models/audio/hf)
-        cmd = ["env", "HF_HUB_OFFLINE=1", "HF_HOME=" + os.environ.get("AUDIO_HF_HOME", "/models/audio/hf"),
-               prof.get("python", "python"), here("audio.py"), prof["engine"], out, "--model", prof["model"],
+        cmd = [prof.get("python", "python"), here("audio.py"), prof["engine"], out, "--model", prof["model"],
                "--prompt", p["prompt"], "--seed", str(seed + i)]
         secs = p.get("seconds") or d.get("seconds")
         if secs: cmd += ["--seconds", str(secs)]
@@ -627,7 +628,7 @@ def run_audio(job):
             if v is not None: cmd += ["--" + f["key"].replace("_", "-"), str(v)]
         if prof.get("device"): cmd += ["--device", prof["device"]]
         t0 = time.time()
-        rc = run_logged(job, cmd, os.path.join(job["dir"], stem + ".log"))
+        rc = run_logged(job, cmd, os.path.join(job["dir"], stem + ".log"), {"HF_HUB_OFFLINE": "1", "HF_HOME": os.environ.get("AUDIO_HF_HOME", "/models/audio/hf")})
         if rc != 0 or not os.path.isfile(out):
             failures.append(f"take {i + 1}: " + (job["log"][-1] if job["log"] else f"exit {rc}")); continue
         with lock:
@@ -698,7 +699,7 @@ def sd_edit_args(model, tuned={}):
     if not prof: raise ValueError(f"no '{model}' profile in profiles.json")
     d = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **tuned}
     args = []
-    for flag, f in {**prof["files"], **prof.get("edit_files", {})}.items(): args += [flag, f]
+    for flag, f in {**prof["files"], **prof.get("edit_files", {})}.items(): args += [flag, plat.real(f)]
     args += ["--steps", str(d.get("steps", 4)), "--cfg-scale", str(d.get("cfg", 1.0))]
     if d.get("sampler"): args += ["--sampling-method", d["sampler"]]
     return args + prof.get("args", [])
@@ -788,7 +789,7 @@ def finish_models(job):
 # ---------------------------------------------------------------- project folders
 def _repath(job, old, new):
     """Point every path in a job that lives under `old` at `new` instead."""
-    def fix(p): return new + p[len(old):] if isinstance(p, str) and (p == old or p.startswith(old + "/")) else p
+    def fix(p): return plat.rebase(p, old, new)
     job["inputs"] = {k: fix(v) for k, v in job["inputs"].items()}
     if "mesh" in job["params"]: job["params"]["mesh"] = fix(job["params"]["mesh"])
     for o in job["outputs"]:
@@ -920,6 +921,7 @@ def run_logged(job, cmd, logfile, extra_env=None):
 def run_once(job, cmd, logfile, extra_env=None):
     """Run one model/helper process, streaming its output into `logfile` between headed sections:
     what it was handed, what it printed, and what it left behind. extra_env: tuned settings (tuning.py)."""
+    cmd = [sys.executable if i == 0 and a == "python" else plat.real(a) for i, a in enumerate(cmd)]
     t0, started = time.time(), now()
     watch = {os.path.dirname(logfile), job.get("dir")}
     before = {os.path.join(w, f): os.path.getmtime(os.path.join(w, f)) for w in watch if w and os.path.isdir(w)
@@ -975,8 +977,7 @@ def run_once(job, cmd, logfile, extra_env=None):
             rc = proc.wait()
         finally:                          # (the log can't be written, say): never leave it running next to the next job
             if proc.poll() is None:
-                try: os.killpg(proc.pid, signal.SIGKILL)
-                except OSError: pass
+                plat.kill_tree(proc, force=True)
                 proc.wait()
             current["proc"] = None
         made = sorted(p for w in watch if w and os.path.isdir(w) for p in (os.path.join(w, f) for f in os.listdir(w))
@@ -1000,7 +1001,7 @@ def restart_for_update():
         try: downloads.halt(); updater.restart()
         except OSError as e:
             log(f"couldn't restart: {e}"); updater.ready.clear()
-            updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart the container"); downloads.start()
+            updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart {'the studio' if plat.NATIVE else 'the container'}"); downloads.start()
 
 def queue_update(what, auto=False):
     """An update check or install as a job in the queue. None if one is already waiting or running."""
@@ -1427,7 +1428,7 @@ def find(jid):
 
 def inside(path, roots):
     rp = os.path.realpath(path)
-    return any(rp == r or rp.startswith(r + "/") for r in map(os.path.realpath, roots))
+    return any(plat.under(rp, os.path.realpath(r)) for r in roots)
 
 def script(name): return FileResponse(here("static", name), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 @app.get("/boards.js")
@@ -1652,7 +1653,7 @@ def api_update_run(what: str):
 
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas():
-    path = os.path.join(ROOT, "config", "IDEAS.md")
+    path = os.path.join(CONFIG_DIR, "IDEAS.md")
     body = md_to_html(open(path, encoding="utf-8").read()) if os.path.exists(path) else "<p>IDEAS.md not found.</p>"
     return open(here("static", "ideas.html")).read().replace("<!--BODY-->", body)
 
@@ -1687,7 +1688,7 @@ def api_state():
                       "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
-        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "not_downloaded": gone, "profiles": cfg,
+        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
                 "default_models": defaults, "edit_models": edits, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
@@ -2035,7 +2036,7 @@ def parent_of(j, by_out, by_name):
     if src.startswith("pipeline:"): return src.split(":", 1)[1]
     if j["kind"] == "texture" and j["params"].get("mesh"): return by_out.get(j["params"]["mesh"])
     img = j["inputs"].get("image")
-    if j["kind"] == "3d" and img and "/inputs/" in img:   # sent from an image: the copy keeps the file name
+    if j["kind"] == "3d" and img and "inputs" in plat.parts(img)[:-1]:   # sent from an image: the copy keeps the file name
         cands = by_name.get(os.path.basename(img), [])
         cands = [c for c in cands if c["created"] <= j["created"]]
         if cands: return max(cands, key=lambda c: c["created"])["id"]
@@ -2080,8 +2081,7 @@ def api_cancel(jid: str):
         elif j["status"] == "running":
             j["cancel"] = True
             if (proc := current["proc"]):
-                try: os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError: pass             # it just ended by itself
+                plat.kill_tree(proc)
         save()
     return {"ok": True}
 
@@ -2094,7 +2094,7 @@ def api_retry(jid: str):
             require("system")
             if pending_update(): raise HTTPException(409, "an update is already in the queue")
         if j["status"] in ("failed", "cancelled"):
-            if j.get("dir") and os.path.isdir(j["dir"]) and "/processing/" not in j["dir"]:
+            if j.get("dir") and os.path.isdir(j["dir"]) and not plat.under(j["dir"], sdir(j["kind"], "processing")):
                 for o in j["outputs"]:          # copies already in the library from the failed run
                     if o.get("work") and os.path.isfile(o["path"]): os.remove(o["path"])
                 move_project(j, "processing")
@@ -2440,4 +2440,8 @@ if __name__ == "__main__":
         threads[name] = threading.Thread(target=fn, daemon=True, name=name); threads[name].start()
     downloads.start()
     updater.schedule(lambda: queue_update("now", auto=True))
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8190")), log_level="warning")
+    uvicorn.run(app, host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8190")), log_level="warning")
+    # stopped: without a container around it, a running model would stay behind. Its job starts again next time.
+    with lock:
+        if current["proc"]: plat.kill_tree(current["proc"], force=True)
+        downloads.halt(); sys.stdout.flush(); os._exit(0)

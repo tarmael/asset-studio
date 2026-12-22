@@ -23,6 +23,11 @@ Pick the build:
 | RX 5000/6000 (gfx101x/gfx103x) | `compose.rocm.yaml` | `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030`/`gfx1031`/`gfx1032`: AMD's dev builds, nightly, tell the user |
 | Older AMD, Intel, no GPU | none here | tell the user: not supported by these builds |
 
+**No Docker, or Windows?** Use the install without a container: `./install.sh` (Linux x86-64) or `install.bat` (Windows), then `./start.sh` or `start.bat`.
+README, "Set up without a container", has the options and what is left out (no 3D on RX 5000/6000, Intel or no GPU). Do the licence step below first,
+skip the `docker compose` lines in step 3, and go on with step 4 (`python` instead of `python3` on Windows). It is newer than the container: read what
+the installer prints under "Checking" and tell the user about anything that says FAILED. `docs/TESTED.md` lists which cards and systems have really been run.
+
 Needs: about 100 GB free disk for the usual models (about 60 GB with `SKIP_AUDIO=1 SKIP_PAINT_FULL=1`; `--plan` gives the exact number) (SSD preferred), 32 GB RAM recommended, 8 GB+ VRAM (or 32 GB+
 unified memory on Strix Halo). If short on any of these, tell the user before downloading.
 
@@ -80,7 +85,7 @@ A failed step is tried a second time by itself (`system.max_attempts`), so also 
 In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of memory, lower
 settings in `config.json` → `gpu.overrides` (e.g. `{"shape_resident_gb": 3, "paint21_attn_mb": 128}`); it applies from the
 next job, no restart. Check `GPU PROFILE` in the run log for what was used. The 12/16/24 GB profiles are
-unverified estimates: tell the user, and ask them to report their results as a GitHub issue (README, "Tuning for your GPU").
+unverified estimates: tell the user, and ask them to report their results as a GitHub issue (`docs/TESTED.md`, "Adding yours").
 
 Watch the queue with `GET /api/state` and wait until **no job is queued or running**; report every job
 that finished, including failures, with its error. Don't trust a waiting script you haven't run once.

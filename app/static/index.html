@@ -538,7 +538,8 @@ async function refresh() {
   $("#ram").textContent = H.ram_total_gb ? `${H.ram_used_gb} / ${H.ram_total_gb} GB` : "–";
   $("#disk").textContent = H.disk_free_gb != null ? `${H.disk_free_gb} GB` : "–";
   const bad = (S.trouble || []).join(" · "), tb = $("#trouble"); tb.hidden = !bad; if (tb.textContent !== bad) tb.textContent = bad;
-  const gone = Object.keys(S.not_downloaded || {}), nd = $("#notdl"), nt = gone.length ? `Not downloaded, so not offered: ${[...new Set(gone.map(k => esc(k.split(".").slice(1).join("."))))].join(", ")}.${S.me?.can?.system ? ` <a href="/settings?tab=_models" target="_blank" rel="noopener" style="color:var(--acc)">Get them in Settings</a>` : ""}` : "";
+  const gone = Object.keys(S.not_downloaded || {}).filter(k => !S.no_3d || !/^(i2m|m2t)\./.test(k)), nd = $("#notdl"); let nt = gone.length ? `Not downloaded, so not offered: ${[...new Set(gone.map(k => esc(k.split(".").slice(1).join("."))))].join(", ")}.${S.me?.can?.system ? ` <a href="/settings?tab=_models" target="_blank" rel="noopener" style="color:var(--acc)">Get them in Settings</a>` : ""}` : "";
+  if (S.no_3d) { nt += (nt ? "<br>" : "") + esc(S.no_3d) + "." }
   nd.hidden = !nt; if (nd.dataset.t !== nt) { nd.dataset.t = nt; nd.innerHTML = nt }
   const sk = JSON.stringify(S.styles || {}); if (sk !== stylesBuilt) { stylesBuilt = sk; const el = $("#style"), v = el.value;
     el.innerHTML = `<option value="">None: the prompt as written</option>` + Object.entries(S.styles || {}).map(([k, d]) => `<option value="${esc(k)}">${esc(k)}${d ? ": " + esc(d) : ""}</option>`).join(""); el.value = (S.styles || {})[v] !== undefined ? v : "" }
@@ -591,12 +592,12 @@ function describe(j) {
   if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + (j.params.style ? `[${esc(j.params.style)}] ` : "") + esc(j.params.prompt);
   if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
   if (j.kind === "export") return `${count(j.params.items.length, "asset")} into ${esc(j.params.pack)}.zip`;
-  if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split("/").pop());
+  if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split(/[\\/]/).pop());
   if (j.kind === "rip") return `${RIPMODE[j.params.mode || "clean"]} with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
-  if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split("/").pop()) + " with " + esc(j.params.texture.join(", "));
+  if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split(/[\\/]/).pop()) + " with " + esc(j.params.texture.join(", "));
   if (j.kind === "3dmv") return "views: " + Object.keys(j.inputs).join(", ") + tex;
-  return esc((j.inputs.image || "").split("/").pop()) + tex;
+  return esc((j.inputs.image || "").split(/[\\/]/).pop()) + tex;
 }
 function renderQueue() {
   // three lists: running; waiting, in the order the worker will take them (the server's list order, so a
@@ -683,7 +684,7 @@ let lastResKey = "";
 const keyOf = list => JSON.stringify([list.map(o => [o.path, o.job.status, placesOf(o)]), S.folders]);
 const myFile = o => S.me?.can?.queue || (o.job.user && o.job.user === S.me?.name);
 // Move, Share, Duplicate and Delete; a running job still files its own results
-const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}, placesOf(o), o.path.split("/").pop(), myFile(o) ? null : ["duplicate"]) +
+const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}, placesOf(o), o.path.split(/[\\/]/).pop(), myFile(o) ? null : ["duplicate"]) +
   (myFile(o) ? `<button class="btn s del" data-del="${esc(o.path)}" title="Delete this file" aria-label="Delete">✕</button>` : "");
 const imageCard = o => `<div class="card">
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
@@ -698,7 +699,7 @@ const imageCard = o => `<div class="card">
       </div></div>`;
 const modelCard = o => `<div class="card">
       <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? 'autoplay animation-name="idle"' : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
-      <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         ${o.rigged ? `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
@@ -708,7 +709,7 @@ const modelCard = o => `<div class="card">
     </div>`;
 const packCard = o => `<div class="card">
       <div class="noimg fico" aria-hidden="true">🗜</div>
-      <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}</div>
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .zip</a>${fileBtns(o)}</div></div>`;
 const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "licence not known", no: "not for commercial use"};
 // a model in the big viewer, with a button per animation
@@ -791,7 +792,7 @@ async function send3d(path) {
 function areaDialog(path) {
   const methods = S.repaint_methods || [];
   if (!methods.length) return toast("No repaint profile (e.g. klein) set up: Settings → Texture");
-  modal(`<div class="dialog area"><h3>Repaint area · ${esc(path.split("/").pop())} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
+  modal(`<div class="dialog area"><h3>Repaint area · ${esc(path.split(/[\\/]/).pop())} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
     <div class="areawrap">
       <model-viewer id="amv" src="${fileUrl(path)}" camera-controls touch-action="none" shadow-intensity="1" interaction-prompt="none"></model-viewer>
       <div class="areactl">
@@ -957,14 +958,14 @@ async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
   const what = n => ["rig", "export"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
-    n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split("/").pop()) :
+    n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split(/[\\/]/).pop()) :
     n.kind === "rip" ? (n.params.mode === "upscale" ? "upscaled with " : "ripped out and cleaned up with ") + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
-    "from " + esc((n.inputs.image || "").split("/").pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
+    "from " + esc((n.inputs.image || "").split(/[\\/]/).pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
   const outs = n => n.outputs.map(o => o.type === "image" || /\.(png|jpe?g|webp)$/i.test(o.path)
-    ? `<img src="${fileUrl(o.path)}" title="${esc(o.path.split("/").pop())}" data-hz="${esc(o.path)}">`
-    : o.type === "pack" ? `<a class="btn s" href="${fileUrl(o.path)}" download>${esc(o.path.split("/").pop())}</a>`
-    : `<button class="btn s" data-h3="${esc(o.path)}" title="Open in the 3D viewer">${esc(o.path.split("/").pop())}${o.method ? " · " + esc(o.method) : o.shape ? " · " + esc(o.shape) : ""}</button>`).join("");
+    ? `<img src="${fileUrl(o.path)}" title="${esc(o.path.split(/[\\/]/).pop())}" data-hz="${esc(o.path)}">`
+    : o.type === "pack" ? `<a class="btn s" href="${fileUrl(o.path)}" download>${esc(o.path.split(/[\\/]/).pop())}</a>`
+    : `<button class="btn s" data-h3="${esc(o.path)}" title="Open in the 3D viewer">${esc(o.path.split(/[\\/]/).pop())}${o.method ? " · " + esc(o.method) : o.shape ? " · " + esc(o.shape) : ""}</button>`).join("");
   const draw = n => `<li><div class="hn ${n.current ? "cur" : ""} ${n.status}">
       <span class="k ${n.kind}">${kindLabel[n.kind]}</span> <b>${esc(n.name)}</b>
       <span class="hm">${esc(n.status)} · ${when(n.finished || n.created)}</span>
@@ -980,7 +981,7 @@ async function showHistory(id) {
 }
 function bindDelete() {
   $$("[data-del]").forEach(b => b.onclick = () => {
-    const path = b.dataset.del, name = path.split("/").pop();
+    const path = b.dataset.del, name = path.split(/[\\/]/).pop();
     modal(`<div class="dialog"><h3>Delete ${esc(name)}?</h3>
       <div class="hint">${PLACE[path]?.at.length > 1 ? "<b>It will disappear from every folder it is shared with.</b> " : ""}The file is deleted. This can't be undone.</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn danger" id="delyes">✕ Delete</button>
@@ -1105,7 +1106,7 @@ function tuneField(f, sec, prof, v) {
 async function openPipe(which, mesh) {
   const from = document.activeElement;
   if (which === "tex") PIPE.tex = {...structuredClone(PIPE.job), heightMode: "default", height: ""};
-  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split("/").pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : "Image → 3D pipeline";
+  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split(/[\\/]/).pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : "Image → 3D pipeline";
   modal(`<div class="dialog pipe" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <header><h3>${esc(title)}</h3><button class="btn s" data-close>Close</button></header>
     <div class="pipebody"></div>

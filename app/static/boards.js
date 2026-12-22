@@ -112,7 +112,7 @@ function itemHtml() {
         ${pic ? `<button class="btn s" data-to3d="${esc(pic.path)}">→ 3D</button>
           <button class="btn s" id="steps3d" title="Which 3D models and textures → 3D makes (shared with Image → 3D)">3D steps…</button>` : ""}
         ${pic && !src ? `<div class="tabs"><button data-rv="clear" class="${R.view === "white" ? "" : "on"}">Transparent</button><button data-rv="white" class="${R.view === "white" ? "on" : ""}">White</button></div>` : ""}
-        ${pic ? `<a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split("/").pop())}">⇩ Download</a>` : ""}
+        ${pic ? `<a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split(/[\\/]/).pop())}">⇩ Download</a>` : ""}
         ${pic && canRip() ? placeBtns({board: B.id, item: x.id}, x.folders, x.name, [...(edit ? ["share"] : []), "duplicate"]) : ""}
         ${pic && edit ? (B.cover_path === pic.path ? `<div class="hint">This is the board's cover.</div>` : `<button class="btn s" id="setcover">Set as cover</button>`) : ""}
         ${edit ? `<button class="btn s" id="upcover">Upload a cover…</button>` : ""}
@@ -124,7 +124,7 @@ function itemHtml() {
         <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}</span></button>`).join("")}</div>` : ""}
     ${made.length || making.length ? `<h3 class="riph">3D models</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
       <div class="grid">${made.map(o => `<div class="card"><model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" loading="lazy"></model-viewer>
-        <div class="meta"><b>${esc(o.path.split("/").pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}</div>
+        <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}</div>
         <div class="acts"><button class="btn s" data-big="${esc(o.path)}">Enlarge</button><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div></div>`).join("")}</div>` : ""}
     <h3 class="riph">Pieces ripped out of this</h3>
     ${kids.length ? `<div class="grid">${kids.map(pieceCard).join("")}</div>` : `<div class="empty">None yet.</div>`}`;

@@ -75,6 +75,9 @@ def chunked_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=
     return _sdpa(q, k, v, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kw)
 F.scaled_dot_product_attention = chunked_sdpa
 
+import plat
+try: import custom_rasterizer                              # compiled, in the Docker images
+except ImportError: import soft_raster; sys.modules["custom_rasterizer"] = soft_raster
 sys.path.insert(0, os.path.join(VENDOR, "hy3d2"))
 import numpy as np, cv2, trimesh
 from PIL import Image
@@ -101,8 +104,7 @@ def cutout(img):
 def free_ram_gb(extra=0.0):
     """MemAvailable, plus `extra` GiB the system frees on demand but doesn't report as available
     (config.json system.free_ram_extra_gb, e.g. for a filesystem cache that sits outside the page cache)."""
-    info = dict(l.split(":", 1) for l in open("/proc/meminfo"))
-    return int(info["MemAvailable"].split()[0]) * 1024 / 2**30 + max(0.0, extra)
+    return plat.memory()[1] / 2**30 + max(0.0, extra)
 
 AZIM_PAINT = [0, 90, 180, 270, 0, 180]          # Paint's six cameras (front, left, back, right, top, bottom)
 _upscaler = False

@@ -68,7 +68,7 @@ try:
     get("kokoro"); check(done("kokoro") and "kokoro" in cfg()["audio"]["profiles"], "and an audio model, with its section")
     r = get("stable-audio"); check(r.status_code == 409 and "terms" in r.json()["detail"], "a model with terms asks for a token first")
     check(c.post("/api/models/token", json={"token": "../x y"}).status_code == 400, "nonsense isn't a token"); r = c.post("/api/models/token", json={"token": "test_only_1"}); f = T + "/models/audio/hf/token"
-    check(os.stat(f).st_mode & 0o777 == 0o600 and "test_only_1" not in r.text + c.get("/api/models").text, "it is kept private"); asked.clear(); get("stable-audio"); check(done("stable-audio") and all(a[2] == "Bearer test_only_1" for a in asked), f"and used: {dl('stable-audio')} {set(a[2] for a in asked)}")
+    check((os.name == "nt" or os.stat(f).st_mode & 0o777 == 0o600) and "test_only_1" not in r.text + c.get("/api/models").text, "it is kept private"); asked.clear(); get("stable-audio"); check(done("stable-audio") and all(a[2] == "Bearer test_only_1" for a in asked), f"and used: {dl('stable-audio')} {set(a[2] for a in asked)}")
 
     check(get("klein", "Q99").status_code == 400 and get("nonsense").status_code == 404, "unknown sizes and models are refused")
     sp = D.gm.space; D.gm.space = lambda: 1000; r = get("klein9b"); check(r.status_code == 409 and "disk space" in r.json()["detail"], "not enough disk space: refused before it starts"); D.gm.space = sp

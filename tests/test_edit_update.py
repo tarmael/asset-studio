@@ -4,7 +4,7 @@
 """
 import io, json, os, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.join(HERE, "..", "app"); T = tempfile.mkdtemp()
-os.environ.update(DATA=T + "/data", STUDIO=T + "/studio", CONFIG=T + "/config.json", GPU_SYSFS=T + "/nogpu", PATH=T + "/bin:" + os.environ["PATH"], FAKE_LOG=T + "/calls")
+os.environ.update(DATA=T + "/data", STUDIO=T + "/studio", CONFIG=T + "/config.json", GPU_SYSFS=T + "/nogpu", PATH=T + "/bin" + os.pathsep + os.environ["PATH"], FAKE_LOG=T + "/calls")
 os.makedirs(T + "/bin"); os.makedirs(T + "/data")
 cfg = json.load(open(os.path.join(HERE, "..", "config", "config.json")))
 cfg["t2i"]["profiles"]["noedit"] = cfg["t2i"]["profiles"]["klein"] | {"edit": False}
@@ -22,6 +22,9 @@ sys.path.insert(0, APP)
 import server, updater
 from PIL import Image
 from fastapi.testclient import TestClient
+
+if os.name == "nt":       # Windows can't run a script by its first line
+    run = server.run_logged; server.run_logged = lambda job, cmd, *a, **k: run(job, ([sys.executable, T + "/bin/sd-cli"] if cmd[0] == "sd-cli" else [cmd[0]]) + cmd[1:], *a, **k)
 
 fails = 0
 def check(ok, msg):

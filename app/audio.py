@@ -104,6 +104,7 @@ elif a.engine == "ace-step":
         dist.get_world_size = lambda *a, **k: 1
         dist.all_reduce = lambda *a, **k: None
         sys.modules["torch.distributed.nn"] = dist.nn = types.ModuleType("torch.distributed.nn")
+    import plat
     from acestep.handler import AceStepHandler
     from acestep.inference import GenerationParams, GenerationConfig, generate_music
     # ACE-Step looks for <project_root>/checkpoints/<model> and writes code files into those folders, but the
@@ -117,7 +118,7 @@ elif a.engine == "ace-step":
             t = os.path.join(dst, f)
             if os.path.lexists(t): continue
             if f.endswith((".py", ".json", ".txt")): shutil.copy(os.path.join(d, f), t)   # small files ACE may rewrite
-            else: os.symlink(os.path.join(d, f), t)
+            else: plat.link(os.path.join(d, f), t)
     dit = AceStepHandler()
     msg, ok = dit.initialize_service(project_root=root, config_path="acestep-v15-turbo", device=dev,
                                      offload_to_cpu=True, offload_dit_to_cpu=True)

@@ -25,7 +25,7 @@ button{margin-top:16px;width:100%;background:var(--acc);color:#1b1407;border:0;b
   <button>Sign in</button>
   <div id="msg"></div>
   <div class="dim">Forgot the password? On the computer running Asset Studio:<br>
-    <code>docker compose -f compose.&lt;gpu&gt;.yaml exec studio python3 /app/auth.py reset studio</code></div>
+    <code>docker compose -f compose.&lt;gpu&gt;.yaml exec studio python3 /opt/asset-studio/app/auth.py reset studio</code> or, without a container, <code>start --reset-password studio</code></div>
 </form>
 <script>
 const next = new URLSearchParams(location.search).get("next") || "/";

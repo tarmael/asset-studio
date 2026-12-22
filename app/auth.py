@@ -22,6 +22,7 @@ current and future image, 3D and texture model, and 'admin' covers everything:
       gen.audio[.<profile>]         audio
 
 Recovery (run on the host):  docker compose -f compose.<gpu>.yaml exec studio python3 /opt/asset-studio/app/auth.py reset studio
+                               without a container:  start.bat --reset-password studio   or   ./start.sh --reset-password studio
 """
 import contextvars, fnmatch, hashlib, hmac, ipaddress, json, os, re, secrets, sys, threading, time
 

@@ -4,3 +4,4 @@ __pycache__/
 asset-studio/
 models/
 !tests/models/
+native/

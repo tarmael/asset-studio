@@ -5,7 +5,7 @@ import io, json, os, re, shutil, struct, sys, tempfile, threading, time, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); T = tempfile.mkdtemp(); CFG = T + "/config.json"
 shutil.copy(os.path.join(HERE, "..", "config", "config.json"), CFG)
 os.environ.update(STUDIO=T, DATA=T + "/system", CONFIG=CFG, GPU_SYSFS="/nonexistent", RETRY_WAIT_SECONDS="0", MODELS_ROOT=T + "/none",
-                  PATH=os.path.dirname(sys.executable) + ":" + os.environ["PATH"])
+                  PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"])
 os.makedirs(T + "/system"); sys.path.insert(0, os.path.join(HERE, "..", "app"))
 import numpy as np, trimesh
 from PIL import Image

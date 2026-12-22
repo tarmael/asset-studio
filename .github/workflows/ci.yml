@@ -26,7 +26,7 @@ jobs:
           print("ok:", {s: list(c[s]["profiles"]) for s in ("t2i", "i2m", "m2t")})
           PY
       - name: Shell scripts parse
-        run: bash -n scripts/download-models.sh
+        run: bash -n scripts/download-models.sh && bash -n install.sh && bash -n start.sh
       - name: Compose files are valid
         run: |
           docker compose -f compose.nvidia.yaml config -q
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: {test: [areamask, downloads, edit_update, get_models, image_models, library, packs, queue, rip]}
+      matrix: {test: [areamask, downloads, edit_update, get_models, image_models, library, native, packs, queue, rip]}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -47,10 +47,38 @@ jobs:
       - run: python -B tests/test_${{ matrix.test }}.py
         timeout-minutes: 10
 
+  install:
+    # The install without a container, for a computer with no usable card: install, check, start, and stop.
+    strategy:
+      fail-fast: false
+      matrix: {os: [windows-latest, ubuntu-latest]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libgl1 libopengl0 libegl1 libgomp1 libvulkan1 mesa-vulkan-drivers && ./install.sh --gpu none
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: install.bat --gpu none
+      - name: It starts and answers
+        shell: bash
+        run: |
+          PY=native/venv/bin/python; [ "$RUNNER_OS" = Windows ] && PY=native/venv/Scripts/python.exe
+          $PY scripts/native.py start --no-browser --port 29990 & sleep 25
+          curl -sf http://127.0.0.1:29990/api/health && curl -sf http://127.0.0.1:29990/api/state | grep -q no_3d
+          kill %1 || true
+      - name: The studio's own tests
+        shell: bash
+        env: {PYTHONUTF8: "1"}
+        run: |
+          PY=native/venv/bin/python; [ "$RUNNER_OS" = Windows ] && PY=native/venv/Scripts/python.exe
+          bad=0; for t in tests/test_*.py; do echo "== $t"; $PY -B $t || { echo "FAILED: $t"; bad=1; }; done; exit $bad
+
   build:
     # Builds both images without models or a GPU (compile only). Slow: runs on tags and by hand.
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    needs: [check, test]
+    needs: [check, test, install]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

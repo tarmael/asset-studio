@@ -4,7 +4,7 @@ import errno, json, os, shutil, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); T = tempfile.mkdtemp(); CFG = T + "/config.json"
 shutil.copy(os.path.join(HERE, "..", "config", "config.json"), CFG)
 os.environ.update(STUDIO=T, DATA=T + "/system", CONFIG=CFG, GPU_SYSFS="/nonexistent", RETRY_WAIT_SECONDS="0", MODELS_ROOT=T + "/no-models",
-                  PATH=os.path.dirname(sys.executable) + ":" + os.environ["PATH"])
+                  PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"])
 os.makedirs(T + "/system"); sys.path.insert(0, os.path.join(HERE, "..", "app"))
 from fastapi.testclient import TestClient
 import server as S, catalog, auth

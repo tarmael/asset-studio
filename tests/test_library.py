@@ -21,7 +21,7 @@ def result(name, kind="t2i", folder=None, ext=".png", **out):
     j = S.add_job(kind, jn, {"prompt": "p"}, {"image": f}, folder=d, place=folder); j["user"] = "studio"
     j["outputs"].append({"type": "image", "path": f, **out}); S.finish_project(j, "done", None); j["status"] = "done"
     return j
-rel = lambda p: os.path.relpath(p, T)
+rel = lambda p: os.path.relpath(p, T).replace(os.sep, "/")
 place = lambda action, path, folder="", source="", code=200: post("/api/assets/place", {"items": [{"path": path}], "action": action, "folder": folder, "source": source}, code)
 new = lambda name, parent="": post("/api/folders", {"name": name, "parent": parent})
 try:
@@ -29,7 +29,7 @@ try:
     check(os.path.isdir(T + "/library/Goblin- game-/Props"), "folders on disk look like the ones in the app")
     check(new("props", gob["id"])["dir"] == "props (2)" and new("Unsorted")["dir"] != "Unsorted" and new("../../x")["dir"].count("/") == 0, "names that clash or can't be a folder name")
     j = result("claw", folder=props["id"]); o = j["outputs"][0]
-    check(rel(o["path"]) == "library/Goblin- game-/Props/claw.png" and "/jobs/images/done/claw/" in o["work"], f"a result lands in its folder: {rel(o['path'])}")
+    check(rel(o["path"]) == "library/Goblin- game-/Props/claw.png" and "/jobs/images/done/claw/" in o["work"].replace(os.sep, "/"), f"a result lands in its folder: {rel(o['path'])}")
     u = result("loose"); check(rel(u["outputs"][0]["path"]) == "library/Unsorted/loose.png", "no folder: Unsorted")
 
     place("share", o["path"], other["id"]); check(library.places(j, o) == [props["id"], other["id"]] and "Props" in o["path"], "share: in both folders, one file")

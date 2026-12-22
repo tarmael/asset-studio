@@ -129,6 +129,8 @@ On the computer running Asset Studio:
 docker compose -f compose.nvidia.yaml exec studio python3 /opt/asset-studio/app/auth.py reset studio
 ```
 
+Without a container: `./start.sh --reset-password studio`, or on Windows, in a command prompt in the studio's folder, `start.bat --reset-password studio`.
+
 It asks for a new password (blank = none), enables the user, gives it Admin and signs it out everywhere.
 
 ## What this protects against, and what it doesn't

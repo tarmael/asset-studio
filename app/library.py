@@ -11,6 +11,7 @@ Folders are kept with the job list (system/queue.json). Boards keep their own li
 (boards.py). server.py calls mount() once and hands over itself.
 """
 import copy, os, re, shutil, uuid
+import plat
 from fastapi import HTTPException
 from pydantic import BaseModel
 import auth, boards
@@ -71,7 +72,7 @@ def free(d, fname):
 
 def moved(old, new):
     """A file or folder in the library moved: update every path to it."""
-    fix = lambda p: new + p[len(old):] if p and (p == old or p.startswith(old + "/")) else p
+    fix = lambda p: plat.rebase(p, old, new)
     for j in S.state["jobs"]:
         for o in j["outputs"]: o["path"] = fix(o["path"])
         if j["kind"] == "export": j["params"]["items"] = [fix(p) for p in j["params"].get("items", [])]
@@ -227,7 +228,7 @@ def mount(app, server):
                 if j.get("folder") in gone: j["folder"] = to
             for j in S.state["jobs"]:
                 for o in j["outputs"]:
-                    if any(o["path"].startswith(d + "/") for d in dirs): settle(j, o)
+                    if any(plat.under(o["path"], d) for d in dirs): settle(j, o)
             boards.folders_gone(gone, left)
             S.state["folders"] = [x for x in folders() if x["id"] not in gone]; S.save()
             for d in dirs:                       # files someone else put there keep their folder

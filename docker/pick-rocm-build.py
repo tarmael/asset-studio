@@ -11,6 +11,7 @@ same build. Released means no 2.12.0a0-style preview.
 import html, re, sys, urllib.parse, urllib.request
 
 index = sys.argv[1].rstrip("/")
+plat = "win_amd64" if sys.platform == "win32" else r"(?:many)?linux\w*x86_64"
 py = f"cp{sys.version_info[0]}{sys.version_info[1]}"
 
 def files(pkg):
@@ -18,10 +19,10 @@ def files(pkg):
         return [urllib.parse.unquote(html.unescape(h)).rsplit("/", 1)[-1].split("#")[0] for h in re.findall(r'href="([^"]+)"', r.read().decode())]
 
 def wheels(pkg):
-    """{rocm build: [(version numbers, version)]} for this Python on Linux"""
+    """{rocm build: [(version numbers, version)]} for this Python on this system"""
     out = {}
     for f in files(pkg):
-        m = re.fullmatch(rf"{pkg}-(\d+)\.(\d+)\.(\d+)\+rocm([^-]+)-{py}-{py}-(?:many)?linux\w*x86_64\.whl", f)
+        m = re.fullmatch(rf"{pkg}-(\d+)\.(\d+)\.(\d+)\+rocm([^-]+)-{py}-{py}-{plat}\.whl", f)
         if m: out.setdefault(m[4], []).append((tuple(map(int, m.group(1, 2, 3))), f"{m[1]}.{m[2]}.{m[3]}+rocm{m[4]}"))
     return out
 

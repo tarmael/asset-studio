@@ -1,0 +1,4 @@
+# the same bytes on every system: the updater compares files by their checksum
+* text=auto eol=lf
+*.bat text eol=crlf
+*.glb binary

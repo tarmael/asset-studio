@@ -274,7 +274,7 @@ function modelCard(x, m) {
   const part = x.state === "incomplete" && !ready, prof = x.profiles[0], set = Z ? have && pick.in_use : ready;
   const button = busy ? `<button class="btn s" data-stop="${esc(x.name)}">Stop</button>`
     : set ? "" : have ? `<button class="btn" data-get="${esc(x.name)}">${Z && using ? `Use ${esc(pick.size)}` : "Add to the studio"}</button>`
-    : why ? "" : `<button class="btn" data-get="${esc(x.name)}">${part && !Z ? "Finish download" : "Download"}${Z || !part ? ` (${gb(toGet)})` : ""}</button>`;
+    : why ? (/^3D shapes/.test(why) ? `<span class="dim">${esc(why)}</span>` : "") : `<button class="btn" data-get="${esc(x.name)}">${part && !Z ? "Finish download" : "Download"}${Z || !part ? ` (${gb(toGet)})` : ""}</button>`;
   return `<div class="mdl" data-mdl="${esc(x.name)}"><div class="hd"><b>${esc(x.title)}</b>
       <span class="${ready ? "ok" : part ? "err" : "dim"}">${!m.checked ? "not checked" : ready ? `ready${using ? ` (${esc(using.size)})` : ""}` : busy ? "downloading" : have ? "downloaded, not set up" : part ? "not complete" : "not downloaded"}</span>
       <span class="dim">${esc(x.licence.name)}: ${SELL[x.licence.sell]}</span></div>
@@ -300,13 +300,13 @@ async function renderModels() {
 }
 function drawModels(m, st) {
   const kinds = {t2i: "Pictures", i2m: "3D shapes", m2t: "Textures", audio: "Audio"}, by = {}, c = m.card; m.models.forEach(x => (by[kinds[x.kind] || "Other"] ??= []).push(x));
-  const D_ = st.folders, blocked = m.checked && !m.writable;
+  const D_ = st.folders, blocked = m.checked && !m.writable, whys = Object.values(m.problems).filter(w => !/^(3D shapes|Accept)/.test(w));
   $("#body").innerHTML = `<section>${sectionHead("Models")}
       <p>${c.found ? `Your card: <b>${esc(c.name)}, ${+c.gb.toFixed(1)} GB</b>.` : `Your card couldn't be read, so this assumes <b>${c.gb} GB</b>.`} ${c.chosen ? `Sizes are chosen for the card profile you picked, ${esc(c.profile)}.` : ""} <button class="btn s" data-goto="gpu">Graphics card</button></p>
       <p class="help">The size that suits your card is chosen already, with settings to match. Except where it says tested, that is our estimate: <b>Tell us how it runs</b> helps us correct it. Bigger sizes are more exact and need more memory.
 Downloads run next to the job queue, are checked, and go on where they stopped.</p>
       ${m.checked ? "" : `<p class="err">The models folder isn't there, so what is downloaded can't be checked.</p>`}
-      ${blocked ? `<p class="err">${esc(Object.values(m.problems)[0] || "")}</p>` : ""}
+      ${blocked ? `<p class="err">${esc(whys[0] || "")}</p>` : ""}
       ${Object.entries(by).map(([k, l]) => `<h3 class="stage">${k}</h3>${k === "3D shapes" || k === "Textures" ? `<p class="help">One download for every card. How much of it sits on the card comes from the card profile, ${esc(c.profile)} (${c.profile_tested ? "tested" : "an estimate"}).</p>` : ""}${l.map(x => modelCard(x, m)).join("")}`).join("")}</section>
     <section>${sectionHead("Disk")}<div class="f"><span>Free</span><div>${st.disk_free_gb ?? "?"} of ${st.disk_total_gb ?? "?"} GB</div></div>
       ${Object.entries({library: "Library", jobs: "Working files of jobs", boards: "Ripping boards", inbox: "Inbox"}).map(([k, t]) => `<div class="f"><span>${t}</span><div>${gb(D_[k])}</div></div>`).join("")}

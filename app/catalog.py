@@ -33,7 +33,7 @@ def folder(sec, prof):
     if sec == "audio": return inside(prof.get("model"))
     if sec == "i2m":
         m = prof.get("model", "")
-        if os.path.isabs(m): return inside(m)
+        if m.startswith("/") or os.path.isabs(m): return inside(m)
         return m if prof.get("code") == "triposg" else "Hunyuan/" + m + ("/" + s if (s := (prof.get("load_args") or {}).get("subfolder")) else "")
     if sec == "m2t" and prof.get("method") == "hunyuan-paint":
         p = prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo")

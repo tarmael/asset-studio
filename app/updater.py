@@ -29,6 +29,8 @@ API = os.environ.get("UPDATE_API", "https://api.github.com")
 DOWNLOAD = os.environ.get("UPDATE_DOWNLOAD", "https://codeload.github.com")
 PARTS = ("app", "scripts")
 EVERY = 24 * 3600
+NATIVE = os.environ.get("AS_NATIVE") == "1"
+AGAIN = 75                     # exit code that asks scripts/native.py for a fresh start (Windows can't replace a running process)
 TRIES = 3                      # starts without a confirmed run before a version is given up
 MAX_BYTES = 200 * 2**20
 
@@ -71,7 +73,7 @@ def number(v):
 def image_version():
     """The Docker image's number, copied into it when it is built; images from before that are 1."""
     try:
-        with open("/etc/asset-studio-image") as f: return int(f.read().split()[0])
+        with open(os.environ.get("IMAGE_VERSION_FILE", "/etc/asset-studio-image")) as f: return int(f.read().split()[0])
     except (OSError, ValueError, IndexError): return 1
 
 
@@ -176,10 +178,11 @@ def install(v, stopped=lambda: False):
         if not os.path.exists(os.path.join(tmp, "app", "updater.py")):
             raise UpdateError(f"{v['name']} is from before the studio could update itself, so it couldn't update again: install it by hand if you need it")
         if need > image_version():
-            raise UpdateError(f"{v['name']} needs a newer Docker image: update by hand once (git pull, then docker compose up -d --build)")
+            raise UpdateError(f"{v['name']} needs " + ("newer parts around the studio: get the new version by hand once (git pull, or download it again) and run the installer" if NATIVE
+                              else "a newer Docker image: update by hand once (git pull, then docker compose up -d --build)"))
         r = subprocess.run([sys.executable, "-c", "import server"], cwd=os.path.join(tmp, "app"), capture_output=True, text=True, timeout=180,
                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-        if r.returncode: raise UpdateError(f"{v['name']} doesn't start in this container, so it was not installed: "
+        if r.returncode: raise UpdateError(f"{v['name']} doesn't start here, so it was not installed: "
                                            + ((r.stderr.strip().splitlines() or ["no reason given"])[-1])[:300])
         if stopped(): return False
         if s["current"] and s["current"]["sha"] == v["sha"]: s["current"] = None
@@ -247,6 +250,7 @@ def info():
 def restart():
     """Replace this process with a fresh start. The process id stays, so the container doesn't notice."""
     sys.stdout.flush(); sys.stderr.flush()
+    if os.name == "nt": os._exit(AGAIN)
     os.environ["ASSET_STUDIO_BASE"] = BASE
     os.execv(sys.executable, [sys.executable, os.path.join(BASE, "server.py")])
 
@@ -269,6 +273,11 @@ def boot(log=print):
         log(f"update: starting the container's own code instead ({e!r})"); return
     log(f"update: running {cur['name']}"); sys.stdout.flush()
     os.environ["ASSET_STUDIO_BASE"] = BASE
+    if os.name == "nt":
+        p = subprocess.Popen([sys.executable, target])
+        while True:
+            try: os._exit(p.wait())
+            except KeyboardInterrupt: pass                       # Ctrl+C reaches both: the studio ends by itself
     os.execv(sys.executable, [sys.executable, target])
 
 RUNNING = content(HERE)          # what this process is, read once at start: the mounted files can change under it

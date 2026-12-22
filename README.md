@@ -31,22 +31,30 @@ Open it at `http://<host>:29995`.
 
 ## Which build
 
-| Your hardware | Use | Status |
-|---|---|---|
-| NVIDIA (RTX 30/40/50) | `compose.nvidia.yaml` | **untested**: written for CUDA 12.8, not yet run |
-| AMD Strix Halo (Ryzen AI Max) | `compose.rocm.yaml` (default `GFX=gfx1151`) | **untested** |
-| AMD RX 7000 / RX 9000 | `compose.rocm.yaml` with `GFX=gfx110X-all` / `gfx120X-all` | **untested** |
-| AMD RX 5000 / RX 6000 (RDNA1/2) | `compose.rocm.yaml` with `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030` etc. | tested on an RX 5500 XT (gfx1012); uses AMD's development builds (PyTorch 2.17, ROCm 10.4) |
+Two ways to run it: in a **container** (Linux with Docker), or **without one** on Windows or Linux with an install script.
+
+| Your hardware | OS | Container | Without a container |
+|---|---|---|---|
+| NVIDIA RTX 30 / 40 / 50 | Linux | `compose.nvidia.yaml` | `./install.sh` |
+| NVIDIA RTX 30 / 40 / 50 | Windows | – | `install.bat` |
+| AMD RX 7000 / RX 9000 | Linux | `compose.rocm.yaml` with `GFX=gfx110X-all` / `gfx120X-all` | `./install.sh` |
+| AMD RX 7000 / RX 9000 | Windows | – | `install.bat` |
+| AMD Strix Halo (Ryzen AI Max) | Linux | `compose.rocm.yaml` | `./install.sh` |
+| AMD Strix Halo (Ryzen AI Max) | Windows | – | `install.bat` |
+| AMD RX 5000 / RX 6000 (RDNA 1/2) | Linux | `compose.rocm.yaml` with `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030` etc.; uses AMD's development builds | `./install.sh`: pictures only |
+| AMD RX 5000 / RX 6000, Intel and others | Windows | – | `install.bat`: pictures only |
+
+**Only the RX 5500 – 5700 container row has been confirmed on a real card.** [docs/TESTED.md](docs/TESTED.md) lists what has been run, on what, and how to add yours.
 
 The app itself detects the GPU family at start-up (see `app/gpuinfo.py`) and adapts its stats and fan
-control; the Dockerfile is what differs per vendor.
+control; what differs per vendor is the Dockerfile, or what the install script fetches.
 
 ## Version
 
 0.1 (`app/VERSION`, git tag `v0.1.0`). Check a running build with `python3 scripts/smoke-test.py`: one
 prompt through image, 3D and two texture methods, failing if any job fails.
 
-## Set up
+## Set up in a container
 
 Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.
 
@@ -125,6 +133,36 @@ then replaces an update installed from the page.
 *Publishing a release* (maintainers): raise `app/VERSION` and push to `main`, then push a tag with the same number; its
 message becomes the release notes: `git tag -a v0.2.0 && git push origin v0.2.0`. GitHub builds both images (about an hour)
 and publishes the release if they pass. If the change needs a rebuilt image, raise `docker/IMAGE_VERSION` too. A fork can point its studio at itself with the `UPDATE_REPO` environment variable.
+
+## Set up without a container (Windows and Linux)
+
+Get the code (`git clone`, or on GitHub **Code → Download ZIP** and unpack it, on Windows somewhere short like `C:\AssetStudio`). Then:
+
+| | Windows | Linux (x86-64) |
+|---|---|---|
+| Install | double-click `install.bat` | `./install.sh` |
+| Start | double-click `start.bat` | `./start.sh` |
+| Download models from the command line | `models.bat plan`, `models.bat get klein` | `bash scripts/download-models.sh` |
+
+You only need an up-to-date graphics driver. The installer finds your card and puts everything (its own Python, PyTorch, stable-diffusion.cpp's
+ready-made build, the 3D models' code) into `native/`: about 14 GB for NVIDIA, 20 GB for AMD, 5 GB for pictures only. Nothing goes anywhere else, and
+no administrator rights are needed; deleting `native/` removes it. If it stops half-way, run it again. When it is done, start the studio, and download
+models under **Settings → Models and disk**.
+
+Options for the installer: `--audio` adds music, sound effects and narration (8 GB more); `--gpu nvidia`, `rx7000`, `rx9000`, `strix` or `none` when it
+picked the wrong card. For starting: `--lan` lets other computers on your network in (otherwise only this one can open it), `--port 8000`, `--no-browser`.
+
+What is different from the container:
+
+- **3D and texturing need an NVIDIA card, or an RX 7000, RX 9000 or Strix Halo.** On other cards you get pictures (through Vulkan), asset ripping,
+  materials, rigging and packs, and the studio says that 3D is left out. An RX 5000 or 6000 can do 3D in the container on Linux.
+- Texture baking uses a rasterizer written in PyTorch (`app/soft_raster.py`) instead of a compiled one, so you don't need a compiler. It gives the same result, more slowly.
+- On Windows, AMD cards show no load or temperature, and there is no fan control.
+- For music and narration with `--audio` on Linux, also install `espeak-ng` and `ffmpeg` from your distribution.
+
+Models, library and settings are in the same folders either way (`models/`, `asset-studio/`, `config/`), so you can change between container and
+no container; just don't run both at once. **Settings → Updates** works too. When it says a version needs newer parts, get the code again and run the
+installer once more. `python scripts/native.py check` (with the Python in `native/venv`) shows whether every part loads.
 
 ## Asset packs
 
@@ -260,6 +298,7 @@ Other things to tune:
 
 ## More docs
 
+- [docs/TESTED.md](docs/TESTED.md): confirmed graphics cards and systems, and how to add yours
 - [docs/MODELS.md](docs/MODELS.md): which models fit your GPU, and adding or comparing models in `config.json`
 - [AGENTS.md](AGENTS.md): step-by-step build instructions for an AI agent setting this up for someone
 - [docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md): connecting an AI agent to a running studio (MCP for each harness, or HTTP)
