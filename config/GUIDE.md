@@ -99,6 +99,18 @@ pick other methods. Side and back views from an image model don't always match t
 so check the three images in `jobs/images/done/<job>/` if the model looks odd. The wording used for each
 view is in the `turnaround` section of `config.json`.
 
+## Characters: the same one in many pictures
+
+Optional, for `klein` and `klein9b` only. In the Text → image tab press **Save a new character…**, or **Save character** on an
+image in Results: give it a name, 1 to 4 pictures and, if you like, what must stay the same ("silver hair, blue ribbon").
+Then pick it under **Character** and write only the new pose or scene. It works with styles, one job per line, turnarounds
+and 3D. Small details can still change from picture to picture, and each saved picture needs more memory: start with one
+clear full-body picture on a plain background. Deleting a character keeps the pictures made with it.
+
+**Consistency LoRA** (klein 9B only, 0.3 GB): `bash scripts/download-models.sh klein9b-consistency`, or Settings → Models. A tick
+box then appears when klein9b is ticked. It is used when drawing from pictures: a character, an edit, or the side and back of a
+turnaround. klein 9B is non-commercial, with or without it. There is none for klein 4B, which uses the saved pictures alone.
+
 ## Materials: seamless textures for buildings and scenery
 
 The **Material** tab (or `material: yes` in a prompt file) makes a tiling texture set in

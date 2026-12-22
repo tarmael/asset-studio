@@ -6,6 +6,7 @@ A local web app with one GPU queue for game assets:
   folder (one asset, shown in both) or duplicated into one
 - **Text → image** with FLUX.2 klein (4B or 9B), FLUX 3 Image Klein and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
 - **Edit image**: change a picture with a prompt, using up to three more as references; the original is kept
+- **Characters** (optional, klein 4B and 9B): save one from 1 to 4 pictures and draw it again in new poses and scenes
 - **Image → 3D** with Hunyuan3D-2.1 or TripoSG (one image), or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint

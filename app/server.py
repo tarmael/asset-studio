@@ -497,7 +497,7 @@ def run_turnaround(job):
     """Front image from the prompt, then side and back drawn with the front as a reference image,
     then one view-set 3D model per t2i model."""
     p = job["params"]; tc = {**turnaround_cfg(), **job_tune(job, "turnaround")}
-    cfg, models = t2i_models(p)
+    cfg, models = t2i_models(p); who = p.get("character"); pics = [job["inputs"][k] for k in sorted(job["inputs"])] if who else []
     failures = []
     for mi, model in enumerate(models):
         prof, s, seed = t2i_settings(cfg, model, p)
@@ -506,12 +506,14 @@ def run_turnaround(job):
             if job.get("cancel"): return
             set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
             prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"])
+            if who and view == "front": prompt = characters.words(who, prompt)
             fname = f"{job['name']}_{model}_{slot}"
             out = os.path.join(job["dir"], fname + ".png")
-            refs = [views["front"]] if view != "front" else []
+            refs = [views["front"]] if view != "front" else pics
+            said, extra = characters.with_lora(p, model, prompt, refs)
             img, rc = gen_image(job, model, {"prompt": prompt, "seed": seed, "view": slot, "width": s["width"],
-                                             "height": s["height"], "steps": s["steps"], "cfg": s["cfg"]},
-                                sd_cmd(prof, s, prompt, out, seed, refs), out, fname)
+                                             "height": s["height"], "steps": s["steps"], "cfg": s["cfg"]} | ({"character": who["name"]} if who else {}) | ({"consistency": True} if extra else {}),
+                                sd_cmd(prof, s, said, out, seed, refs, extra), out, fname)
             if not img:
                 if job.get("cancel"): return
                 failures.append(f"{model} {view} (exit {rc})"); break
@@ -568,7 +570,8 @@ def run_t2i(job):
     cfg, models = t2i_models(p)
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
-    refs = [job["inputs"][k] for k in sorted(job["inputs"])] if p.get("edit") else []     # the pictures an edit starts from
+    who = p.get("character")
+    refs = [job["inputs"][k] for k in sorted(job["inputs"])] if p.get("edit") or who else []     # the pictures an edit starts from, or a character's
     for model in models:
         prof, s, seed = t2i_settings(cfg, model, p)
         for i in range(int(s.get("count") or 1)):
@@ -576,12 +579,14 @@ def run_t2i(job):
             set_stage(job, f"{model} {n}/{total}")
             fname = f"{job['name']}_{model}_{seed + i}"
             out = os.path.join(outdir, fname + ".png")
-            cmd = sd_cmd(prof, s, s["prompt"], out, seed + i, refs)
+            said, extra = characters.with_lora(p, model, characters.words(who, s["prompt"]) if who else s["prompt"], refs)
+            cmd = sd_cmd(prof, s, said, out, seed + i, refs, extra)
             t0 = time.time()
             rc = run_logged(job, cmd, os.path.join(outdir, fname + ".log"))
             if rc == 0 and os.path.exists(out):
                 meta = {"prompt": s["prompt"], "model": model, "seed": seed + i, "width": s["width"], "height": s["height"],
-                        "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)} | ({"edit": True} if refs else {})
+                        "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)} | ({"edit": True} if p.get("edit") else {}) | \
+                       ({"character": who["name"]} if who else {}) | ({"consistency": True} if extra else {})
                 json.dump(meta, open(os.path.join(outdir, fname + ".json"), "w"), indent=1)
                 with lock:
                     job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed + i,
@@ -1310,6 +1315,8 @@ app.add_middleware(AuthMiddleware)
 class T2IReq(BaseModel):
     prompt: str
     style: str = ""                             # a style preset (GET /api/state: styles)
+    character: str = ""                         # a saved character, by name or id (GET /api/characters); klein 4B and 9B only
+    consistency: bool = False                   # with a character or a turnaround: add the consistency LoRA (klein 9B)
     name: str = ""
     models: list[str] = []
     count: int = 1
@@ -1684,6 +1691,7 @@ def api_state():
             cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items() if ok("t2i", k)}
             defaults = [m for m in c["t2i"].get("default_models", list(cfg)) if m in cfg]
             edits = [m for m in edit_models() if m in cfg]
+            chars = {"list": [characters.view(x) for x in characters.every()] if characters.can_use() else [], "models": [m for m in characters.models(c) if m in cfg], "lora": [m for m in characters.lora_models(c) if m in cfg]}
             tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items() if ok("m2t", k)}
             repaint = [k for k, v in c["m2t"]["profiles"].items() if v.get("method") == "repaint" and k in tex]
             shapes = {k: {"description": v.get("description", ""), "input": v.get("input", "single")}
@@ -1693,7 +1701,7 @@ def api_state():
         except Exception as e:
             err = f"config.json: {e}"
         return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
-                "default_models": defaults, "edit_models": edits, "folder_texture": state.get("folder_texture", []),
+                "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
                 "me": me()}
@@ -1702,6 +1710,14 @@ def api_state():
 def api_t2i(r: T2IReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
     place = library.check(r.folder)
+    who = characters.find(r.character) if r.character.strip() else None
+    if who:
+        can = characters.models(); r.models = r.models or [m for m in default_t2i([]) if m in can] or present("t2i", can)[:1]
+        if bad := [m for m in default_t2i(r.models) if m not in can] or not r.models:
+            raise HTTPException(400, "a saved character needs FLUX.2 klein 4B or 9B" + (f", not {', '.join(bad)}" if isinstance(bad, list) else ""))
+    if r.consistency:
+        if not (who or r.turnaround): raise HTTPException(400, "the consistency LoRA needs a character or a turnaround to work from")
+        characters.check_lora(default_t2i(r.models))
     shapes = [x for x in r.shape if x in shape_profiles("views")] if r.turnaround else r.shape    # a turnaround builds from a view set
     if r.then3d or r.texture or r.shape or r.turnaround:
         tex = r.texture or (turnaround_cfg().get("texture", []) if r.turnaround else [])
@@ -1716,6 +1732,8 @@ def api_t2i(r: T2IReq):
     if r.cfg: params["cfg"] = r.cfg
     params.update(tune_params(r.tune, "t2i", "turnaround"))
     if r.turnaround: params["turnaround"] = True
+    if who: params["character"] = {"name": who["name"], "notes": who["notes"], "count": len(who["pictures"])}
+    if r.consistency: params["consistency"] = True
     if r.then3d or r.texture or r.shape or r.turnaround:
         try: check_shapes(shapes, "views" if r.turnaround else "single")
         except ValueError as e: raise HTTPException(400, str(e))
@@ -1724,18 +1742,21 @@ def api_t2i(r: T2IReq):
             | tune_params(r.tune, *AFTER_IMAGE)
     base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
     name, d = new_project("t2i", base)
-    open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
-    return add_job("t2i", name, params, front=r.front, folder=d, place=place)
+    try:
+        open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
+        pics = {f"character{i}": transfer(f, os.path.join(d, f"character{i}.png"), why=f"picture {i} of {who['name']}") for i, f in enumerate(who["pictures"], 1)} if who else {}
+        return add_job("t2i", name, params, pics, front=r.front, folder=d, place=place)
+    except Exception: shutil.rmtree(d, ignore_errors=True); raise
 
 MAX_EDIT = 4                                    # pictures one edit can use; each one needs more memory
 
 @app.post("/api/edit")
 def api_edit(prompt: str = Form(...), files: list[UploadFile] = File([]), paths: str = Form(""), models: str = Form(""),
              name: str = Form(""), count: int = Form(1), seed: int = Form(-1), size: str = Form(""), front: str = Form(""),
-             tune: str = Form(""), folder: str = Form("")):
+             tune: str = Form(""), folder: str = Form(""), consistency: str = Form("")):
     """Change a picture (image 1) as the prompt says; images 2 to 4 are extra references. `paths` is a JSON list with one
     entry per picture, in order: a studio path, or "" for the next uploaded file (left out = just the files).
-    size: WIDTHxHEIGHT, or empty for the shape of image 1. The result is a new image; the original is kept."""
+    size: WIDTHxHEIGHT, or empty for the shape of image 1. consistency: "1" adds the consistency LoRA (klein 9B). The result is a new image; the original is kept."""
     if not prompt.strip(): raise HTTPException(400, "say what to change")
     try: order = json.loads(paths) if paths.strip() else [""] * len(files); tuned = json.loads(tune) if tune.strip() else {}
     except json.JSONDecodeError: raise HTTPException(400, "paths and tune must be JSON")
@@ -1751,9 +1772,10 @@ def api_edit(prompt: str = Form(...), files: list[UploadFile] = File([]), paths:
     bad = [x for x in chosen if x not in can]
     if bad or not chosen: raise HTTPException(400, f"can't edit with {', '.join(bad) or 'the default models'} (have: {', '.join(can) or 'none'})")
     need_gen(t2i=chosen)
+    if consistency == "1": characters.check_lora(chosen)
     first = next((x for x in order if x), "")
     place = library.where(folder, first) if first else library.check(folder)
-    params = {"prompt": " ".join(prompt.split()), "models": chosen, "count": max(1, min(16, count)), "seed": seed, "edit": True} | tune_params(tuned, "t2i")
+    params = {"prompt": " ".join(prompt.split()), "models": chosen, "count": max(1, min(16, count)), "seed": seed, "edit": True} | tune_params(tuned, "t2i") | ({"consistency": True} if consistency == "1" else {})
     pname, d = new_project("t2i", safe_name(name or " ".join(prompt.split()[:5]), "edit"))
     try:
         inputs, up = {}, iter(files)
@@ -2386,8 +2408,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, downloads, library, packs, storage, styles
-for m in (boards, library, packs, storage, downloads, styles): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, library, packs, storage, styles
+for m in (boards, characters, library, packs, storage, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():

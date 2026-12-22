@@ -1,0 +1,109 @@
+"""Saved characters and the consistency LoRA through the studio's own API and worker, with a stand-in for sd-cli.
+
+  python tests/test_characters.py        # needs fastapi, python-multipart, httpx, pillow; no GPU and no models
+"""
+import io, json, os, sys, tempfile, threading, time
+HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.join(HERE, "..", "app"); T = tempfile.mkdtemp()
+os.environ.update(DATA=T + "/data", STUDIO=T + "/studio", CONFIG=T + "/config.json", GPU_SYSFS=T + "/nogpu", MODELS_ROOT=T + "/models", PATH=T + "/bin" + os.pathsep + os.environ["PATH"], FAKE_LOG=T + "/calls")
+os.makedirs(T + "/bin"); os.makedirs(T + "/data")
+cfg = json.load(open(os.path.join(HERE, "..", "config", "config.json"), encoding="utf-8")); P = cfg["t2i"]["profiles"]
+P["klein9b"] = P["klein"] | {"files": P["klein"]["files"] | {"--diffusion-model": "/models/FLUX2-klein-9B/flux-2-klein-9b-Q3_K_M.gguf"}}
+P["my-klein"] = P["klein"]; P["other"] = P["klein"] | {"files": P["klein"]["files"] | {"--diffusion-model": "/models/mine.gguf"}}
+json.dump(cfg, open(T + "/config.json", "w"))
+with open(T + "/bin/sd-cli", "w") as f: f.write(f"""#!{sys.executable}
+import json, os, sys
+from PIL import Image
+a = sys.argv[1:]; at = lambda k: a[a.index(k) + 1]
+assert all(os.path.isfile(a[i + 1]) for i, x in enumerate(a) if x == "-r")
+open(os.environ["FAKE_LOG"], "a").write(json.dumps(a) + "\\n")
+Image.new("RGB", (int(at("-W")), int(at("-H"))), (200, 30, 30)).save(at("-o"))
+""")
+os.chmod(T + "/bin/sd-cli", 0o755)
+sys.path.insert(0, APP)
+import server, catalog
+from PIL import Image
+from fastapi.testclient import TestClient
+
+if os.name == "nt":       # Windows can't run a script by its first line
+    run = server.run_logged; server.run_logged = lambda job, cmd, *a, **k: run(job, ([sys.executable, T + "/bin/sd-cli"] if cmd[0] == "sd-cli" else [cmd[0]]) + cmd[1:], *a, **k)
+
+fails = 0
+def check(ok, msg):
+    global fails
+    fails += not ok; print("ok  " if ok else "FAIL", msg, flush=True)
+
+for kind in server.STAGE:
+    for sub in server.SUBS: os.makedirs(server.sdir(kind, sub), exist_ok=True)
+for d in (server.T2I_IN, server.library.disk(None)): os.makedirs(d, exist_ok=True)
+server.auth.store()
+threading.Thread(target=server.worker, daemon=True).start()
+c = TestClient(server.app, client=("127.0.0.1", 5000), base_url="http://localhost")
+
+def png(size=(64, 96)):
+    b = io.BytesIO(); Image.new("RGB", size, (10, 200, 10)).save(b, "PNG"); b.seek(0); return b
+def wait(r, secs=20):
+    if r.status_code != 200: raise SystemExit(f"not queued: {r.status_code} {r.text}")
+    end = time.time() + secs
+    while time.time() < end:
+        j = next((j for j in server.state["jobs"] if j["id"] == r.json()["id"]), None)
+        if j and j["status"] not in ("queued", "running"): return j
+        time.sleep(0.05)
+    raise SystemExit("job never finished")
+calls = lambda: [json.loads(l) for l in open(T + "/calls")]
+at = lambda a, k: a[a.index(k) + 1]
+refs = lambda a: [os.path.basename(a[i + 1]) for i, x in enumerate(a) if x == "-r"]
+def new(n=1, **data): return c.post("/api/characters", data={"name": "Mira", **data}, files=[("files", (f"p{i}.png", png())) for i in range(n)])
+def draw(**kw): return c.post("/api/t2i", json={"prompt": "running in the rain", "models": ["klein"], "character": "mira"} | kw)
+
+# ---- saving
+r = new(2, notes="silver hair, blue ribbon."); check(r.status_code == 200 and len(r.json()["pictures"]) == 2, f"a character is saved from two pictures {r.text[:80] if r.status_code != 200 else ''}")
+mira = r.json(); st = c.get("/api/state").json()["characters"]
+check([x["name"] for x in st["list"]] == ["Mira"] and st["models"] == ["klein", "klein9b", "my-klein"], f"the page gets it, for klein 4B, 9B and copies of them only: {st['models']}")
+check(c.get("/file", params={"path": mira["pictures"][0]}).status_code == 200, "its pictures can be shown")
+for why, code, r in [("the same name", 409, new(name="MIRA")), ("no picture", 400, new(0, name="a")), ("five pictures", 400, new(5, name="a")), ("no name", 400, new(name="  ")),
+                     ("a file outside the studio", 400, new(0, name="a", paths=json.dumps([T + "/config.json"]))), ("not a picture", 400, c.post("/api/characters", data={"name": "a"}, files=[("files", ("x.png", io.BytesIO(b"hi")))]))]:
+    check(r.status_code == code, f"refused: {why} ({r.json().get('detail')})")
+check(len(os.listdir(T + "/studio/characters")) == 1, "refused ones leave nothing behind")
+
+# ---- drawing
+j = wait(draw()); a = calls()[-1]; m = j["outputs"][0]["meta"]
+check(j["status"] == "done" and refs(a) == ["character1.png", "character2.png"], "both pictures reach klein")
+check("silver hair, blue ribbon" in at(a, "-p") and at(a, "-p").endswith("running in the rain"), "with what must stay the same, then the prompt")
+check(m["prompt"] == "running in the rain" and m["character"] == "Mira" and "edit" not in m, "the result remembers the prompt as written, and who it is")
+check(at(a, "-W") == "1024", "the size is the one asked for")
+wait(draw(models=[])); check(at(calls()[-1], "--diffusion-model").endswith("4b-Q6_K.gguf") and len(calls()) == 2, "no model named: the usual ones that can, not qwen")
+wait(draw(models=["klein9b"], style="toon")); a = calls()[-1]; check("9b" in at(a, "--diffusion-model") and "Cartoon" in at(a, "-p") and refs(a), "klein 9B, together with a style")
+for why, code, kw in [("qwen", 400, {"models": ["klein", "qwen"]}), ("a model of your own", 400, {"models": ["other"]}), ("nobody by that name", 404, {"character": "Bob"})]:
+    r = draw(**kw); check(r.status_code == code, f"refused: {why} ({r.json().get('detail')})")
+r = c.post("/api/batch", json={"prompts": ["one", "two"], "models": ["klein"], "character": mira["id"]}); js = [wait(type("R", (), {"status_code": 200, "json": lambda s, x=x: x})()) for x in r.json()["jobs"]]
+check(all(len(x["inputs"]) == 2 and x["status"] == "done" for x in js), "a batch draws it in every picture")
+n = len(calls()); server.views_to_3d = lambda *a: None; wait(draw(turnaround=True)); t = calls()[n:]
+check(len(t) == 3 and refs(t[0]) == ["character1.png", "character2.png"] and all(len(refs(x)) == 1 and "front" in refs(x)[0] for x in t[1:]), "a turnaround: the front from its pictures, side and back from the front")
+wait(c.post("/api/t2i", json={"prompt": "a cat", "models": ["klein"]})); a = calls()[-1]
+check("-r" not in a and at(a, "-p") == "a cat" and "--lora-model-dir" not in a, "without a character nothing changes")
+
+# ---- the consistency LoRA
+r = draw(models=["klein9b"], consistency=True); check(r.status_code == 409 and "klein9b-consistency" in r.json()["detail"], f"not downloaded: {r.json()['detail']}")
+rel = catalog.MODELS["klein9b-consistency"]["files"][0]; os.makedirs(os.path.dirname(T + "/m/" + rel))
+with open(T + "/m/" + rel, "wb") as f: f.truncate(catalog.FILES[rel]["size"])
+real, catalog.ROOT = catalog.ROOT, T + "/m"; gone, catalog.missing = catalog.missing, lambda *a: []       # (only the LoRA is there)
+check(c.get("/api/state").json()["characters"]["lora"] == ["klein9b"], "downloaded: offered for klein 9B")
+n = len(calls()); j = wait(draw(models=["klein", "klein9b"], consistency=True)); four, nine = calls()[n:]
+check("<lora:" not in at(four, "-p") and "--lora-model-dir" not in four, "4B is drawn without it")
+name = os.path.splitext(os.path.basename(rel))[0]
+check(at(nine, "-p").endswith(f"<lora:{name}:1>") and at(nine, "--lora-model-dir") == server.plat.real("/models/FLUX2-klein-9B"), "9B gets it")
+check([o["meta"].get("consistency") for o in j["outputs"]] == [None, True] and "<lora" not in j["outputs"][1]["meta"]["prompt"], "only that result says so")
+check(draw(consistency=True).status_code == 400, "refused with 4B alone")
+check(draw(models=["klein9b"], character="", consistency=True).status_code == 400, "refused with nothing to be consistent with")
+ed = lambda **d: c.post("/api/edit", data={"prompt": "red cape", "models": "klein9b", **d}, files=[("files", ("a.png", png()))])
+wait(ed(consistency="1")); check("<lora:" in at(calls()[-1], "-p"), "an edit can use it"); wait(ed()); check("<lora:" not in at(calls()[-1], "-p"), "but only when asked")
+catalog.ROOT, catalog.missing = real, gone
+
+# ---- deleting
+may = server.auth.can; server.auth.can = lambda p: p != "queue" and may(p); owner = server.characters.can_change
+server.characters.can_change = lambda x: False; check(c.post(f"/api/characters/{mira['id']}/delete").status_code == 403, "someone else's can't be deleted"); server.characters.can_change = owner; server.auth.can = may
+check(c.post("/api/characters/../delete").status_code in (404, 405) and c.post("/api/characters/nonsense/delete").status_code == 404, "only a real one")
+r = draw(); check(c.post(f"/api/characters/{mira['id']}/delete").status_code == 200 and wait(r)["status"] == "done", "a job queued before still finishes")
+check(draw().status_code == 404 and not os.listdir(T + "/studio/characters"), "and it is gone")
+server.auth.can = lambda p: not p.startswith("gen."); check(c.get("/api/characters").status_code == 403 and c.get("/api/state").json()["characters"]["list"] == [], "hidden without permission for klein"); server.auth.can = may
+print("FAILED" if fails else "all good", flush=True); os._exit(bool(fails))

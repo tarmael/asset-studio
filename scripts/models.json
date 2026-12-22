@@ -1,5 +1,5 @@
 {
-  "_help": "Every model the studio can download. models: title, kind (t2i, i2m, m2t, audio, tool), licence (sell: yes, limited or no), and its files; image models have tiers instead: card size in GB -> [diffusion model, text encoder, where the encoder runs]. sizes: every size to choose from, by name. tested: card sizes (GB) the choice for that card has really been run on; the others are estimates. profiles: what goes into config.json for the other kinds of model, if it isn't there. skip: the environment variable that leaves it out. optional: only when asked for by name. files: place under models/ -> where it comes from, pinned to a commit (rev) with its size and checksum. After a change, run: python3 scripts/get_models.py lock",
+  "_help": "Every model the studio can download. models: title, kind (t2i, i2m, m2t, audio, tool), licence (sell: yes, limited or no), and its files; image models have tiers instead: card size in GB -> [diffusion model, text encoder, where the encoder runs]. sizes: every size to choose from, by name. tested: card sizes (GB) the choice for that card has really been run on; the others are estimates. profiles: what goes into config.json for the other kinds of model, if it isn't there. skip: the environment variable that leaves it out. optional: only when asked for by name. lora_for: a consistency LoRA for that image model. files: place under models/ -> where it comes from, pinned to a commit (rev) with its size and checksum. After a change, run: python3 scripts/get_models.py lock",
   "models": {
     "klein": {
       "title": "FLUX.2 klein 4B",
@@ -23,6 +23,14 @@
       "skip": "SKIP_KLEIN9B",
       "from_gb": 16,
       "sizes": {"Q3_K_M": "FLUX2-klein-9B/flux-2-klein-9b-Q3_K_M.gguf", "Q4_K_M": "FLUX2-klein-9B/flux-2-klein-9b-Q4_K_M.gguf", "Q5_K_M": "FLUX2-klein-9B/flux-2-klein-9b-Q5_K_M.gguf", "Q6_K": "FLUX2-klein-9B/flux-2-klein-9b-Q6_K.gguf", "Q8_0": "FLUX2-klein-9B/flux-2-klein-9b-Q8_0.gguf", "F16": "FLUX2-klein-9B/flux-2-klein-9b-F16.gguf"}
+    },
+    "klein9b-consistency": {
+      "title": "Consistency LoRA for klein 9B",
+      "kind": "tool",
+      "licence": {"name": "Apache-2.0, for a non-commercial model", "sell": "no", "note": "The LoRA is Apache-2.0, but it only works with FLUX.2 klein 9B, which is non-commercial."},
+      "optional": true,
+      "lora_for": "klein9b",
+      "files": ["FLUX2-klein-9B/Flux2-Klein-9B-consistency-V2.safetensors"]
     },
     "flux3": {
       "title": "FLUX 3 Image Klein",
@@ -369,6 +377,7 @@
     "Qwen-Image-2.1/qwen-image-2.1-turbo-Q3_K_M.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-Q3_K_M.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 3168290624, "sha256": "2fd16e6590c8153980f0de4d8965007d8cf3cc497240e74c03db7bb05e799467"},
     "Qwen-Image-2.1/qwen-image-2.1-turbo-Q4_K_M.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-Q4_K_M.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 4199565120, "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"},
     "Qwen-Image-2.1/qwen-image-2.1-turbo-Q5_K_M.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-Q5_K_M.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 5390223168, "sha256": "37c51ff446f4db2e131a9d12c003f0c0e824c8b8ba4dcd8c6cd5753f13457f5f"},
-    "Qwen-Image-2.1/qwen-image-2.1-turbo-F16.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-F16.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 14230275904, "sha256": "4f2241cb2cccb6ce874ebcdd99138a10f96da9c40e4ff1ea0560111511e3e80f"}
+    "Qwen-Image-2.1/qwen-image-2.1-turbo-F16.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-F16.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 14230275904, "sha256": "4f2241cb2cccb6ce874ebcdd99138a10f96da9c40e4ff1ea0560111511e3e80f"},
+    "FLUX2-klein-9B/Flux2-Klein-9B-consistency-V2.safetensors": {"repo": "dx8152/Flux2-Klein-9B-Consistency", "file": "Flux2-Klein-9B-consistency-V2.safetensors", "rev": "8df0c7338cf68cfcd89ca7e461fe679905634607", "size": 331379608, "sha256": "61db2017ce420b97bd5ef11984e5a894c90003a6bbf0dc9473f8d7b9ebb3ff93"}
   }
 }

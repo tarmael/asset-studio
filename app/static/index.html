@@ -283,6 +283,28 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
     <div class="hint" id="perlinehint" hidden>Each line becomes its own job with the settings below. Put a name in front if you like: <i>Oak barrel | an oak barrel with iron hoops</i></div>
     <label for="style">Style</label>
     <select id="style"><option value="">None: the prompt as written</option></select>
+    <div id="charbox" hidden>
+      <label for="character">Character (optional, klein 4B and 9B)</label>
+      <select id="character"><option value="">None</option></select>
+      <div class="hint" id="charhint" hidden>Drawn from the saved pictures. Write only the new pose, action or scene in the prompt. Each saved picture needs more memory.</div>
+      <button class="btn s" id="charnew">Save a new character…</button>
+      <button class="btn s" id="chardel" hidden>Delete this one</button>
+      <div id="charform" hidden>
+        <label for="charname">Character's name</label><input type="text" id="charname" maxlength="60" placeholder="Mira the courier">
+        <label for="charnotes">What must stay the same (optional)</label><input type="text" id="charnotes" maxlength="500" placeholder="silver hair, blue ribbon, scar on the left cheek">
+        <label>Pictures of the character (1 to 4)</label>
+        <div class="views">
+          <div class="drop" data-char="0"><span class="x">✕</span><b>Picture 1</b><span>drop or click</span></div>
+          <div class="drop" data-char="1"><span class="x">✕</span><b>Picture 2</b><span>optional</span></div>
+          <div class="drop" data-char="2"><span class="x">✕</span><b>Picture 3</b><span>optional</span></div>
+          <div class="drop" data-char="3"><span class="x">✕</span><b>Picture 4</b><span>optional</span></div>
+        </div>
+        <div class="hint">Or press Save character on any image in Results. One clear full-body picture on a plain background is enough to start.</div>
+        <button class="btn s" id="charsave">Save character</button> <button class="btn s" id="charcancel">Cancel</button>
+        <input type="file" id="charpicker" accept="image/*" hidden multiple>
+      </div>
+    </div>
+    <label class="inline" id="t2ilorabox" hidden title="Used when drawing from a character's pictures, and for the side and back of a turnaround"><input type="checkbox" id="t2ilora"> Consistency LoRA (klein 9B only)</label>
     <label>Models</label>
     <div class="checks" id="models"></div>
     <div class="hint" id="notdl" hidden></div>
@@ -317,6 +339,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
       FLUX 3 wants the whole finished picture described, not just the change.</div>
     <label>Models</label>
     <div class="checks" id="editmodels"></div>
+    <label class="inline" id="editlorabox" hidden title="Keeps the picture closer to the original"><input type="checkbox" id="editlora"> Consistency LoRA (klein 9B only)</label>
     <div class="row">
       <div><label for="editname">Name (optional)</label><input type="text" id="editname" placeholder="from the prompt"></div>
       <div><label for="editcount">Images per model</label><input type="number" id="editcount" value="1" min="1" max="16"></div>
@@ -543,6 +566,7 @@ async function refresh() {
   nd.hidden = !nt; if (nd.dataset.t !== nt) { nd.dataset.t = nt; nd.innerHTML = nt }
   const sk = JSON.stringify(S.styles || {}); if (sk !== stylesBuilt) { stylesBuilt = sk; const el = $("#style"), v = el.value;
     el.innerHTML = `<option value="">None: the prompt as written</option>` + Object.entries(S.styles || {}).map(([k, d]) => `<option value="${esc(k)}">${esc(k)}${d ? ": " + esc(d) : ""}</option>`).join(""); el.value = (S.styles || {})[v] !== undefined ? v : "" }
+  charTick();
   const me = S.me || {can: {}};
   $("#whoami").innerHTML = `<b>${esc(me.name || "?")}</b>`; $("#whoami").title = `signed in by ${me.how || "?"} from ${me.ip || "?"}`;
   $("#fanbox").hidden = !g.fan_control || !me.can.system;
@@ -589,7 +613,7 @@ function buildTex() {
 }
 const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map(c => c.value);
 function describe(j) {
-  if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + (j.params.style ? `[${esc(j.params.style)}] ` : "") + esc(j.params.prompt);
+  if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + (j.params.style ? `[${esc(j.params.style)}] ` : "") + (j.params.character ? esc(j.params.character.name) + ": " : "") + esc(j.params.prompt);
   if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
   if (j.kind === "export") return `${count(j.params.items.length, "asset")} into ${esc(j.params.pack)}.zip`;
   if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split(/[\\/]/).pop());
@@ -693,6 +717,7 @@ const imageCard = o => `<div class="card">
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
         ${(S.edit_models || []).length ? `<button class="btn s" data-edit-img="${esc(o.path)}" title="Change this picture with a prompt (the original is kept)">Edit</button>` : ""}
+        ${S.characters?.models.length ? `<button class="btn s" data-char-img="${esc(o.path)}" title="Keep this character to draw it again in other pictures (klein 4B and 9B)">Save character</button>` : ""}
         ${o.job.kind === "t2i" ? `<button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>` : ""}
         ${WS === "home" && canFolder(folderOf(F)) && folderOf(F).cover !== o.path ? `<button class="btn s" data-cover="${esc(o.path)}" title="Show this image on the folder">Set as cover</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
@@ -760,22 +785,25 @@ function bindCards() {
     try { ripGo((await api("api/boards", fd, true)).id) } catch (e) { toast(e.message); b.disabled = false } });
   $$("[data-edit-img]").forEach(b => b.onclick = () => {
     showEdit(); editSet(0, b.dataset.editImg); $("#editprompt").focus({preventScroll: true}) });
+  $$("[data-char-img]").forEach(b => b.onclick = () => { setWs("visual"); showTab("t2i"); charOpen(b.dataset.charImg); $("#charname").focus() });
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
     if (m.edit) {                          // an edit goes back to its own form, with the pictures it started from
       const from = S.jobs.find(j => j.outputs.some(o => o.path === b.dataset.adjust))?.inputs || {};
       showEdit(); editPics.forEach((_, i) => editSet(i, from["image" + (i + 1)] || null));
       $("#editprompt").value = m.prompt || ""; $("#editname").value = m.name || ""; $("#editseed").value = m.seed ?? -1;
-      $$("#editmodels input").forEach(c => c.checked = c.value === m.model); pipeSum();
+      $$("#editmodels input").forEach(c => c.checked = c.value === m.model); $("#editlora").checked = !!m.consistency; pipeSum();
       return toast("Edit loaded with the same pictures, seed and model: change the words and add to queue");
     }
     setWs("visual"); showTab("t2i");
     if (!adjustSaved) adjustSaved = {prompt: $("#prompt").value, name: $("#name").value, seed: $("#seed").value,
-      size: $("#size").value, models: $$("#models input").map(c => c.checked)};
+      size: $("#size").value, models: $$("#models input").map(c => c.checked), character: $("#character").value, lora: $("#t2ilora").checked};
     $("#adjcancel").hidden = false;
     $("#prompt").value = m.prompt || ""; $("#name").value = m.name || ""; $("#style").value = ""; if ($("#perline").checked) $("#perline").click();     // (the style's words are in the prompt already)
     $("#seed").value = m.seed ?? -1; $("#size").value = `${m.width}x${m.height}`;
     $$("#models input").forEach(c => c.checked = c.value === m.model);
+    $("#character").value = (S.characters?.list || []).find(c => c.name === m.character)?.id || ""; $("#t2ilora").checked = !!m.consistency; charTick();
+    if (m.character && !$("#character").value) return toast(`Prompt loaded, but the character ${m.character} was deleted`);
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
     toast("Prompt loaded with the same seed and model: edit it and add to queue");
   });
@@ -931,6 +959,7 @@ function endAdjust(restore) {
   if (restore && f) {
     $("#prompt").value = f.prompt; $("#name").value = f.name; $("#seed").value = f.seed; $("#size").value = f.size;
     $$("#models input").forEach((c, i) => c.checked = f.models[i] ?? c.checked);
+    $("#character").value = f.character; $("#t2ilora").checked = f.lora; charTick();
   }
   adjustSaved = null; $("#adjcancel").hidden = true;
 }
@@ -1198,6 +1227,62 @@ async function openPipe(which, mesh) {
   if (box.isConnected) draw();
 }
 $("#count").oninput = pipeSum; $("#models").onchange = pipeSum; $("#matmodels").onchange = pipeSum; $("#editmodels").onchange = pipeSum;
+// ---------- saved characters (klein 4B and 9B): pick one to draw it again, or save one from 1 to 4 pictures
+const charPics = [null, null, null, null];
+let charsBuilt = "", charSlot = 0;
+function charTick() {
+  const C = S.characters || {list: [], models: [], lora: []}, el = $("#character"), key = JSON.stringify(C.list);
+  if (key !== charsBuilt) { charsBuilt = key; const v = el.value;
+    el.innerHTML = `<option value="">None</option>` + C.list.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join(""); el.value = C.list.some(c => c.id === v) ? v : "" }
+  $("#charbox").hidden = !C.models.length; $("#charhint").hidden = !el.value;
+  $("#chardel").hidden = !C.list.find(c => c.id === el.value)?.can_change;
+  for (const [box, models] of [["#t2ilorabox", "#models"], ["#editlorabox", "#editmodels"]]) $(box).hidden = !$$(models + " input:checked").some(c => C.lora.includes(c.value));
+}
+function charSet(i, pic) {
+  charPics[i] = pic; const el = $(`[data-char="${i}"]`);
+  el.classList.toggle("has", !!pic); el.style.backgroundImage = pic ? `url("${typeof pic === "string" ? fileUrl(pic) : URL.createObjectURL(pic)}")` : "";
+}
+function charAccept(files, i) {
+  files = [...files].filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
+  charSet(i, files.shift());
+  for (const f of files) { const n = charPics.indexOf(null); if (n < 0) { toast("A character takes 4 pictures at most"); break } charSet(n, f) }
+}
+function charOpen(path) {                   // a second picture from Results joins the ones already there
+  $("#charform").hidden = false; if (!path || charPics.includes(path)) return;
+  const n = charPics.indexOf(null); if (n < 0) return toast("A character takes 4 pictures at most"); charSet(n, path);
+}
+function charClose() { $("#charform").hidden = true; charPics.forEach((_, i) => charSet(i, null)); $("#charname").value = $("#charnotes").value = "" }
+$$("[data-char]").forEach((el, i) => {
+  el.onclick = e => { if (e.target.classList.contains("x")) return charSet(i, null); charSlot = i; $("#charpicker").click() };
+  el.ondragover = e => { if (dragId) return; e.preventDefault(); el.classList.add("over") };
+  el.ondragleave = () => el.classList.remove("over");
+  el.ondrop = e => { e.preventDefault(); el.classList.remove("over"); if (e.dataTransfer.files.length) charAccept(e.dataTransfer.files, i) };
+});
+$("#charpicker").onchange = e => { charAccept(e.target.files, charSlot); e.target.value = "" };
+$("#character").onchange = () => {           // the other models can't draw a saved character
+  if ($("#character").value) {
+    const ok = S.characters.models, on = $$("#models input"), off = on.filter(c => c.checked && !ok.includes(c.value)); off.forEach(c => c.checked = false);
+    if (!on.some(c => c.checked)) { const c = on.find(c => ok.includes(c.value)); if (c) c.checked = true }
+    if (off.length) toast(`Only klein can draw a saved character: ${off.map(c => c.value).join(", ")} unticked`);
+    pipeSum();
+  }
+  charTick();
+};
+$("#models").addEventListener("change", charTick); $("#editmodels").addEventListener("change", charTick);
+$("#charnew").onclick = () => charOpen(); $("#charcancel").onclick = charClose;
+$("#charsave").onclick = async () => {
+  const pics = charPics.filter(Boolean);
+  if (!$("#charname").value.trim()) return toast("Give the character a name");
+  if (!pics.length) return toast("Add at least one picture");
+  const fd = new FormData(); fd.append("name", $("#charname").value); fd.append("notes", $("#charnotes").value);
+  fd.append("paths", JSON.stringify(pics.map(p => typeof p === "string" ? p : ""))); pics.filter(p => typeof p !== "string").forEach(f => fd.append("files", f));
+  try { const c = await api("api/characters", fd, true); charClose(); await refresh(); $("#character").value = c.id; $("#character").onchange(); toast(`Saved ${c.name}`) } catch (e) { toast(e.message) }
+};
+$("#chardel").onclick = async () => {
+  const c = S.characters.list.find(c => c.id === $("#character").value);
+  if (!c || !confirm(`Delete the character ${c.name}? Pictures already made with it stay.`)) return;
+  try { await api(`api/characters/${c.id}/delete`, {}); await refresh(); toast(`Deleted ${c.name}`) } catch (e) { toast(e.message) }
+};
 // ---------- edit image: a slot holds an uploaded file or the studio path of a picture made here
 const editPics = [null, null, null, null];
 const showEdit = () => { setWs("visual"); showTab("edit"); window.scrollTo({top: 0, behavior: "smooth"}) };
@@ -1226,7 +1311,7 @@ $("#editgo").onclick = async () => {
   const fd = new FormData(); fd.append("paths", JSON.stringify(pics.map(p => typeof p === "string" ? p : "")));
   pics.filter(p => typeof p !== "string").forEach(f => fd.append("files", f));
   for (const [k, v] of Object.entries({folder: target(), prompt: $("#editprompt").value, name: $("#editname").value, models: models.join(","), count: +$("#editcount").value || 1,
-    seed: $("#editseed").value.trim() || -1, size: $("#editsize").value, front: $("#editfront").checked ? "1" : "", tune: JSON.stringify(tuneOf(PIPE.edit, "edit"))})) fd.append(k, v);
+    seed: $("#editseed").value.trim() || -1, size: $("#editsize").value, front: $("#editfront").checked ? "1" : "", consistency: $("#editlora").checked && !$("#editlorabox").hidden ? "1" : "", tune: JSON.stringify(tuneOf(PIPE.edit, "edit"))})) fd.append(k, v);
   try { const j = await api("api/edit", fd, true); toast(`Queued edit: ${j.name}`); refresh() } catch (e) { toast(e.message) }
 };
 $("#matgo").onclick = async () => {
@@ -1249,6 +1334,7 @@ $("#t2igo").onclick = async () => {
     const lines = $("#perline").checked ? $("#prompt").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^([^|]{1,60})\|(.+)$/); return m ? {name: m[1].trim(), prompt: m[2].trim()} : {prompt: l} }) : null;
     if (lines && !lines.length) return toast("Write one prompt per line");
     const r = await api(lines ? "api/batch" : "api/t2i", {folder: target(), ...(lines ? {prompts: lines} : {prompt: $("#prompt").value, name: $("#name").value}), style: $("#style").value, models,
+      character: $("#character").value, consistency: $("#t2ilora").checked && !$("#t2ilorabox").hidden && (!!$("#character").value || P.goal === "turnaround"),
       count: +$("#count").value || 1, seed: +$("#seed").value, width: w, height: h, front: $("#t2ifront").checked,
       turnaround: P.goal === "turnaround", then3d: P.goal === "model", texture: made ? texOf(P) : [],
       shape: made ? shapesOf(P, P.goal === "turnaround" ? "views" : "single") : [], tex_prompt: made ? notesOf(P) : "",

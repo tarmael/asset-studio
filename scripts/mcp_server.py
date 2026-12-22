@@ -105,7 +105,7 @@ async def list_models(ctx: Context) -> dict:
     style presets, models that aren't downloaded, and the studio's GPU and queue length."""
     s = await get(ctx, "/api/state")
     return {"text_to_image": s["profiles"], "default_text_to_image": s["default_models"],
-            "image_editing": s["edit_models"], "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
+            "image_editing": s["edit_models"], "saved_characters": s.get("characters", {}).get("models", []), "consistency_lora": s.get("characters", {}).get("lora", []), "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
             "texture_methods": s["tex_methods"], "repaint_methods": s["repaint_methods"],
             "audio": s["audio"], "styles": s.get("styles", {}), "not_downloaded": s.get("not_downloaded", {}), "finishing_defaults": s.get("finish"), "gpu": (s.get("gpu") or {}).get("name"),
             "queued_or_running": sum(j["status"] in ("queued", "running") for j in s["jobs"]),
@@ -128,18 +128,21 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
                          then_3d: bool = False, shapes: list[str] | None = None, steps_3d: int | None = None,
                          texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False,
                          faces: int | None = None, height_m: float | None = None,
-                         tune: dict | None = None, style: str = "", folder: str = "") -> dict:
+                         tune: dict | None = None, style: str = "", folder: str = "", character: str = "", consistency: bool = False) -> dict:
     """Queue text -> image, one image per model per count. models: names from list_models (empty = defaults).
     then_3d: also turn every image into a 3D model (shapes: single-image 3D models; texture: texture methods,
     e.g. ["project"]). turnaround: draw front, side and back views of one character and build one view-set
     model from them. faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
     tune: any other setting, see list_settings. style: a preset from list_models, for one look across assets.
-    folder: the id of a library folder for the results (list_folders).
+    folder: the id of a library folder for the results (list_folders). character: a saved character (list_characters) to
+    draw again, FLUX.2 klein 4B and 9B only; the prompt then says the new pose or scene. consistency: with a character or
+    turnaround, add the consistency LoRA (klein 9B, if list_models has it under consistency_lora).
     Returns the job; use wait_for_job with follow_pipeline=true to wait for the 3D/texture follow-ups too."""
     body = {"prompt": prompt, "models": models or [], "count": count, "seed": seed, "width": width,
             "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "shape": shapes or [],
             "texture": texture or [], "tex_prompt": texture_prompt,
-            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}, "style": style, "folder": folder}
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}, "style": style, "folder": folder,
+            "character": character, "consistency": consistency}
     if steps: body["steps"] = steps
     if steps_3d: body["steps3d"] = steps_3d
     return summary(await post(ctx, "/api/t2i", body))
@@ -149,13 +152,15 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
 async def generate_batch(ctx: Context, prompts: list[str], names: list[str] | None = None, style: str = "",
                          models: list[str] | None = None, count: int = 1, seed: int = -1, width: int = 1024, height: int = 1024,
                          then_3d: bool = False, shapes: list[str] | None = None, texture: list[str] | None = None,
-                         faces: int | None = None, height_m: float | None = None, folder: str = "") -> list[dict]:
+                         faces: int | None = None, height_m: float | None = None, folder: str = "", character: str = "",
+                         consistency: bool = False) -> list[dict]:
     """Queue up to 100 prompts at once, one job each, all with the same settings and style: for a set of matching assets.
     names: one per prompt, in the same order (optional). The other settings are those of generate_image. Returns the jobs."""
     if names and len(names) != len(prompts): raise StudioError("names needs one entry per prompt")
     body = {"prompts": [{"prompt": p, "name": (names or [""] * len(prompts))[i]} for i, p in enumerate(prompts)], "style": style, "models": models or [],
             "count": count, "seed": seed, "width": width, "height": height, "then3d": then_3d, "shape": shapes or [], "texture": texture or [],
-            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "folder": folder}
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "folder": folder,
+            "character": character, "consistency": consistency}
     return [summary(j) for j in (await post(ctx, "/api/batch", body))["jobs"]]
 
 
@@ -187,12 +192,20 @@ async def export_pack(ctx: Context, name: str = "", folder: str = "", paths: lis
 @mcp.tool()
 async def edit_image(ctx: Context, prompt: str, images: list[str] | None = None, images_base64: list[str] | None = None,
                      models: list[str] | None = None, count: int = 1, seed: int = -1, size: str = "", name: str = "",
-                     tune: dict | None = None) -> dict:
+                     tune: dict | None = None, consistency: bool = False) -> dict:
     """Queue an edit of an existing picture: the prompt says what to change, and what must stay the same. The original is
     kept. Up to 4 pictures: the first is the one that is changed, the others are references ("the hat from image 2").
     images: studio paths (from a job's outputs) or, local server only, files on this computer. images_base64: pictures of
     your own as base64, added after images. models: image_editing names from list_models. size: "1024x1024", empty = the
-    shape of the first picture. FLUX 3 models work best with a description of the whole finished picture."""
+    shape of the first picture. consistency: add the consistency LoRA (klein 9B, if downloaded). FLUX 3 models work best with a description of the whole finished picture."""
+    paths, files = _pictures(images, images_base64)
+    data = {"prompt": prompt, "paths": json.dumps(paths), "models": ",".join(models or []), "count": str(count), "seed": str(seed),
+            "size": size, "name": name, "tune": json.dumps(tune or {}), "consistency": "1" if consistency else ""}
+    return summary((await call(ctx, "POST", "/api/edit", data=data, files=[("files", f) for f in files])).json())
+
+
+def _pictures(images, images_base64):
+    """(paths, files) as /api/edit and /api/characters take them."""
     paths, files = [], []
     for p in images or []:
         if not EMBEDDED and os.path.isfile(p):
@@ -201,9 +214,22 @@ async def edit_image(ctx: Context, prompt: str, images: list[str] | None = None,
         else: paths.append(p)
     for i, b in enumerate(images_base64 or []):
         files.append((f"image{i + 1}.png", _decode("images_base64", b))); paths.append("")
-    data = {"prompt": prompt, "paths": json.dumps(paths), "models": ",".join(models or []), "count": str(count), "seed": str(seed),
-            "size": size, "name": name, "tune": json.dumps(tune or {})}
-    return summary((await call(ctx, "POST", "/api/edit", data=data, files=[("files", f) for f in files])).json())
+    return paths, files
+
+
+@mcp.tool()
+async def list_characters(ctx: Context) -> list[dict]:
+    """The saved characters: name, what must stay the same, and their pictures (view_image shows them)."""
+    return await get(ctx, "/api/characters")
+
+
+@mcp.tool()
+async def save_character(ctx: Context, name: str, notes: str = "", images: list[str] | None = None, images_base64: list[str] | None = None) -> dict:
+    """Save a character from 1 to 4 pictures of it, to draw it again with generate_image(character=name). notes: what must
+    stay the same, in a few words ("silver hair, blue ribbon, scar on the left cheek"). Pictures as in edit_image. One clear
+    full-body picture on a plain background works; a side view or a close-up of the face adds detail but needs more memory."""
+    paths, files = _pictures(images, images_base64)
+    return (await call(ctx, "POST", "/api/characters", data={"name": name, "notes": notes, "paths": json.dumps(paths)}, files=[("files", f) for f in files])).json()
 
 
 def _decode(name, data):
