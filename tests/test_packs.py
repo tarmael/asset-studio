@@ -1,7 +1,7 @@
 """Asset packs, LODs, collision, FBX, rigging, styles, batches, download links and storage, in a temporary studio.
 No GPU or AI models needed: the finished models are made here. Run: python tests/test_packs.py   (needs the app's
 Python packages, httpx, pymeshlab)"""
-import io, json, os, re, shutil, struct, sys, tempfile, threading, time, zipfile, zlib
+import io, json, os, re, shutil, struct, sys, tempfile, threading, time, urllib.parse, zipfile, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); T = tempfile.mkdtemp(); CFG = T + "/config.json"
 shutil.copy(os.path.join(HERE, "..", "config", "config.json"), CFG)
 os.environ.update(STUDIO=T, DATA=T + "/system", CONFIG=CFG, GPU_SYSFS="/nonexistent", RETRY_WAIT_SECONDS="0", MODELS_ROOT=T + "/none",
@@ -127,7 +127,7 @@ try:
     # links
     u = post("/api/link", {"path": pic["outputs"][0]["path"]})["url"]; out = TestClient(S.app, base_url="http://studio.example", client=("8.8.8.8", 5))
     check(out.get(u).status_code == 200 and out.head(u).status_code == 200, "a link works without signing in")
-    check(out.get(re.sub("path=[^&]*", "path=" + CFG, u)).status_code == 403 and out.get(re.sub(r"exp=\d+", "exp=99999999999", u)).status_code == 403 and out.get(u.split("&exp")[0]).status_code == 401, "but only for that file and time")
+    check(out.get(re.sub("path=[^&]*", lambda m: "path=" + urllib.parse.quote(CFG), u)).status_code == 403 and out.get(re.sub(r"exp=\d+", "exp=99999999999", u)).status_code == 403 and out.get(u.split("&exp")[0]).status_code == 401, "but only for that file and time")
     check(not S.link_ok("/x", "1", S.link_sig("/x", "1")), "not after it has expired"); post("/api/link", {"path": T + "/system/auth.json"}, 404); check(out.post("/api/link", json={"path": "/x"}).status_code == 401, "and only for files you may read")
 
     # styles and batches

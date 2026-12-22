@@ -6,6 +6,7 @@ keeps its licence. Models the list doesn't know (your own files) are only checke
 import json, os, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+GET = "models.bat get" if os.name == "nt" else "bash scripts/download-models.sh"     # how to get a model without the page
 ROOT = os.environ.get("MODELS_ROOT", "/models")
 UNKNOWN = {"name": "unknown", "sell": "unknown", "note": "Not in the studio's list of models: check its licence yourself."}
 OWN = {"name": "MIT (Asset Studio)", "sell": "yes", "note": ""}
@@ -98,5 +99,5 @@ def status(cfg):
         gone = [f for f in need if _gone(f)]; own = [f for f in need if not any(f in fs for k, fs in every.items() if k != n)]   # (a shared file says nothing)
         out.append({"name": n, "title": m["title"], "kind": m["kind"], "licence": m["licence"], "size": sum(FILES[f].get("size", 0) for f in need),
                     "state": "here" if not gone else "not here" if all(f in gone and not os.path.exists(os.path.join(ROOT, f)) for f in own or need) else "incomplete", "missing": gone[:5],
-                    "profiles": [f"{s}.{p}" for s, p in used.get(n, [])], "command": f"bash scripts/download-models.sh {n}"})
+                    "profiles": [f"{s}.{p}" for s, p in used.get(n, [])], "command": f"{GET} {n}"})
     return out

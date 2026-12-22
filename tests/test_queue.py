@@ -30,6 +30,16 @@ for k in S.STAGE:
     for sub in S.SUBS: os.makedirs(S.sdir(k, sub), exist_ok=True)
 th = threading.Thread(target=S.worker, daemon=True); S.threads["worker"] = th; th.start()
 try:
+    # config.json is read while it is being saved
+    bad, over = [], time.time() + 2; whole = S.config()
+    def read():
+        while time.time() < over:
+            try: S.config()["system"]
+            except Exception as e: bad.append(repr(e))
+    readers = [threading.Thread(target=read) for _ in range(3)]; [t.start() for t in readers]; log_, S.log = S.log, lambda m: None; n = 0
+    while time.time() < over: S.write_config(whole, "test"); n += 1
+    [t.join() for t in readers]; S.log = log_; check(not bad and n > 5, f"config.json can be read while it is saved ({n} times): {bad[:2]}")
+
     # retries
     check(S.DEFAULT_SYSTEM["max_attempts"] == 2 and S.max_attempts() == 2, "2 attempts unless set otherwise")
     j = job("second-time", flaky("second-time", 2)); until(lambda: ended(j))
@@ -75,8 +85,8 @@ try:
     check(S.absent("t2i", "klein") == [], "no models folder at all: nothing is checked")
     os.makedirs(T + "/models"); catalog.ROOT = T + "/models"; catalog._seen.clear(); s = c.get("/api/state").json()
     check(not s["profiles"] and "klein" in s["not_downloaded"].get("t2i.klein", ""), "a model that isn't downloaded isn't offered")
-    r = c.post("/api/t2i", json={"prompt": "x", "models": ["klein"]}); check(r.status_code == 409 and "download-models.sh klein" in r.json()["detail"], f"and asking for it says how to get it: {r.json()['detail']}")
-    j = S.add_job("t2i", "inbox-job", {"prompt": "x", "models": ["klein"]}); until(lambda: ended(j)); check(j["status"] == "failed" and "download-models.sh klein" in j["error"], "also for a job from the inbox")
+    r = c.post("/api/t2i", json={"prompt": "x", "models": ["klein"]}); check(r.status_code == 409 and catalog.GET + " klein" in r.json()["detail"], f"and asking for it says how to get it: {r.json()['detail']}")
+    j = S.add_job("t2i", "inbox-job", {"prompt": "x", "models": ["klein"]}); until(lambda: ended(j)); check(j["status"] == "failed" and catalog.GET + " klein" in j["error"], "also for a job from the inbox")
     m = c.get("/api/models").json()["models"]; check(all(x["state"] == "not here" for x in m) and len(m) == len(catalog.MODELS), "Settings lists them all as not here")
     f = json.load(open(CFG))["t2i"]["profiles"]["klein"]["files"]
     for x in f.values():

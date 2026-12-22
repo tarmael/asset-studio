@@ -3,7 +3,7 @@
 config.json names files the way the container sees them (/models/..., /audio/ace/bin/python). real() turns those into where
 they are here, so one config.json works everywhere.
 """
-import mimetypes, os, signal, subprocess, sys, time
+import json, mimetypes, os, signal, subprocess, sys, time
 
 WIN = os.name == "nt"
 NATIVE = os.environ.get("AS_NATIVE") == "1"                # started by scripts/native.py, not in a container
@@ -21,6 +21,18 @@ def real(path):
         if WIN and p[1:] == ["bin", "python"]: p[1:] = ["Scripts", "python.exe"]
         return os.path.join(AUDIO, *p)
     return path
+
+def read_json(path):
+    """A settings file that something else may be replacing right now. Windows refuses to open it at that moment, and the
+    download script writes config.json in place, so it can be half there: look again, then let the error through."""
+    for n in range(20):
+        try:
+            with open(path, encoding="utf-8") as f: return json.load(f)
+        except PermissionError:
+            if n == 19: raise
+        except ValueError:
+            if n >= 3: raise
+        time.sleep(0.03)
 
 def under(path, folder):
     """Is path that folder, or inside it? Both as they are written: no links are followed."""

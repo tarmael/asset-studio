@@ -12,7 +12,7 @@ try:
     check(plat.rebase(j(a, "sub", "x.png"), a, j(T, "new")) == j(T, "new", "sub", "x.png") and plat.rebase(a + "2", a, "n") == a + "2" and plat.rebase(None, a, "n") is None, "paths follow a moved folder")
     src = open(plat.__file__, encoding="utf-8").read()
     fake = types.SimpleNamespace(**{k: getattr(os, k) for k in ("environ", "symlink", "link", "replace", "rename")}, name="nt", path=ntpath, sep="\\")
-    ns = {"os": fake, "__name__": "plat_win"}; exec(compile(src.replace("import mimetypes, os, signal,", "import mimetypes, signal,"), "plat_win", "exec"), ns)
+    ns = {"os": fake, "__name__": "plat_win"}; exec(compile(src.replace("import json, mimetypes, os, signal,", "import json, mimetypes, signal,"), "plat_win", "exec"), ns)
     ns["MODELS"], ns["AUDIO"] = r"D:\AI\models", r"D:\AI\native\audio"
     check(ns["real"]("/models/diffusion/x.gguf") == r"D:\AI\models\diffusion\x.gguf", "config.json's model files are found on Windows")
     check(ns["real"]("/audio/ace/bin/python") == r"D:\AI\native\audio\ace\Scripts\python.exe" and ns["real"]("--steps") == "--steps", "and the audio programs")

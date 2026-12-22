@@ -242,7 +242,7 @@ def config():
                "t2i": t2i, "i2m": DEFAULT_I2M, "m2t": DEFAULT_M2T}
         json.dump(cfg, open(CONFIG, "w"), indent=2)
         log(f"wrote {CONFIG}")
-    return json.load(open(CONFIG))
+    return plat.read_json(CONFIG)
 
 
 def profiles():
@@ -301,7 +301,7 @@ def present(sec, names, cfg=None):
 def absent_text(sec, name, cfg):
     if plat.NO_3D and sec in ("i2m", "m2t"): return plat.NO_3D_TEXT
     m = catalog.model_of(sec, name, cfg); gone = absent(sec, name, cfg)
-    return f"{name} isn't downloaded" + (f": get it under Settings → Models, or run  bash scripts/download-models.sh {m}" if m else f" (missing: {', '.join(gone[:3])})")
+    return f"{name} isn't downloaded" + (f": get it under Settings → Models, or run  {catalog.GET} {m}" if m else f" (missing: {', '.join(gone[:3])})")
 
 # ---- GPU profiles: hardware baselines (which parts sit on the GPU or CPU, view sizes, memory slicing).
 # The chosen profile, plus gpu.overrides, reaches every model process as environment variables; a setting
