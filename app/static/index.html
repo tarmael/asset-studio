@@ -269,7 +269,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 
 <section class="ws-visual" hidden>
   <h2>New job</h2>
-  <div class="tabs"><button data-tab="t2i" class="on">Text → image</button><button data-tab="i3d">Image → 3D</button><button data-tab="mat">Material</button></div>
+  <div class="tabs"><button data-tab="t2i" class="on">Text → image</button><button data-tab="edit">Edit image</button><button data-tab="i3d">Image → 3D</button><button data-tab="mat">Material</button></div>
 
   <div id="tab-t2i">
     <label for="prompt">Prompt</label>
@@ -291,6 +291,35 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
     <button class="go" id="t2igo">Add to queue</button>
     <button class="btn s" id="t2iclear" title="Empty the prompt and put every text → image setting back to its default (Undo in the message that follows)">Clear</button>
     <button class="btn s" id="adjcancel" hidden title="Discard the adjusted prompt and put back what was in the form before">Cancel adjust</button>
+  </div>
+
+  <div id="tab-edit" hidden>
+    <div class="views">
+      <div class="drop" data-edit="0"><span class="x">✕</span><b>Picture to change</b><span>drop or click</span></div>
+      <div class="drop" data-edit="1"><span class="x">✕</span><b>Image 2</b><span>optional reference</span></div>
+      <div class="drop" data-edit="2"><span class="x">✕</span><b>Image 3</b><span>optional reference</span></div>
+      <div class="drop" data-edit="3"><span class="x">✕</span><b>Image 4</b><span>optional reference</span></div>
+    </div>
+    <div class="hint">Or press Edit on any image in Results. The original is kept. Each reference needs more memory.</div>
+    <label for="editprompt">What to change</label>
+    <textarea id="editprompt" placeholder="Make the armour gold and add a red cape. Keep the pose, face and background the same."></textarea>
+    <div class="hint" id="edithint">Say what must stay the same. Call the pictures "image 1", "image 2"…: <i>give the knight in image 1 the helmet from image 2</i>.
+      FLUX 3 wants the whole finished picture described, not just the change.</div>
+    <label>Models</label>
+    <div class="checks" id="editmodels"></div>
+    <div class="row">
+      <div><label for="editname">Name (optional)</label><input type="text" id="editname" placeholder="from the prompt"></div>
+      <div><label for="editcount">Images per model</label><input type="number" id="editcount" value="1" min="1" max="16"></div>
+    </div>
+    <div class="row">
+      <div><label for="editsize">Size</label><select id="editsize"><option value="">Same shape as the picture</option>
+        <option>1024x1024</option><option>768x768</option><option>832x1216</option><option>1216x832</option><option>768x1344</option><option>1344x768</option><option>512x512</option></select></div>
+      <div><label for="editseed">Seed</label><input type="number" id="editseed" value="-1"></div>
+    </div>
+    <div class="pipebox" data-pipe="edit"></div>
+    <label class="inline"><input type="checkbox" id="editfront"> Put at the top of the queue</label>
+    <button class="go" id="editgo">Add to queue</button>
+    <input type="file" id="editpicker" accept="image/*" hidden multiple>
   </div>
 
   <div id="tab-mat" hidden>
@@ -417,7 +446,7 @@ function tabs(attr, show) {
     show(b.dataset[attr]);
   });
 }
-tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t !== "i3d"; $("#tab-mat").hidden = t !== "mat" });
+tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t !== "i3d"; $("#tab-mat").hidden = t !== "mat"; $("#tab-edit").hidden = t !== "edit" });
 let mode = "single";
 tabs("mode", m => { mode = m; $("#mode-single").hidden = m !== "single"; $("#mode-views").hidden = m !== "views";
   if (S.shapes) pipeSum() });
@@ -500,7 +529,7 @@ async function refresh() {
   $("#whoami").innerHTML = `<b>${esc(me.name || "?")}</b>`; $("#whoami").title = `signed in by ${me.how || "?"} from ${me.ip || "?"}`;
   $("#fanbox").hidden = !g.fan_control || !me.can.system;
   $("#folderbox").hidden = !me.can.system;
-  ["#t2ifront", "#matfront", "#i3dfront", "#afront"].forEach(id => { const c = $(id); if (c) c.closest("label").hidden = !me.can.queue });
+  ["#t2ifront", "#editfront", "#matfront", "#i3dfront", "#afront"].forEach(id => { const c = $(id); if (c) c.closest("label").hidden = !me.can.queue });
   $('[data-tab="mat"]').hidden = !me.can["gen.3d.material"];
   $("#fannowbox").hidden = g.fan_pwm_percent == null;
   $("#vram").textContent = g.vram_gb != null ? `${g.vram_gb} / ${g.vram_total_gb} GB` : "–";
@@ -515,6 +544,9 @@ async function refresh() {
       `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${S.default_models.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
     $("#matmodels").innerHTML = Object.entries(S.profiles).map(([k, d], i, all) =>
       `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${(all.some(([n]) => n === S.material_model) ? k === S.material_model : i === 0) ? "checked" : ""}> ${k}</label>`).join("");
+    const edits = S.edit_models || [], on = S.default_models.find(m => edits.includes(m)) || edits[0];
+    $("#editmodels").innerHTML = edits.map(k => `<label title="${esc(S.profiles[k])}"><input type="checkbox" value="${esc(k)}" ${k === on ? "checked" : ""}> ${esc(k)}</label>`).join("")
+      || `<span class="hint">No image model you can use can edit.</span>`;
     modelsBuilt = true;
   }
   buildTex();
@@ -524,7 +556,7 @@ async function refresh() {
 }
 
 // ---------- queue
-const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip"};
+const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip", update: "update"};
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -539,7 +571,8 @@ function buildTex() {
 }
 const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map(c => c.value);
 function describe(j) {
-  if (j.kind === "t2i") return esc(j.params.prompt);
+  if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + esc(j.params.prompt);
+  if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
   if (j.kind === "rip") return `${RIPMODE[j.params.mode || "clean"]} with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
   if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split("/").pop()) + " with " + esc(j.params.texture.join(", "));
@@ -639,6 +672,7 @@ const imageCard = o => `<div class="card">
       <div class="acts">
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
+        ${(S.edit_models || []).length ? `<button class="btn s" data-edit-img="${esc(o.path)}" title="Change this picture with a prompt (the original is kept)">Edit</button>` : ""}
         ${o.job.kind === "t2i" ? `<button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>` : ""}
         ${WS === "home" && canFolder(folderOf(F)) && folderOf(F).cover !== o.path ? `<button class="btn s" data-cover="${esc(o.path)}" title="Show this image on the folder">Set as cover</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
@@ -672,8 +706,17 @@ function bindCards() {
   $$("[data-board]").forEach(b => b.onclick = async () => { b.disabled = true;
     const fd = new FormData(); fd.append("path", b.dataset.board); fd.append("folder", target());
     try { ripGo((await api("api/boards", fd, true)).id) } catch (e) { toast(e.message); b.disabled = false } });
+  $$("[data-edit-img]").forEach(b => b.onclick = () => {
+    showEdit(); editSet(0, b.dataset.editImg); $("#editprompt").focus({preventScroll: true}) });
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
+    if (m.edit) {                          // an edit goes back to its own form, with the pictures it started from
+      const from = S.jobs.find(j => j.outputs.some(o => o.path === b.dataset.adjust))?.inputs || {};
+      showEdit(); editPics.forEach((_, i) => editSet(i, from["image" + (i + 1)] || null));
+      $("#editprompt").value = m.prompt || ""; $("#editname").value = m.name || ""; $("#editseed").value = m.seed ?? -1;
+      $$("#editmodels input").forEach(c => c.checked = c.value === m.model); pipeSum();
+      return toast("Edit loaded with the same pictures, seed and model: change the words and add to queue");
+    }
     setWs("visual"); showTab("t2i");
     if (!adjustSaved) adjustSaved = {prompt: $("#prompt").value, name: $("#name").value, seed: $("#seed").value,
       size: $("#size").value, models: $$("#models input").map(c => c.checked)};
@@ -862,9 +905,9 @@ $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
-  const what = n => n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
+  const what = n => n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
     n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split("/").pop()) :
-    n.kind === "rip" ? "ripped out and cleaned up with " + esc(n.params.model) :
+    n.kind === "rip" ? (n.params.mode === "upscale" ? "upscaled with " : "ripped out and cleaned up with ") + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
     "from " + esc((n.inputs.image || "").split("/").pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
   const outs = n => n.outputs.map(o => o.type === "image" || /\.(png|jpe?g|webp)$/i.test(o.path)
@@ -917,10 +960,10 @@ function loadPipe(which) {
   if (which === "t2i") p.goal = localStorage.turnaround === "1" ? "turnaround" : localStorage.then3d === "1" ? "model" : "images";
   return p;
 }
-const PIPE = {t2i: loadPipe("t2i"), job: loadPipe("job"), mat: loadPipe("mat"), audio: loadPipe("audio"), tex: null};
-const ONE_STEP = {mat: "Material", audio: "Audio"};
+const PIPE = {t2i: loadPipe("t2i"), job: loadPipe("job"), mat: loadPipe("mat"), edit: loadPipe("edit"), audio: loadPipe("audio"), tex: null};
+const ONE_STEP = {mat: "Material", edit: "Edit", audio: "Audio"};
 function savePipe() {
-  for (const w of ["t2i", "job", "mat", "audio"]) localStorage["pipeline_" + w] = JSON.stringify({...PIPE[w], notes: ""});
+  for (const w of ["t2i", "job", "mat", "edit", "audio"]) localStorage["pipeline_" + w] = JSON.stringify({...PIPE[w], notes: ""});
   pipeSum();
 }
 // what the choices come to, leaving out anything no longer in config.json or not in your roles
@@ -938,6 +981,7 @@ let TUNE = null;             // GET /api/tuning: every setting that can be tuned
 // the models this pipeline would run, as [section, profile, heading]; finish and gpu have no profile
 function stagesOf(P, which, kind = kindNow()) {
   if (which === "mat") return [...$$("#matmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]), ["material", null, "Material maps"]];
+  if (which === "edit") return $$("#editmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]);
   if (which === "audio") return $$("#aprofiles input:checked").map(c => ["audio", c.value, "Audio · " + c.value]);
   const out = [], made = which !== "t2i" || P.goal !== "images";
   if (which === "t2i") { imageModels().forEach(m => out.push(["t2i", m, "Image · " + m])); kind = P.goal === "turnaround" ? "views" : "single" }
@@ -1100,7 +1144,38 @@ async function openPipe(which, mesh) {
   try { TUNE = await api("api/tuning") } catch (e) { toast(e.message) }
   if (box.isConnected) draw();
 }
-$("#count").oninput = pipeSum; $("#models").onchange = pipeSum; $("#matmodels").onchange = pipeSum;
+$("#count").oninput = pipeSum; $("#models").onchange = pipeSum; $("#matmodels").onchange = pipeSum; $("#editmodels").onchange = pipeSum;
+// ---------- edit image: a slot holds an uploaded file or the studio path of a picture made here
+const editPics = [null, null, null, null];
+const showEdit = () => { setWs("visual"); showTab("edit"); window.scrollTo({top: 0, behavior: "smooth"}) };
+function editSet(i, pic) {
+  editPics[i] = pic; const el = $(`[data-edit="${i}"]`);
+  el.classList.toggle("has", !!pic); el.style.backgroundImage = pic ? `url("${typeof pic === "string" ? fileUrl(pic) : URL.createObjectURL(pic)}")` : "";
+}
+function editAccept(files, i) {            // the first file goes in the box it was dropped on, the rest in the empty ones
+  files = [...files].filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
+  editSet(i, files.shift());
+  for (const f of files) { const n = editPics.indexOf(null); if (n < 0) { toast("An edit takes 4 pictures at most"); break } editSet(n, f) }
+}
+let editSlot = 0;
+$$("[data-edit]").forEach((el, i) => {
+  el.onclick = e => { if (e.target.classList.contains("x")) return editSet(i, null); editSlot = i; $("#editpicker").click() };
+  el.ondragover = e => { if (dragId) return; e.preventDefault(); el.classList.add("over") };
+  el.ondragleave = () => el.classList.remove("over");
+  el.ondrop = e => { e.preventDefault(); el.classList.remove("over"); if (e.dataTransfer.files.length) editAccept(e.dataTransfer.files, i) };
+});
+$("#editpicker").onchange = e => { editAccept(e.target.files, editSlot); e.target.value = "" };
+$("#editgo").onclick = async () => {
+  const models = $$("#editmodels input:checked").map(c => c.value), pics = editPics.filter(Boolean);
+  if (!editPics[0]) return toast("Choose the picture to change first");
+  if (!$("#editprompt").value.trim()) return toast("Say what to change");
+  if (!models.length) return toast("Pick at least one model");
+  const fd = new FormData(); fd.append("paths", JSON.stringify(pics.map(p => typeof p === "string" ? p : "")));
+  pics.filter(p => typeof p !== "string").forEach(f => fd.append("files", f));
+  for (const [k, v] of Object.entries({folder: target(), prompt: $("#editprompt").value, name: $("#editname").value, models: models.join(","), count: +$("#editcount").value || 1,
+    seed: $("#editseed").value.trim() || -1, size: $("#editsize").value, front: $("#editfront").checked ? "1" : "", tune: JSON.stringify(tuneOf(PIPE.edit, "edit"))})) fd.append(k, v);
+  try { const j = await api("api/edit", fd, true); toast(`Queued edit: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+};
 $("#matgo").onclick = async () => {
   const [w, h] = $("#matsize").value.split("x").map(Number);
   const models = $$("#matmodels input:checked").map(c => c.value);
@@ -1163,7 +1238,7 @@ function accept(files, slot) {
 }
 let pickSlot = null;
 $("#swapSides").onclick = () => { const l = picked.left || null, r = picked.right || null; setSlot("left", r); setSlot("right", l) };
-$$(".drop").forEach(el => {
+$$("#tab-i3d .drop").forEach(el => {
   const slot = el.id === "dropSingle" ? "single" : el.dataset.view;
   el.onclick = e => { if (e.target.classList.contains("x")) { setSlot(slot, null); return } pickSlot = slot; $("#picker").multiple = slot !== "single"; $("#picker").click() };
   el.ondragover = e => { if (dragId) return; e.preventDefault(); el.classList.add("over") };
@@ -1207,6 +1282,7 @@ document.addEventListener("drop", e => {
   e.preventDefault(); if (document.body.classList.contains("modal-open")) return;
   if (ripOn()) return ripDropped([...e.dataTransfer.files].filter(f => f.type.startsWith("image/")));
   if (!F) return toast("Open a project first");
+  if (WS === "visual" && !$("#tab-edit").hidden) return editAccept(e.dataTransfer.files, Math.max(0, editPics.indexOf(null)));
   setWs("visual"); showTab("i3d");
   const files = [...e.dataTransfer.files];
   if (files.length > 1 || viewOf(files[0].name)) { $('[data-mode="views"]').click(); accept(files, "front") }

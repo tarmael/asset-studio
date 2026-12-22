@@ -12,7 +12,7 @@ asset-studio/
   inbox/      drop files here and they join the queue: images/, models/, textures/
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
-              (kinds: images, models, textures, materials, audio, rips)
+              (kinds: images, models, textures, materials, audio, rips, updates)
   system/     the queue, the list of folders, and caches (leave alone)
 ```
 

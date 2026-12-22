@@ -74,9 +74,9 @@ Useful endpoints for scripts and agents (the full list is at `/docs`, machine-re
 | `GET /api/jobs?status=queued,running&kind=t2i&user=me` | filtered job list |
 | `GET /api/jobs/{id}` | one job |
 | `GET /api/jobs/{id}/wait?timeout=120` | returns when the job finishes (or after the timeout): no polling loop |
-| `POST /api/t2i`, `/api/3d`, `/api/texture`, `/api/audio`, `/api/material` | queue work |
+| `POST /api/t2i`, `/api/edit` (form: `prompt`, `files` and/or `paths`), `/api/3d`, `/api/texture`, `/api/audio`, `/api/material` | queue work |
 | `GET`/`POST /api/folders`, `POST /api/assets/place` | projects and folders; move, share or duplicate assets (`app/library.py`). The endpoints that queue work take a `folder` id; without one, results go to Unsorted or to the folder of the asset they are made from |
-| `POST /api/boards/{id}/items/{piece}/remake` | redraw, regenerate or focus: a new take of a ripped piece |
+| `POST /api/boards/{id}/items/{piece}/remake` | redraw, regenerate, focus or upscale (`factor` 2 or 4): a new take of a ripped piece |
 | `GET /api/boards`, `GET`/`POST /api/boards/{id}`, `POST /api/boards/{id}/rip` | asset ripping boards (`app/boards.py`) |
 | `GET /file?path=...` | download an output |
 | `GET /api/health` | no sign-in needed (for health checks) |

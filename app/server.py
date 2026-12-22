@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # this folder: the studio's code, wherever it is mounted
@@ -20,7 +21,7 @@ CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
 # On disk every kind of work has one name: inbox/<kind>/ is watched for files, jobs/<kind>/<state>/<job>/ holds a job's
 # working files, and finished files go to library/<project>/<folder>/ (library.py)
-STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips"}
+STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "update": "updates"}
 SUBS = ("processing", "done", "failed")
 def sdir(kind, sub): return os.path.join(ROOT, "jobs", STAGE[kind], sub)
 def inbox(kind): return os.path.join(ROOT, "inbox", STAGE[kind])
@@ -514,6 +515,7 @@ def run_t2i(job):
     cfg, models = t2i_models(p)
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
+    refs = [job["inputs"][k] for k in sorted(job["inputs"])] if p.get("edit") else []     # the pictures an edit starts from
     for model in models:
         prof, s, seed = t2i_settings(cfg, model, p)
         for i in range(int(s.get("count") or 1)):
@@ -521,12 +523,12 @@ def run_t2i(job):
             set_stage(job, f"{model} {n}/{total}")
             fname = f"{job['name']}_{model}_{seed + i}"
             out = os.path.join(outdir, fname + ".png")
-            cmd = sd_cmd(prof, s, s["prompt"], out, seed + i)
+            cmd = sd_cmd(prof, s, s["prompt"], out, seed + i, refs)
             t0 = time.time()
             rc = run_logged(job, cmd, os.path.join(outdir, fname + ".log"))
             if rc == 0 and os.path.exists(out):
                 meta = {"prompt": s["prompt"], "model": model, "seed": seed + i, "width": s["width"], "height": s["height"],
-                        "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)}
+                        "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)} | ({"edit": True} if refs else {})
                 json.dump(meta, open(os.path.join(outdir, fname + ".json"), "w"), indent=1)
                 with lock:
                     job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed + i,
@@ -783,7 +785,8 @@ def plan_steps(job):
             n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
-        if k == "rip": return 3 if p.get("left") else 2          # (Focus: repaint, join)
+        if k == "rip": return 1 if p.get("mode") == "upscale" else 3 if p.get("left") else 2          # (Focus: repaint, join)
+        if k == "update": return 1 if p.get("what") == "check" else 2
         if k == "audio": return max(1, int(p.get("count") or 1))
         t = len(p.get("texture") or [])
         if k == "texture": return 2 * t or 1                  # each method, then finishing each result
@@ -908,7 +911,7 @@ scanning = threading.Lock()              # held while the watcher takes files ou
 inflight = {"n": 0}                      # requests that change something (uploads...), counted by AuthMiddleware
 
 def restart_for_update():
-    """Called by the worker between jobs, so nothing is cut off; queued jobs carry on in the new version."""
+    """Called by the worker right after the update's job, so nothing is cut off; queued jobs carry on in the new version."""
     until = time.time() + 30             # let uploads finish (an agent's long wait can also be one: don't wait for ever)
     while inflight["n"] and time.time() < until: time.sleep(0.2)
     with scanning, lock:
@@ -917,6 +920,24 @@ def restart_for_update():
         except OSError as e:
             log(f"couldn't restart: {e}"); updater.ready.clear()
             updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart the container")
+
+def queue_update(what, auto=False):
+    """An update check or install as a job in the queue. None if one is already waiting or running."""
+    with lock:
+        if updater.ready.is_set() or pending_update(): return None
+        for j in [j for j in state["jobs"] if j["kind"] == "update"]: state["jobs"].remove(j)      # only the latest one stays in the list
+        name = {"check": "Check for updates", "now": "Update the studio", "switch": "Go back to the release"}[what]
+        return add_job("update", safe_name(name), {"what": what, "auto": auto}, source="schedule" if auto else "ui", place=None)
+
+def pending_update():
+    return next((j for j in state["jobs"] if j["kind"] == "update" and j["status"] in ("queued", "running")), None)
+
+def run_update(job):
+    what = job["params"]["what"]
+    job["result"] = updater.run(what != "check", force=what == "switch", auto=job["params"].get("auto", False), log=log,
+                                step=lambda text: set_stage(job, text), stopped=lambda: bool(job.get("cancel")))
+    journal(job["dir"], "RESULT", [job["result"]])
+    if updater.ready.is_set(): job.pop("cancel", None)        # installed: too late to stop, the restart follows
 
 def worker():
     while True:
@@ -933,13 +954,13 @@ def worker():
             fan_set(None if state["fan"].get("auto_when_idle", True) else state["fan"]["percent"])
             wake.wait(5); wake.clear()
             continue
-        fan_set(state["fan"]["percent"])
+        if job["kind"] != "update": fan_set(state["fan"]["percent"])
         log(f"start {job['kind']} '{job['name']}'")
         t0 = time.time()
         journal(job.get("dir"), "JOB STARTED", [f"id: {job['id']}", f"planned steps: {job.get('steps_total')}",
                                                f"queued: {job['created']}   started: {job['started']}"])
         try:
-            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip}.get(job["kind"], run_3d)(job)
+            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip, "update": run_update}.get(job["kind"], run_3d)(job)
             status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
         except Exception as e:
             import traceback
@@ -1144,6 +1165,10 @@ def default_t2i(models):
 
 def default_shapes(shapes, kind):
     return shapes or config()["i2m"].get(f"default_{kind}") or list(shape_profiles(kind))[:1]
+
+def edit_models():
+    """The image models that can edit pictures: all of them, unless a profile says "edit": false."""
+    return [k for k, v in config()["t2i"]["profiles"].items() if v.get("edit", True)]
 
 def readable(path):
     """A file under the studio folder, but never the system folder (queue state, auth.json)."""
@@ -1433,6 +1458,16 @@ def settings_page():
     return open(here("static", "settings.html")).read()
 
 # ---- updates (updater.py): System administrators only, since an update is new code
+def update_info():
+    """updater.info(), plus where the update's job is in the queue."""
+    u = updater.info()
+    with lock:
+        j = pending_update()
+        if j and j["status"] == "queued":
+            before = state["jobs"][:state["jobs"].index(j)]
+            u |= {"phase": "queued", "ahead": sum(x["status"] in ("queued", "running") for x in before)}
+    return u
+
 class UpdateSettings(BaseModel):
     auto: bool
     channel: str
@@ -1440,7 +1475,7 @@ class UpdateSettings(BaseModel):
 @app.get("/api/update")
 def api_update():
     require("system")
-    return updater.info()
+    return update_info()
 
 @app.put("/api/update")
 def api_update_settings(r: UpdateSettings):
@@ -1448,16 +1483,17 @@ def api_update_settings(r: UpdateSettings):
     if r.channel not in ("stable", "nightly"): raise HTTPException(400, "channel must be stable or nightly")
     was = updater.read()
     updater.write(auto=r.auto, channel=r.channel, **({"latest": None, "checked": None} if r.channel != was["channel"] else {}))
-    if r.auto and (not was["auto"] or r.channel != was["channel"]): updater.run(True, auto=True, log=log)
-    return updater.info()
+    if r.auto and (not was["auto"] or r.channel != was["channel"]): queue_update("now", auto=True)
+    return update_info()
 
 @app.post("/api/update/{what}")
 def api_update_run(what: str):
-    """check: only look. now: look, and install what's newer. switch: also go back to an older release."""
+    """Queue a job. check: only look. now: look, and install what's newer. switch: also go back to an older release."""
     require("system")
     if what not in ("check", "now", "switch"): raise HTTPException(404)
-    if not updater.run(what != "check", force=what == "switch", log=log): raise HTTPException(409, "an update is already under way")
-    return {"ok": True}
+    j = queue_update(what)
+    if not j: raise HTTPException(409, "an update is already in the queue")
+    return {"ok": True, "job": j["id"]}
 
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas():
@@ -1477,13 +1513,14 @@ def audio_info():
 def api_state():
     with lock:
         cfg, tex, shapes, err, repaint = {}, {}, {}, None, []
-        defaults, dshape, fin = [], {}, {}
+        defaults, edits, dshape, fin = [], [], {}, {}
         try:
             c = config()
             f = finish_cfg(); fin = {"faces": f.get("faces"), "height": f.get("height")}
             ok = lambda sec, k: auth.can(f"gen.3d.{sec}.{k}")   # only the models this user may use
             cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items() if ok("t2i", k)}
             defaults = [m for m in c["t2i"].get("default_models", list(cfg)) if m in cfg]
+            edits = [m for m in edit_models() if m in cfg]
             tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items() if ok("m2t", k)}
             repaint = [k for k, v in c["m2t"]["profiles"].items() if v.get("method") == "repaint" and k in tex]
             shapes = {k: {"description": v.get("description", ""), "input": v.get("input", "single")}
@@ -1493,7 +1530,7 @@ def api_state():
         except Exception as e:
             err = f"config.json: {e}"
         return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
-                "default_models": defaults, "folder_texture": state.get("folder_texture", []),
+                "default_models": defaults, "edit_models": edits, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
                 "me": me()}
@@ -1525,6 +1562,67 @@ def api_t2i(r: T2IReq):
     name, d = new_project("t2i", base)
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
     return add_job("t2i", name, params, front=r.front, folder=d, place=place)
+
+MAX_EDIT = 4                                    # pictures one edit can use; each one needs more memory
+
+@app.post("/api/edit")
+def api_edit(prompt: str = Form(...), files: list[UploadFile] = File([]), paths: str = Form(""), models: str = Form(""),
+             name: str = Form(""), count: int = Form(1), seed: int = Form(-1), size: str = Form(""), front: str = Form(""),
+             tune: str = Form(""), folder: str = Form("")):
+    """Change a picture (image 1) as the prompt says; images 2 to 4 are extra references. `paths` is a JSON list with one
+    entry per picture, in order: a studio path, or "" for the next uploaded file (left out = just the files).
+    size: WIDTHxHEIGHT, or empty for the shape of image 1. The result is a new image; the original is kept."""
+    if not prompt.strip(): raise HTTPException(400, "say what to change")
+    try: order = json.loads(paths) if paths.strip() else [""] * len(files); tuned = json.loads(tune) if tune.strip() else {}
+    except json.JSONDecodeError: raise HTTPException(400, "paths and tune must be JSON")
+    if not isinstance(order, list) or not all(isinstance(x, str) for x in order): raise HTTPException(400, "paths must be a list of texts")
+    if order.count("") != len(files): raise HTTPException(400, 'paths needs one "" for each uploaded file')
+    if not 1 <= len(order) <= MAX_EDIT: raise HTTPException(400, f"an edit takes 1 to {MAX_EDIT} pictures")
+    m = re.fullmatch(r"(\d{3,4})x(\d{3,4})", size.strip())
+    if size.strip() and not (m and all(256 <= int(v) <= 2048 for v in m.groups())): raise HTTPException(400, "size must look like 1024x1024, from 256 to 2048")
+    for x in order:
+        if x and not (readable(x) and os.path.isfile(x)): raise HTTPException(400, "one of those images is gone")
+    can, want = edit_models(), [x.strip() for x in models.split(",") if x.strip()]
+    chosen = want or [x for x in default_t2i([]) if x in can]
+    bad = [x for x in chosen if x not in can]
+    if bad or not chosen: raise HTTPException(400, f"can't edit with {', '.join(bad) or 'the default models'} (have: {', '.join(can) or 'none'})")
+    need_gen(t2i=chosen)
+    first = next((x for x in order if x), "")
+    place = library.where(folder, first) if first else library.check(folder)
+    params = {"prompt": " ".join(prompt.split()), "models": chosen, "count": max(1, min(16, count)), "seed": seed, "edit": True} | tune_params(tuned, "t2i")
+    pname, d = new_project("t2i", safe_name(name or " ".join(prompt.split()[:5]), "edit"))
+    try:
+        inputs, up = {}, iter(files)
+        for i, x in enumerate(order, 1):
+            f = None if x else next(up)
+            inputs[f"image{i}"] = out = os.path.join(d, f"image{i}.png")
+            wh = edit_picture(x or f.file, out, x and os.path.basename(x) or f.filename, tuple(map(int, m.groups())) if m else None, i == 1)
+            if i == 1: params["width"], params["height"] = wh
+            journal(d, "FILE TRANSFER", [f"what:  picture {i} to edit", f"from:  {x or f.filename}", f"to:    {file_line(out)}"])
+        open(os.path.join(d, pname + ".txt"), "w").write(prompt.strip() + "\n")
+        return add_job("t2i", pname, params, inputs, front=front == "1" and auth.can("queue"), parent=first and job_that_made(first) or None, folder=d, place=place)
+    except Exception: shutil.rmtree(d, ignore_errors=True); raise
+
+def edit_picture(src, out, name, size, main):
+    """Save a picture the way image models take it: upright, on white, about a megapixel. For the picture being changed (main)
+    returns the size to draw: the one asked for, or its own shape in multiples of 32 (what every model accepts)."""
+    try:
+        im = Image.open(src)
+        if im.width * im.height > boards.MAX_PIXELS: raise HTTPException(400, f"{name}: over {boards.MAX_PIXELS // 10**6} megapixels")
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+    except HTTPException: raise
+    except Exception: raise HTTPException(400, f"{name}: not a picture the studio can read (use JPEG, PNG or WebP)")
+    if min(im.size) < 16: raise HTTPException(400, f"{name}: too small")
+    page = Image.new("RGBA", im.size, (255, 255, 255, 255)); page.alpha_composite(im); im = page.convert("RGB")
+    k = (1024 * 1024 / (im.width * im.height)) ** 0.5
+    if main and not size:
+        r = min(3.0, max(1 / 3, im.width / im.height))
+        size = tuple(max(256, round(1024 * v / 32) * 32) for v in (r ** 0.5, r ** -0.5))
+        # the same pixels as the result, so nothing shifts; only very long pictures keep their own shape
+        im = im.resize(size, Image.LANCZOS) if abs(im.width / im.height - r) < 1e-6 else im.resize([max(16, round(v * k)) for v in im.size], Image.LANCZOS)
+    elif k < 1: im = im.resize([max(16, round(v * k)) for v in im.size], Image.LANCZOS)
+    im.save(out)
+    return size
 
 @app.post("/api/audio")
 def api_audio(r: AudioReq):
@@ -1831,6 +1929,9 @@ def api_retry(jid: str):
     with lock:
         j = find(jid)
         if not may_touch(j): raise HTTPException(403, "not your job (needs Queue manager)")
+        if j["kind"] == "update":
+            require("system")
+            if pending_update(): raise HTTPException(409, "an update is already in the queue")
         if j["status"] in ("failed", "cancelled"):
             if j.get("dir") and os.path.isdir(j["dir"]) and "/processing/" not in j["dir"]:
                 for o in j["outputs"]:          # copies already in the library from the failed run
@@ -2159,5 +2260,5 @@ if __name__ == "__main__":
     log(f"GPU: {gpu.name} ({gpu.family}), fan control {'on' if gpu.fan_controllable else 'not available'}")
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watcher, daemon=True).start()
-    updater.schedule(log)
+    updater.schedule(lambda: queue_update("now", auto=True))
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8190")), log_level="warning")

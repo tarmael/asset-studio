@@ -85,4 +85,33 @@ z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"))); check(z
 for bad in ([], [(True, box(0, 0, 9, 9), W, H)]):
     try: rip.cut(NS(image=at("photo.png"), outline=outline("bad.json", *bad), out=at("x.png"), edge="line", left=None)); check(False, "empty outline refused")
     except SystemExit: check(True, "empty outline refused")
+
+# upscale: a stand-in that repeats pixels takes RealESRGAN's place
+real, rip.enlarge = rip.enlarge, lambda rgb: rgb.repeat(4, 0).repeat(4, 1)
+up = lambda src, out, k=4: rip.upscale(NS(image=at(src), out=at(out), factor=k))
+up("a.png", "a4.png"); b = px("a4.png"); h, w = a.shape[:2]
+check(b.shape[:2] == (h * 4, w * 4) and tuple(b[h * 2, w]) == (200, 30, 30, 255) and b[0, 0, 3] == 0, "upscale: four times the size, colours and transparency kept")
+up("a.png", "a3.png", 2); half = px("a3.png"); seen = b[b[..., 3] > 0]; rim = half[(half[..., 3] > 0) & (half[..., 3] < 255)]
+print("     half-transparent pixels:", len(rim), "darkest visible:", seen[:, :3].max(1).min())
+check(seen[:, :3].max(1).min() > 100 and (not len(rim) or rim[:, :3].max(1).min() > 100), "no dark rim round the cut-out edge")
+check(os.path.isfile(at("a4_white.png")), "and a copy on white")
+up("a.png", "a2.png", 2); check(px("a2.png").shape[:2] == (h * 2, w * 2), "or twice")
+Image.new("RGB", (2048, 100), (9, 9, 9)).save(at("wide.png")); z = up("wide.png", "wide4.png")
+check(px("wide4.png").shape[1] == 4096 and "4096" in z["note"], "it stops at 4096 pixels, and says so")
+Image.new("RGB", (4000, 50)).save(at("huge.png"))
+try: up("huge.png", "x.png"); check(False, "a picture that is large already is refused")
+except SystemExit: check(True, "a picture that is large already is refused")
+try: import torch
+except ImportError: print("     (tiles not checked: no torch here)")
+else:
+    import types
+    class Model:
+        scale = 4; supports_half = False
+        def eval(self): return self
+        def to(self, dev): return self
+        def __call__(self, t): return t.repeat_interleave(4, 2).repeat_interleave(4, 3)
+    sys.modules["spandrel"] = types.SimpleNamespace(ModelLoader=lambda: types.SimpleNamespace(load_from_file=lambda path: Model()))
+    os.environ.update(UPSCALE_MODEL=at("a.png"), UPSCALE_TILE="64")
+    noise = np.random.default_rng(1).integers(0, 256, (150, 201, 3), np.uint8)
+    check((real(noise) == noise.repeat(4, 0).repeat(4, 1)).all(), "tiles join up exactly")
 sys.exit(bool(fails))

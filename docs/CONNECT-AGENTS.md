@@ -181,6 +181,7 @@ Every MCP tool is a thin wrapper over the HTTP API, which any agent can call dir
 - Send `Authorization: Bearer as_...` with every request.
 - The full API is described at `http://studio.lan:29995/openapi.json` (human-readable at `/docs`). Many
   agent frameworks can turn an OpenAPI description into tools directly.
+- To change an existing picture: `edit_image` over MCP, or `POST /api/edit` as a form with `prompt` and `files`.
 - The flow: `GET /api/state` (the models you may use) → `POST /api/t2i` (returns the job, with its `id`)
   → `GET /api/jobs/{id}/wait?timeout=300` (returns when it finishes; call again until the status is
   `done`, `failed` or `cancelled`) → `GET /file?path=<an output path>`.

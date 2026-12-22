@@ -10,6 +10,7 @@ that version. After a container restart the mounted server.py runs first and han
 What counts as "different" is the content of app/ and scripts/ (compared by git's own hashes), so a commit that
 only changes the docs is not an update. Safety: the download must match those hashes, the new code must import in
 this container before it is used, and a version that keeps failing to start is dropped for the one before it.
+Checks and installs are jobs in the studio's queue (server.py, run_update), so they never overlap other work.
 If the mounted code changes later (someone ran git pull), it wins over the installed update.
 
 config.json, the queue, users and models are never touched. An update that needs a newer Docker image
@@ -33,9 +34,8 @@ MAX_BYTES = 200 * 2**20
 class UpdateError(Exception): pass
 
 lock = threading.RLock()
-busy = threading.Lock()                                         # one check or install at a time
 status = {"phase": "idle", "error": None, "note": None}         # phase: idle, checking, downloading, waiting
-ready = threading.Event()                                       # an update is installed: restart when no job runs
+ready = threading.Event()                                       # an update is installed: restart before the next job
 
 
 # ---------------------------------------------------------------- state
@@ -145,8 +145,8 @@ def check():
     write(latest=latest, checked=datetime.now().isoformat(timespec="seconds"))
     return latest
 
-def install(v):
-    """Download, verify and test a version, then make it the one to start."""
+def install(v, stopped=lambda: False):
+    """Download, verify and test a version, then make it the one to start. False if it was stopped before that."""
     s = read(); dst = folder(v["sha"]); tmp = dst + ".tmp"
     shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
     try:
@@ -169,6 +169,7 @@ def install(v):
                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if r.returncode: raise UpdateError(f"{v['name']} doesn't start in this container, so it was not installed: "
                                            + ((r.stderr.strip().splitlines() or ["no reason given"])[-1])[:300])
+        if stopped(): return False
         if s["current"] and s["current"]["sha"] == v["sha"]: s["current"] = None
         shutil.rmtree(dst, ignore_errors=True); os.rename(tmp, dst)
     except (tarfile.TarError, ValueError, subprocess.TimeoutExpired) as e: raise UpdateError(f"the update couldn't be unpacked or tested: {e}")
@@ -180,29 +181,32 @@ def install(v):
     keep = {v["sha"]} | ({running["sha"]} if running else set())
     for d in os.listdir(os.path.join(ROOT, "versions")):          # only the running and the new version stay
         if d not in keep and os.path.join(folder(d), "app") != HERE: shutil.rmtree(folder(d), ignore_errors=True)
-
-def run(do_install, force=False, auto=False, log=print):
-    """Check, and install if there is something. force: also a release older than the running code."""
-    if ready.is_set() or not busy.acquire(blocking=False): return False
-    def work():
-        try:
-            status.update(phase="checking", error=None, note=None)
-            v = check(); how = compare(v)
-            if not do_install or not (how == "newer" or force and how == "older"): return
-            if auto and v["sha"] in read()["bad"]: status["note"] = f"{v['name']} failed to start earlier, so it is skipped"; return
-            status["phase"] = "downloading"; log(f"update: downloading {v['name']}")
-            install(v); log(f"update: {v['name']} installed, restarting when no job is running")
-            status["phase"] = "waiting"; ready.set()
-        except UpdateError as e: status["error"] = str(e); log(f"update: {e}")
-        except Exception as e: status["error"] = f"update failed: {e}"; log(f"update failed: {e!r}")
-        finally:
-            if not ready.is_set(): status["phase"] = "idle"
-            busy.release()
-    threading.Thread(target=work, daemon=True).start()
     return True
 
-def schedule(log=print):
-    """Background thread: confirm this start worked, then with auto on, update now and every 24 hours."""
+def run(do_install, force=False, auto=False, log=print, step=lambda text: None, stopped=lambda: False):
+    """Check, and install if there is something: one job of the studio's queue. Returns what happened, in words; raises
+    UpdateError. force: also a release older than the running code. step: told each stage. stopped: true once the job was
+    cancelled (looked at before the new version is made the one to start, not after)."""
+    try:
+        status.update(phase="checking", error=None, note=None); step("checking GitHub")
+        v = check(); how = compare(v)
+        if how in ("none", "same"): return "No release has been published yet." if how == "none" else "Up to date."
+        if not (how == "newer" or force and how == "older"): return f"Ahead of the latest release ({v['name']})."
+        if not do_install: return f"{v['name']} is available."
+        if auto and v["sha"] in read()["bad"]: status["note"] = f"{v['name']} failed to start earlier, so it is skipped"; return status["note"] + "."
+        if stopped(): return "Stopped."
+        status["phase"] = "downloading"; step(f"downloading and testing {v['name']}"); log(f"update: downloading {v['name']}")
+        if not install(v, stopped): return "Stopped."
+        log(f"update: {v['name']} installed")
+        status["phase"] = "waiting"; ready.set()
+        return f"{v['name']} installed."
+    except UpdateError as e: status["error"] = str(e); log(f"update: {e}"); raise
+    except Exception as e: status["error"] = f"update failed: {e}"; log(f"update failed: {e!r}"); raise UpdateError(status["error"])
+    finally:
+        if not ready.is_set(): status["phase"] = "idle"
+
+def schedule(queue):
+    """Background thread: confirm this start worked, then with auto on, queue an update now and every 24 hours."""
     def loop():
         time.sleep(float(os.environ.get("UPDATE_CONFIRM_SECONDS", "20")))      # still running after this: the version works
         with lock:
@@ -211,7 +215,9 @@ def schedule(log=print):
         due = 0
         while True:
             if read()["auto"] and time.time() >= due:
-                run(True, auto=True, log=log); due = time.time() + EVERY
+                try: queue()
+                except Exception as e: print(f"update: couldn't be queued: {e!r}", flush=True)
+                due = time.time() + EVERY
             time.sleep(30)
     threading.Thread(target=loop, daemon=True).start()
 

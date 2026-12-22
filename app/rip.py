@@ -12,11 +12,12 @@
         repainted, and the whole picture on white as a reference
   patch IMAGE OUTLINE.json META.json PAINTED.png OUT.png [--shape]    puts the repainted part back, changing nothing
         outside the outline. --shape: the object's outer edge may change there too
+  upscale IMAGE OUT.png [--factor 2|4]    the same picture with more pixels (RealESRGAN; the only one here that uses the graphics card)
   fill  LEFT.png META.json PAINTED.png OUT.png --original IMAGE    puts the painted crop back, changing only the gap
 
 Every result X.png also gets X_white.png, the same on a white background. OUTLINE.json is
 {"loops": [{"erase": false, "points": [[x, y], ...]}, ...]} with x and y from 0 to 1, applied in order.
-The last line printed is @@{...} with what happened. Runs on the CPU.
+The last line printed is @@{...} with what happened. Runs on the CPU, except upscale.
 """
 import argparse, json, os, sys
 import numpy as np
@@ -198,6 +199,57 @@ def fill(a):
     save(full, a.out)
     return {}
 
+LARGEST = 4096              # longest side upscaling makes
+
+def upscale(a):
+    img = load(a.image); most = LARGEST / max(img.size)
+    if most < 1.25: sys.exit(f"already {img.width} x {img.height}: upscaling stops at {LARGEST} pixels")
+    k = min(a.factor, most); size = tuple(max(1, round(v * k)) for v in img.size)
+    rgb = bleed(img); big = Image.fromarray(enlarge(rgb)).resize(size, Image.LANCZOS).convert("RGBA")
+    alpha = img.getchannel("A")
+    if alpha.getextrema()[0] < 255:         # the edge goes through the model too: only stretched, it comes out in steps
+        alpha = Image.fromarray(enlarge(np.repeat(np.asarray(alpha)[..., None], 3, 2))).convert("L")
+    alpha = np.asarray(alpha.resize(size, Image.LANCZOS), np.float32) / 255
+    alpha = np.where(alpha < .03, 0, np.where(alpha > .97, 1, alpha))       # no faint specks where there was nothing
+    save(with_alpha(big, alpha), a.out)
+    return {"note": f"Upscaled {k:.1f}x: it stops at {LARGEST} pixels." if k < a.factor else ""}
+
+def bleed(img):
+    """The colours, with the nearest solid colour in the fully transparent part, so no dark rim is drawn round the edge."""
+    import cv2
+    a = np.asarray(img); solid = a[..., 3] >= 128
+    if solid.all() or not solid.any(): return a[..., :3].copy()
+    _, near = cv2.distanceTransformWithLabels((~solid).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    colour = np.zeros((near.max() + 1, 3), np.uint8); colour[near[solid]] = a[solid][:, :3]
+    return np.where(a[..., 3:] > 0, a[..., :3], colour[near])
+
+def enlarge(rgb):
+    """RealESRGAN x4 in overlapping tiles; smaller tiles when the card runs out of memory."""
+    import torch
+    from spandrel import ModelLoader
+    path = os.environ.get("UPSCALE_MODEL", "/models/upscale/RealESRGAN_x4plus.pth")
+    if not os.path.isfile(path): sys.exit(f"the upscaling model is missing ({path}): run scripts/download-models.sh")
+    m = ModelLoader().load_from_file(path).eval(); s, over = m.scale, 16
+    dev = "cuda" if torch.cuda.is_available() else "cpu"; m.to(dev)
+    half = dev == "cuda" and getattr(m, "supports_half", False)
+    if half: m.model.half()
+    print(f"{os.path.basename(path)} x{s} on {dev}", flush=True)
+    H, W = rgb.shape[:2]; T = max(64, int(os.environ.get("UPSCALE_TILE", "256")))
+    while True:
+        try:
+            out = np.zeros((H * s, W * s, 3), np.uint8); spots = [(y, x) for y in range(0, H, T) for x in range(0, W, T)]
+            for i, (y, x) in enumerate(spots, 1):
+                print("@@" + json.dumps({"stage": "upscaling", "n": i, "of": len(spots)}), flush=True)
+                y0, x0, y1, x1 = max(y - over, 0), max(x - over, 0), min(y + T, H), min(x + T, W)
+                t = torch.from_numpy(rgb[y0:min(y1 + over, H), x0:min(x1 + over, W)].copy()).permute(2, 0, 1)[None].float().div(255).to(dev)
+                with torch.no_grad(): r = m(t.half() if half else t)[0].float().clamp(0, 1).mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
+                out[y * s:y1 * s, x * s:x1 * s] = r[(y - y0) * s:(y1 - y0) * s, (x - x0) * s:(x1 - x0) * s]
+            return out
+        except torch.cuda.OutOfMemoryError:
+            t = r = None; torch.cuda.empty_cache()
+            if T <= 64: sys.exit("the graphics card ran out of memory, even in small tiles")
+            T = max(64, T // 2); print(f"out of memory: trying again in {T} px tiles", flush=True)
+
 def loops_of(path): return json.load(open(path))["loops"]
 
 if __name__ == "__main__":
@@ -212,6 +264,7 @@ if __name__ == "__main__":
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
     cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")
     cmd("patch", patch, "image", "outline", "meta", "painted", "out").add_argument("--shape", action="store_true")
+    cmd("upscale", upscale, "image", "out").add_argument("--factor", type=int, choices=[2, 4], default=4)
     cmd("fill", fill, "image", "meta", "painted", "out").add_argument("--original", required=True)
     a = ap.parse_args()
     print("@@" + json.dumps({"stage": "done", **a.fn(a)}), flush=True)

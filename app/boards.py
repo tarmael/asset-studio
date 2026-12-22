@@ -4,7 +4,7 @@
     piece    something ripped out of a source or out of another piece; has one or more takes, one of them picked
     take     one attempt at a piece: a transparent PNG, the same on white, the outline it was cut along, and the
              take of the parent it was cut from (so a later take of the parent changes nothing here).
-             exact and clean takes are ripped from the parent; redraw, regenerate and focus takes are made from
+             exact and clean takes are ripped from the parent; redraw, regenerate, focus and upscale takes are made from
              another take of the same piece ("from") and keep its outline, so it can still be ripped again
 
 Each board is a folder, <studio>/boards/<id>/, with board.json next to its images: nothing here depends on the
@@ -40,7 +40,7 @@ DEFAULT_RIP = {
                          "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
     "focus_prompt": "This is a close-up of part of {name}, which image 1 shows whole. Repaint this part: {note} "
                     "Keep the camera angle, lighting, colours and style of the rest, and join up with what is around it. Plain white background where there is no object."}
-MADE = {"clean": "clean up", "redraw": "redraw", "regenerate": "regenerate", "focus": "focus"}     # takes an image model makes
+MADE = {"clean": "clean up", "redraw": "redraw", "regenerate": "regenerate", "focus": "focus", "upscale": "upscale"}     # takes made by a job
 
 def cfg(): return {**DEFAULT_RIP, **S.config().get("rip", {})}
 def root(): return os.path.join(S.ROOT, "boards")
@@ -254,10 +254,11 @@ def finish_take(bid, pid, tid, src, remark=""):
 
 def run_rip(job):
     """Clean up: an image model redraws the outlined part, then (optionally) paints the gap it leaves.
-    Redraw and Regenerate do the same with a whole take. Focus repaints only the outlined part of a take."""
+    Redraw and Regenerate do the same with a whole take. Focus repaints only the outlined part of a take. Upscale
+    enlarges a take without an image model."""
     p, d = job["params"], job["dir"]; at = lambda n: os.path.join(d, n)
     cf = S.profiles(); model = p["model"]; c = cfg()
-    if model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
+    if p.get("mode") != "upscale" and model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
     src, outline, t0 = job["inputs"]["image"], at("outline.json"), [time.time()]
     def step(log, *args):
         with cutting: rc = S.run_logged(job, list(args), at(log + ".log"))
@@ -278,6 +279,9 @@ def run_rip(job):
     try:
         S.set_stage(job, f"{model} {MADE[mode]}")
         with Image.open(src) as im: im.verify()
+        if mode == "upscale":
+            got = step("upscale", *helper("upscale", src, at("piece.png"), "--factor", str(p["factor"])))
+            return keep(p, at("piece.png"), got.get("note", ""))
         if mode == "focus":
             step("spot", *helper("spot", src, outline, at("init.png"), at("mask.png"), at("whole.png"), at("spot.json")))
             draw("repaint", words("focus_prompt", note or "make it clean, sharp and correct, matching the rest."), (1024, 1024), at("painted.png"), [at("whole.png")],
@@ -314,12 +318,13 @@ class RipReq(BaseModel):
     seed: int = -1
 
 class RemakeReq(BaseModel):
-    mode: str                         # redraw = the same design drawn cleanly | regenerate = a new design like it | focus = only the outlined part
+    mode: str                         # redraw = the same design drawn cleanly | regenerate = a new design like it | focus = only the outlined part | upscale = the same picture with more pixels
     take: str = ""                    # which take to start from (empty = the one in use)
     note: str = ""                    # what should be different
     loops: list[dict] = []            # focus: the outline of the part, as in a rip
     strength: float = 0.75            # focus: 1 = paint freely, lower keeps more of what is there
     shape: bool = False               # focus: the object's outer edge may change there
+    factor: int = 4                   # upscale: 2 or 4
     model: str = ""
     seed: int = -1
 
@@ -411,13 +416,15 @@ def rip(bid, r):
 
 def remake(bid, iid, r):
     """Queue a new take of a piece, made from one of its takes."""
-    if r.mode not in ("redraw", "regenerate", "focus"): raise HTTPException(400, "mode is redraw, regenerate or focus")
-    focus = r.mode == "focus"
+    if r.mode not in ("redraw", "regenerate", "focus", "upscale"): raise HTTPException(400, "mode is redraw, regenerate, focus or upscale")
+    focus, up = r.mode == "focus", r.mode == "upscale"
+    if up and r.factor not in (2, 4): raise HTTPException(400, "factor is 2 or 4")
     loops = clean_loops(r.loops) if focus else [{"erase": False, "points": [[0, 0], [1, 0], [1, 1], [0, 1]]}]
-    model = r.model or cfg()["model"]
-    if model not in S.profiles()["profiles"]: raise HTTPException(400, f"no image model named {model}")
-    S.need_gen(t2i=[model])
-    seed = r.seed if r.seed >= 0 else S.random.randrange(2**31); note = r.note.strip()[:500]
+    model = "RealESRGAN" if up else r.model or cfg()["model"]
+    if not up:
+        if model not in S.profiles()["profiles"]: raise HTTPException(400, f"no image model named {model}")
+        S.need_gen(t2i=[model])
+    seed = None if up else r.seed if r.seed >= 0 else S.random.randrange(2**31); note = "" if up else r.note.strip()[:500]
     with S.lock:
         b = mine(bid); p = item(b, iid)
         if "takes" not in p: raise HTTPException(400, "photos are never changed: rip a piece out of it first")
@@ -426,6 +433,9 @@ def remake(bid, iid, r):
                 "seed": seed, "model": model, "note": note or None}
         named = not p.get("left_of") and not re.fullmatch(r"Piece \d+", p["name"])
         params = {"board": bid, "piece": iid, "take": take["id"], "mode": r.mode, "what": p["name"] if named else "", "model": model, "seed": seed, "note": note}
+        if up:
+            if max(old.get("w", 0), old.get("h", 0)) * 1.25 > 4096: raise HTTPException(400, f"already {old['w']} x {old['h']}: upscaling stops at 4096 pixels")
+            params["factor"] = r.factor
         if focus: params |= {"strength": min(1.0, max(0.2, r.strength)), "shape": r.shape}; take |= {"focus": loops, "strength": params["strength"]}
         pname, folder = S.new_project("rip", S.safe_name(p["name"], "piece"))
         try:

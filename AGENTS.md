@@ -34,13 +34,16 @@ Before downloading, tell the user:
   1M monthly users, but **not in the EU, UK or South Korea**, and their output can't be distributed or
   displayed there (which rules it out for a game sold worldwide). Ask where they are and where they'll
   sell. TripoSG (MIT) + klein (Apache-2.0) + Project texturing has no such limits.
+- FLUX.2 klein 9B (part of the download from 16 GB of VRAM up) is **non-commercial**: `SKIP_KLEIN9B=1` leaves it out.
+- FLUX 3 Image Klein (only downloaded when asked for) allows selling the pictures if the user makes under US$5M a year.
 - `SKIP_PAINT_FULL=1` saves ~5 GB (the full Paint model is slow and rarely better than turbo).
 - `SKIP_PAINT21=1` saves ~11.5 GB (Paint 2.1, colour plus metal/roughness; ~40 min a model on an 8 GB card).
 
 ## 3. Download models and build
 
 ```bash
-SKIP_QWEN=0 SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./models, ~50 GB; resumable
+bash scripts/download-models.sh --plan          # show the user: files, sizes and VRAM estimates for this card
+SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./models, ~50 GB; resumable
 docker compose -f compose.nvidia.yaml up -d --build               # or: GFX=... docker compose -f compose.rocm.yaml up -d --build
 ```
 

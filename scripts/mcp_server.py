@@ -41,7 +41,7 @@ EMBEDDED = None      # {"transport": an httpx ASGI transport, "headers": fn(requ
 INSTRUCTIONS = """Asset Studio is a single-GPU job queue for game assets.
 Jobs run one at a time and are slow: an image takes about a minute, a 3D model 5-25 minutes, texturing 1-35+ minutes.
 Typical flow: list_models -> generate_image (optionally then_3d with texture methods for the whole pipeline)
--> wait_for_job (follow_pipeline=true) -> view_image / download_output. Paths in results are paths on the
+-> wait_for_job (follow_pipeline=true) -> view_image / download_output. edit_image changes a picture that exists. Paths in results are paths on the
 studio; pass them back to image_to_3d, texture_model, view_image and download_output as they are.
 Only use models list_models returns: the others are not allowed for this user."""
 
@@ -105,7 +105,7 @@ async def list_models(ctx: Context) -> dict:
     and the studio's GPU and queue length."""
     s = await get(ctx, "/api/state")
     return {"text_to_image": s["profiles"], "default_text_to_image": s["default_models"],
-            "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
+            "image_editing": s["edit_models"], "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
             "texture_methods": s["tex_methods"], "repaint_methods": s["repaint_methods"],
             "audio": s["audio"], "finishing_defaults": s.get("finish"), "gpu": (s.get("gpu") or {}).get("name"),
             "queued_or_running": sum(j["status"] in ("queued", "running") for j in s["jobs"]),
@@ -142,6 +142,28 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
     if steps: body["steps"] = steps
     if steps_3d: body["steps3d"] = steps_3d
     return summary(await post(ctx, "/api/t2i", body))
+
+
+@mcp.tool()
+async def edit_image(ctx: Context, prompt: str, images: list[str] | None = None, images_base64: list[str] | None = None,
+                     models: list[str] | None = None, count: int = 1, seed: int = -1, size: str = "", name: str = "",
+                     tune: dict | None = None) -> dict:
+    """Queue an edit of an existing picture: the prompt says what to change, and what must stay the same. The original is
+    kept. Up to 4 pictures: the first is the one that is changed, the others are references ("the hat from image 2").
+    images: studio paths (from a job's outputs) or, local server only, files on this computer. images_base64: pictures of
+    your own as base64, added after images. models: image_editing names from list_models. size: "1024x1024", empty = the
+    shape of the first picture. FLUX 3 models work best with a description of the whole finished picture."""
+    paths, files = [], []
+    for p in images or []:
+        if not EMBEDDED and os.path.isfile(p):
+            with open(p, "rb") as f: files.append((os.path.basename(p), f.read()))
+            paths.append("")
+        else: paths.append(p)
+    for i, b in enumerate(images_base64 or []):
+        files.append((f"image{i + 1}.png", _decode("images_base64", b))); paths.append("")
+    data = {"prompt": prompt, "paths": json.dumps(paths), "models": ",".join(models or []), "count": str(count), "seed": str(seed),
+            "size": size, "name": name, "tune": json.dumps(tune or {})}
+    return summary((await call(ctx, "POST", "/api/edit", data=data, files=[("files", f) for f in files])).json())
 
 
 def _decode(name, data):
@@ -259,7 +281,7 @@ async def generate_audio(ctx: Context, profile: str, prompt: str, lyrics: str = 
 @mcp.tool()
 async def list_jobs(ctx: Context, status: str = "", kind: str = "", mine: bool = False, limit: int = 30) -> list[dict]:
     """Jobs in the queue and history. status: comma-separated queued,running,done,failed,cancelled.
-    kind: t2i,3d,3dmv,texture,material,audio. mine: only this user's jobs."""
+    kind: t2i,3d,3dmv,texture,material,audio,rip,update. mine: only this user's jobs."""
     return [summary(j) for j in await get(ctx, "/api/jobs", status=status, kind=kind, user="me" if mine else "", limit=limit)]
 
 

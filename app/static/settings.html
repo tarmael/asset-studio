@@ -496,9 +496,9 @@ async function renderUpdate() {
   if (tab !== "_update") return;
   const run = u.running, name = run.name || "v" + run.version, busy = u.phase !== "idle", L = u.latest;
   if (upFrom !== null && upFrom !== name) { sessionStorage.upDone = `Updated to ${name}.`; upFrom = null; if (!dirty) return location.reload(); }
-  if (upFrom !== null && !busy) upFrom = null;
-  const what = {checking: "Checking GitHub…", downloading: `Downloading and testing ${L ? L.name : "the update"}…`,
-    waiting: "Ready. It installs as soon as the current job is finished; waiting jobs carry on afterwards."}[u.phase]
+  if (upFrom !== null && !busy) upFrom = null;      // (it found nothing to install, or failed)
+  const what = {queued: u.ahead ? `Waiting in the queue behind ${u.ahead} job${u.ahead === 1 ? "" : "s"}. Drag it up in the studio's job list to do it sooner.` : "Next in the queue…", checking: "Checking GitHub…", downloading: `Downloading and testing ${L ? L.name : "the update"}…`,
+    waiting: "Installed. Restarting the studio; waiting jobs carry on afterwards."}[u.phase]
     || {same: "You're up to date.", newer: L && `${L.name} is available.`, older: L && `You're ahead of the latest release (${L.name}). Stable will update you when a newer one comes out.`,
         none: "No release has been published yet. Nothing to update to on Stable."}[u.compare] || "Not checked yet.";
   const done = sessionStorage.upDone; delete sessionStorage.upDone;
@@ -511,10 +511,10 @@ async function renderUpdate() {
         <button class="btn s" id="upcheck"${busy ? " disabled" : ""}>Check only</button>
         ${u.compare === "older" ? `<button class="btn s" id="upswitch"${busy ? " disabled" : ""}>Go back to ${esc(L.name)}</button>` : ""}
         ${u.checked ? `<span class="dim">Last checked ${esc(u.checked.replace("T", " ").slice(0, 16))}</span>` : ""}</div>
-      <p class="help">The studio is away for a few seconds while it switches; the container keeps running. Your settings, queue and models aren't touched.</p></section>
+      <p class="help">An update joins the job queue, so it never interrupts a job. The studio is away for a few seconds while it switches; the container keeps running. Your settings, queue and models aren't touched.</p></section>
     <section><h2>How to update</h2>
       <label class="row"><input type="checkbox" id="upauto"${u.auto ? " checked" : ""} style="margin:0"> Update automatically</label>
-      <p class="help">Checks when the studio starts and every 24 hours, and installs what it finds once no job is running.</p>
+      <p class="help">Checks when the studio starts and every 24 hours, and installs what it finds. Checks and updates take their turn in the job queue like any other job.</p>
       <label class="row"><input type="radio" name="upch" value="stable"${u.channel === "stable" ? " checked" : ""}> <b>Stable</b> <span class="dim">Published releases only.</span></label>
       <label class="row"><input type="radio" name="upch" value="nightly"${u.channel === "nightly" ? " checked" : ""}> <b>Nightly</b> <span class="dim">The latest code on main, as soon as it's there. Newer, and more likely to have bugs.</span></label></section>
     ${L && L.notes && u.compare === "newer" ? `<section><h2>What's new in ${esc(L.name)}</h2><p class="help" style="white-space:pre-wrap;color:var(--text)">${esc(L.notes)}</p></section>` : ""}`;

@@ -15,7 +15,7 @@ const deepKids = id => kidsOf(id).flatMap(k => [k, ...deepKids(k.id)]);
 const nowTake = p => p.takes?.find(t => t.id === p.pick);
 const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const ripGo = (board, item) => go(board ? `board/${board}${item ? "/" + item : ""}` : `folder/${target()}/rip`);
-const RIPMODE = {exact: "exact", clean: "clean up", redraw: "redraw", regenerate: "regenerate", focus: "focus"};
+const RIPMODE = {exact: "exact", clean: "clean up", redraw: "redraw", regenerate: "regenerate", focus: "focus", upscale: "upscale"};
 
 async function ripLoad() {
   const m = location.hash.match(/^#board\/([0-9a-f]+)(?:\/([0-9a-f]+))?/), seq = ++ripSeq;
@@ -107,6 +107,7 @@ function itemHtml() {
         ${pic && !src && edit && Object.keys(S.profiles || {}).length ? `<div class="two"><button class="btn s" data-remake="redraw" title="The same design, drawn cleanly: a new take">Redraw…</button>
           <button class="btn s" data-remake="regenerate" title="A new design in the same spirit: a new take">Regenerate…</button></div>
           <button class="btn s" id="focus" title="Outline a detail that came out wrong and redo only that: a new take">◎ Focus on a part</button>` : ""}
+        ${pic && !src && edit && Math.max(pic.w, pic.h) * 1.25 <= 4096 ? `<button class="btn s" id="upscale" title="The same picture with more pixels, for small pieces: a new take">⤢ Upscale…</button>` : ""}
         ${x.left_of && itemOf(x.left_of) ? `<div class="hint">What's left after ripping out <a href="#board/${B.id}/${x.left_of}">${esc(itemOf(x.left_of).name)}</a>. Re-rip that piece with "Also make what's left" ticked for another take.</div>` : ""}
         ${pic ? `<button class="btn s" data-to3d="${esc(pic.path)}">→ 3D</button>
           <button class="btn s" id="steps3d" title="Which 3D models and textures → 3D makes (shared with Image → 3D)">3D steps…</button>` : ""}
@@ -162,6 +163,7 @@ function ripBind() {
   on("ripimg", () => modal(`<img src="${$("#ripimg").src}">`));
   on("ripnew", () => outlineDialog(x, t));
   $$("#rip [data-remake]").forEach(b => b.onclick = () => remakeDialog(x, t, b.dataset.remake));
+  on("upscale", () => upscaleDialog(x, t));
   on("focus", () => outlineDialog(x, t, null, null, true));
   on("rerip", () => { const p = itemOf(x.parent); outlineDialog(p, p.takes?.find(k => k.id === t.parent_take), x, t) });
   on("rename", () => ask(x.takes ? "Rename piece" : "Rename", `<label for="rnItem">${x.takes ? "Piece" : "Photo"}</label><input type="text" id="rnItem" maxlength="80" value="${esc(x.name)}">` +
@@ -185,6 +187,12 @@ function remakeDialog(x, t, mode) {
     <label for="rmnote">${re ? "Notes (optional)" : "What should be different (optional)"}</label><input type="text" id="rmnote" maxlength="500" placeholder="${re ? "e.g. remove the rust, sharpen the rivets" : "e.g. heavier, with three fingers instead of two"}">
     <label for="rmmodel">Image model</label><select id="rmmodel">${modelOptions(t.model)}</select>`, re ? "Redraw" : "Regenerate",
     () => remake(x, {mode, take: t.id, note: $("#rmnote").value, model: $("#rmmodel").value}));
+}
+function upscaleDialog(x, t) {
+  const to = k => { const f = Math.min(k, 4096 / Math.max(t.w, t.h)); return `${k}× · ${Math.round(t.w * f)} × ${Math.round(t.h * f)} px` };
+  ask(`Upscale ${x.name}`, `<div class="hint">Enlarges this take (${t.w} × ${t.h} px) with RealESRGAN and sharpens its edges. The design isn't redrawn, but noise and blur in the photo can be sharpened too. It joins the queue as a new take; this one is kept.</div>
+    <label for="upk">Size</label><select id="upk"><option value="4">${to(4)}</option><option value="2">${to(2)}</option></select>`, "Upscale",
+    () => remake(x, {mode: "upscale", take: t.id, factor: +$("#upk").value}));
 }
 const modelOptions = now => { const all = Object.keys(S.profiles || {}), on = all.includes(now) ? now : S.rip_model; return all.map(m => `<option${m === on ? " selected" : ""}>${esc(m)}</option>`).join("") };
 const remake = (x, body) => ripTry(async () => { const r = await bApi(`/${B.id}/items/${x.id}/remake`, body); toast(`${x.name}: added to the queue`); R.take = r.take; refresh(); return r.board });

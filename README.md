@@ -4,7 +4,8 @@ A local web app with one GPU queue for game assets:
 
 - **Projects and folders**: everything you make lives in a project. Any asset or board can be moved, shared with another
   folder (one asset, shown in both) or duplicated into one
-- **Text → image** with FLUX.2 klein 4B and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
+- **Text → image** with FLUX.2 klein (4B or 9B), FLUX 3 Image Klein and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
+- **Edit image**: change a picture with a prompt, using up to three more as references; the original is kept
 - **Image → 3D** with Hunyuan3D-2.1 or TripoSG (one image), or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint
@@ -15,7 +16,7 @@ A local web app with one GPU queue for game assets:
 - **Asset ripping** (its own tab): put photos on a board, outline things with a pencil and rip each into its own
   picture (transparent and on white); rip pieces out of pieces, try again as a new take, optionally keep what's left,
   and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it.
-  *Redraw*, *Regenerate* and *Focus* (one outlined detail) make new takes of a piece
+  *Redraw*, *Regenerate*, *Focus* (one outlined detail) and *Upscale* (2× or 4×, up to 4096 px) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
@@ -46,9 +47,33 @@ prompt through image, 3D and two texture methods, failing if any job fails.
 Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.
 
 ```bash
+bash scripts/download-models.sh --plan   # what suits your card, with download sizes and VRAM estimates; downloads nothing
 bash scripts/download-models.sh          # ~55 GB into ./models; SKIP_QWEN=1 leaves out Qwen-Image, SKIP_PAINT_FULL=1 the full Paint model, SKIP_PAINT21=1 Paint 2.1 (~11.5 GB)
 docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
+
+The image models' files are picked for the size of your card (`VRAM=16` in front overrides what it finds). Estimated VRAM
+for one 1024×1024 picture, which editing raises with every reference:
+
+| | 8 GB | 12 GB | 16 GB | 24 GB | Licence |
+|---|---|---|---|---|---|
+| `klein` FLUX.2 klein 4B | Q6_K, 5.2 GB | Q8_0, 8.3 GB | same | same | Apache-2.0 |
+| `klein9b` FLUX.2 klein 9B | Q3_K_M, 6.4 GB | Q6_K, 9.3 GB | **Q8_0, 11.5 GB** | Q8_0, 19.7 GB | non-commercial |
+| `flux3` FLUX 3 Image Klein | UD-Q4_K_XL, 5.7 GB | Q8_0, 7.6 GB | Q8_0, 11.6 GB | same | commercial pictures if you make under US$5M a year |
+| `qwen` Qwen-Image-2.1 Turbo | Q4_K_S, 5.6 GB | Q6_K, 7.8 GB | Q8_0, 9.1 GB | Q8_0, 13.8 GB | non-commercial |
+
+These are file sizes plus 2 GB to work in, not measurements. The jumps come from also putting the text encoder on the card.
+From 16 GB up, 9B is downloaded too and ticked instead of 4B; 4B stays for materials, asset ripping and repainting
+(`SKIP_KLEIN9B=1` leaves 9B out). FLUX 3 is only downloaded when you ask for it, by name like any single model:
+
+```bash
+bash scripts/download-models.sh flux3
+```
+
+It uses [unsloth's](https://huggingface.co/unsloth/flux-3-image-klein-GGUF) or
+[AtomicChat's](https://huggingface.co/AtomicChat/FLUX-3-Image-Klein-GGUF) model file with AtomicChat's
+[uncensored text encoder](https://huggingface.co/AtomicChat/FLUX-3-Image-Klein-TE-Uncensored-GGUF)
+(`FLUX3_ENCODER=standard` for the ordinary one). The script adds each model it downloads to `config.json`.
 
 For an RX 7000 card: `GFX=gfx110X-all docker compose -f compose.rocm.yaml up -d --build`.
 For an RX 5000/6000 card: `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012 docker compose -f compose.rocm.yaml up -d --build`
@@ -58,9 +83,9 @@ development builds of PyTorch and ROCm; the first build compiles torchvision, ab
 The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
 
 **Updating.** Settings → Updates has **Update now** and an automatic option (checks at start and every 24 hours).
+Each check or update is a job in the queue: it waits its turn, never overlaps another job, and can be moved or cancelled there.
 *Stable* follows published releases, *Nightly* the latest commit on `main`. The studio downloads the new version
-into its data folder (`asset-studio/system/updates/`), checks that it starts, waits for the current job, then
-replaces its own process; the container isn't restarted. A version that fails to start three times is dropped for the
+into its data folder (`asset-studio/system/updates/`), checks that it starts, then replaces its own process; the container isn't restarted. A version that fails to start three times is dropped for the
 one before it. Your `config.json` is left alone, so models added to the shipped one don't appear by themselves.
 
 The image holds the GPU software and the third-party model code, which an update can't change. If a version needs
@@ -100,7 +125,7 @@ asset-studio/
   inbox/      drop files here and they join the queue: images/, models/, textures/
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
-              (kinds: images, models, textures, materials, audio, rips)
+              (kinds: images, models, textures, materials, audio, rips, updates)
   system/     the queue, the list of folders, and caches (leave alone)
 ```
 

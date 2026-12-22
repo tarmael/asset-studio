@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Download every model Asset Studio uses into ./models (about 50 GB), and set up the work folders.
-#   bash scripts/download-models.sh            everything
-#   SKIP_QWEN=1 bash scripts/download-models.sh  leave out Qwen-Image (non-commercial licence, ~17 GB)
+# Download the models Asset Studio uses into ./models (about 50 GB), and set up the work folders.
+#   bash scripts/download-models.sh --plan       what suits your card, with sizes and VRAM estimates; downloads nothing
+#   bash scripts/download-models.sh              everything, with image model files to suit your card
+#   bash scripts/download-models.sh flux3        only these image models: klein, klein9b, flux3, qwen (one or more)
+#   VRAM=16 bash scripts/download-models.sh      choose for a 16 GB card instead of the one found here
+#   SKIP_QWEN=1 ...                              leave out Qwen-Image (non-commercial licence, ~17 GB)
+#   SKIP_KLEIN9B=1 ...                           leave out FLUX.2 klein 9B (non-commercial, ~19 GB; only part of the set from 16 GB up)
+#   FLUX3_ENCODER=standard ...                   FLUX 3 with the ordinary text encoder instead of the uncensored one
 #   SKIP_AUDIO=1 ...                             leave out the audio models (~23 GB)
 #   SKIP_PAINT21=1 ...                           leave out Hunyuan3D-2.1 Paint (PBR texturing, ~11.5 GB)
+#   MODELS_DIR=/path CONFIG=/path/config.json    if your models or config.json are somewhere else
 set -euo pipefail
 cd "$(dirname "$0")/.."
-M=models
+export MODELS_DIR=${MODELS_DIR:-models}
+M=$MODELS_DIR
 get() {  # get <repo> <file in repo> <destination>
   local dest="$M/$3"
   [ -s "$dest" ] && { echo "have  $3"; return; }
@@ -15,18 +22,15 @@ get() {  # get <repo> <file in repo> <destination>
   curl -fL --retry 5 -C - -o "$dest.part" "https://huggingface.co/$1/resolve/main/$2" && mv "$dest.part" "$dest"
 }
 
-# ---- text to image: FLUX.2 klein 4B (Apache-2.0)
-get unsloth/FLUX.2-klein-4B-GGUF   flux-2-klein-4b-Q6_K.gguf                        FLUX2-klein-4B/flux-2-klein-4b-Q6_K.gguf
-get unsloth/Qwen3-4B-GGUF          Qwen3-4B-Q4_K_M.gguf                             FLUX2-klein-4B/Qwen3-4B-Q4_K_M.gguf
-get black-forest-labs/FLUX.2-klein-4B vae/diffusion_pytorch_model.safetensors       FLUX2-klein-4B/flux2-vae.safetensors
-
-# ---- text to image: Qwen-Image-2.1 Turbo (NON-COMMERCIAL licence)
-if [ -z "${SKIP_QWEN:-}" ]; then
-  get unsloth/Qwen-Image-2.1-Turbo-GGUF qwen-image-2.1-turbo-Q4_K_S.gguf            Qwen-Image-2.1/qwen-image-2.1-turbo-Q4_K_S.gguf
-  get Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q4_K_M.gguf                Qwen-Image-2.1/Qwen3VL-8B-Instruct-Q4_K_M.gguf
-  get Qwen/Qwen3-VL-8B-Instruct-GGUF mmproj-Qwen3VL-8B-Instruct-F16.gguf            Qwen-Image-2.1/mmproj-Qwen3VL-8B-Instruct-F16.gguf
-  get Comfy-Org/Qwen-Image-2.1       vae/qwen_image_2.1_vae_bf16.safetensors        Qwen-Image-2.1/qwen_image_2.1_vae_bf16.safetensors
-fi
+# ---- image models (text to image and editing): which files suit which card is in scripts/image_models.py
+PLAN=; [ "${1:-}" = --plan ] && { PLAN=1; shift; }
+images() { python3 scripts/image_models.py "$1" ${VRAM:+--vram "$VRAM"} "${@:2}"; }
+images plan "$@"
+[ -n "$PLAN" ] && exit 0
+LIST=$(images files "$@")
+while IFS=$'\t' read -r repo file dest; do get "$repo" "$file" "$dest" </dev/null; done <<<"$LIST"
+images config "$@"            # adds their profiles to config.json, so they show up in the studio
+[ $# -gt 0 ] && { echo "done: $*"; exit 0; }
 
 # ---- image to 3D: Hunyuan3D-2.1 (single image) and 2mv turbo (view sets)  (Tencent community licence)
 H=Hunyuan
@@ -57,7 +61,8 @@ for p in model_index.json feature_extractor/preprocessor_config.json scheduler/s
 # Paint's unet loader, patched to read the .safetensors copy
 cp scripts/paint_unet_modules.py "$M/$H/tencent/Hunyuan3D-2/hunyuan3d-paint-v2-0-turbo/unet/modules.py"
 
-# ---- texturing: RealESRGAN x4 (BSD-3, 64 MB) upscales the 512 px views Paint draws before they are baked
+# ---- texturing: RealESRGAN x4 (BSD-3, 64 MB) upscales the 512 px views Paint draws before they are baked,
+#      and pieces in asset ripping
 get lllyasviel/Annotators          RealESRGAN_x4plus.pth                            upscale/RealESRGAN_x4plus.pth
 
 # ---- texturing: Hunyuan3D-2.0 Paint full (non-turbo), the "hunyuan-full" texture profile (~5.3 GB)

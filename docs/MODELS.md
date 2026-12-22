@@ -8,12 +8,13 @@ Three sections, one per stage. Each has named `profiles`; tick several to get on
 
 ## Will it fit my GPU?
 
-Rough guide for the model weights on the GPU at once:
+`bash scripts/download-models.sh --plan` lists the image models with the files, download size and estimated VRAM for your card
+(the table is `scripts/image_models.py`). Rough guide for the model weights on the GPU at once:
 
 | VRAM | Text → image | Image → 3D | Texture |
 |---|---|---|---|
-| 8 GB | klein Q6_K, Qwen Q4_K_S, text encoder on CPU | 2.1 with `shape_resident_gb` 3.5, 2mv turbo | Paint turbo (5 GB peak) |
-| 12–16 GB | Q8_0 files, text encoder on GPU | 2.1 fully resident | Paint turbo or full (6.3 GB peak) |
+| 8 GB | klein Q6_K, FLUX 3 UD-Q4_K_XL, Qwen Q4_K_S, text encoder on CPU | 2.1 with `shape_resident_gb` 3.5, 2mv turbo | Paint turbo (5 GB peak) |
+| 12–16 GB | klein 4B Q8_0 with its text encoder on GPU; at 16 GB klein 9B Q8_0 with its encoder on CPU | 2.1 fully resident | Paint turbo or full (6.3 GB peak) |
 | 24 GB+ / Strix Halo | anything here, F16 if you like | everything resident | everything |
 
 Rules of thumb:
@@ -42,8 +43,9 @@ Rules of thumb:
   flags a model needs is in stable-diffusion.cpp's `docs/models/` page for it.
 - `defaults`: what the model is tuned for. Distilled/Turbo models want few steps and cfg 1.
 - `args`: any other sd-cli flags.
-- `edit_files`: extra flags only used when this model repaints textures from a reference image
+- `edit_files`: extra flags only used when this model is given pictures: editing, asset ripping, turnarounds and repainting
   (Qwen needs its vision projector here).
+- `edit`: `false` keeps a model that can't take reference pictures out of Edit image.
 
 **Compare a new model with an old one:** copy a profile under a new name, change `files` (and
 `defaults` to what the new model's card says), tick both. You get one image from each, same prompt
