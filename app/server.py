@@ -159,6 +159,7 @@ def unique_name(base, kind, ext=""):
     return n
 
 # ---------------------------------------------------------------- gpu / fan
+import tuning, updater
 from gpuinfo import GPU as _GPU, host_stats
 gpu = _GPU(GPU)
 _fan_last = ["unset"]
@@ -316,9 +317,17 @@ def active_gpu_profile():
     settings.update({k: v for k, v in (g.get("overrides") or {}).items() if k in GPU_KEYS})
     return name, how, settings
 
-def gpu_env():
+def gpu_env(job=None):
+    """The GPU settings as environment variables; a job's own memory settings (tune.gpu) go on top."""
     _, _, s = active_gpu_profile()
+    s.update(job_tune(job, "gpu"))
     return {GPU_KEYS[k][0]: str(v) for k, v in s.items()}
+
+def job_tune(job, *path):
+    """A job's tuned settings for one section (and profile): {} when it has none."""
+    t = ((job or {}).get("params") or {}).get("tune") or {}
+    for k in path: t = t.get(k) or {}
+    return t
 
 def finish_cfg():
     return {**DEFAULT_FINISH, **config().get("finish", {})}
@@ -411,7 +420,8 @@ def t2i_models(p):
 
 def t2i_settings(cfg, model, p):
     prof = cfg["profiles"][model]
-    s = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **{k: v for k, v in p.items() if v not in (None, "")}}
+    s = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **{k: v for k, v in p.items() if v not in (None, "")},
+         **(((p.get("tune") or {}).get("t2i") or {}).get(model) or {})}
     seed = int(s.get("seed", -1))
     return prof, s, (seed if seed >= 0 else random.randrange(2**31))
 
@@ -430,7 +440,7 @@ def gen_image(job, model, meta_extra, cmd, out, logname):
 def run_turnaround(job):
     """Front image from the prompt, then side and back drawn with the front as a reference image,
     then one view-set 3D model per t2i model."""
-    p = job["params"]; tc = turnaround_cfg()
+    p = job["params"]; tc = {**turnaround_cfg(), **job_tune(job, "turnaround")}
     cfg, models = t2i_models(p)
     failures = []
     for mi, model in enumerate(models):
@@ -459,17 +469,18 @@ def run_turnaround(job):
 def views_to_3d(job, model, views, params):
     name, d = new_project("3dmv", f"{job['name']}_{model}")
     inputs = {v: transfer(f, os.path.join(d, f"{name}_{v}.png"), why=f"{v} view from turnaround job {job['id']}") for v, f in views.items()}
-    params.pop("shape", None)                  # single-image shape profiles don't apply to a view set
+    shapes = [x for x in params.pop("shape", None) or [] if x in shape_profiles("views")]   # single-image ones don't apply here
+    if shapes: params["shape"] = shapes
     return add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
                    parent=job["id"], folder=d)
 
 def run_material(job):
-    p = job["params"]; mc = material_cfg()
+    p = job["params"]; mc = {**material_cfg(), **job_tune(job, "material")}
     cfg, models = t2i_models({"models": p.get("models") or [mc["model"]]})
     failures = []
     for model in models:
-        prof, s, seed = t2i_settings(cfg, model, {k: v for k, v in p.items() if k in ("seed", "width", "height", "steps", "cfg")})
-        s.setdefault("width", mc["width"]); s.setdefault("height", mc["height"])
+        prof, s, seed = t2i_settings(cfg, model, {"width": mc["width"], "height": mc["height"]} |
+                                     {k: v for k, v in p.items() if k in ("seed", "width", "height", "steps", "cfg", "tune")})
         prompt = f"{p['prompt']} {mc['prompt_suffix']}".strip()
         stem = f"{job['name']}_{model}" if len(models) > 1 else job["name"]
         out = os.path.join(job["dir"], stem + "_basecolor.png")
@@ -483,7 +494,7 @@ def run_material(job):
         set_stage(job, f"{model} maps")
         prefix = os.path.join(job["dir"], stem)
         rc = run_logged(job, ["python", here("material.py"), out, prefix, "--normal-strength",
-                              str(p.get("normal_strength") or mc["normal_strength"]), "--roughness", str(mc["roughness"])],
+                              str(job_tune(job, "material").get("normal_strength") or p.get("normal_strength") or mc["normal_strength"]), "--roughness", str(mc["roughness"])],
                         prefix + "_maps.log")
         if rc != 0: failures.append(f"{model} maps (exit {rc})"); continue
         with lock:
@@ -502,10 +513,7 @@ def run_t2i(job):
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
     for model in models:
-        prof = cfg["profiles"][model]
-        s = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **{k: v for k, v in p.items() if v not in (None, "")}}
-        seed = int(s.get("seed", -1))
-        if seed < 0: seed = random.randrange(2**31)
+        prof, s, seed = t2i_settings(cfg, model, p)
         for i in range(int(s.get("count") or 1)):
             n += 1
             set_stage(job, f"{model} {n}/{total}")
@@ -543,7 +551,7 @@ def run_audio(job):
     p = job["params"]
     prof = audio_profiles().get(p["profile"])
     if not prof: raise RuntimeError(f"no '{p['profile']}' audio profile in config.json")
-    d = prof.get("defaults", {})
+    d, tuned = prof.get("defaults", {}), job_tune(job, "audio", p["profile"])
     seed = int(p.get("seed", -1))
     if seed < 0: seed = random.randrange(2**31)
     count, failures = max(1, int(p.get("count") or 1)), []
@@ -561,7 +569,9 @@ def run_audio(job):
         if p.get("lyrics"): cmd += ["--lyrics", p["lyrics"]]
         voice = p.get("voice") or d.get("voice")
         if voice: cmd += ["--voice", voice]
-        if p.get("steps") or d.get("steps"): cmd += ["--steps", str(p.get("steps") or d["steps"])]
+        for f in tuning.audio_fields(prof):
+            v = next((x for x in (tuned.get(f["key"]), p.get(f["key"]), d.get(f["key"])) if x not in (None, "")), None)
+            if v is not None: cmd += ["--" + f["key"].replace("_", "-"), str(v)]
         if prof.get("device"): cmd += ["--device", prof["device"]]
         t0 = time.time()
         rc = run_logged(job, cmd, os.path.join(job["dir"], stem + ".log"))
@@ -594,11 +604,12 @@ def run_3d(job):
             for v, f in job["inputs"].items(): cmd += ["--" + v, f]
         else:
             cmd += ["--image", job["inputs"]["image"]]
+        tuned = job_tune(job, "i2m", sname); fields = tuning.i2m_fields(prof)
         for k in ("steps", "octree", "guidance", "seed"):
-            v = p.get(k) if p.get(k) not in (None, "") else prof.get(k)
+            v = next((x for x in (tuned.get(k), p.get(k), prof.get(k)) if x not in (None, "")), None)
             if v not in (None, ""): cmd += ["--" + k, str(v)]
         t0 = time.time()
-        rc = run_logged(job, cmd, os.path.join(outdir, name + ".log"))
+        rc = run_logged(job, cmd, os.path.join(outdir, name + ".log"), tuning.env(fields, {**prof, **tuned}))
         if job.get("cancel"): return
         if rc != 0 or not os.path.exists(out):
             failures.append(f"{sname} (exit {rc})"); continue
@@ -627,12 +638,12 @@ def refs_for(job):
     if job["kind"] == "texture": return {k: v for k, v in job["inputs"].items() if k in VIEWS}
     return {"front": job["inputs"]["image"]}
 
-def sd_edit_args(model):
+def sd_edit_args(model, tuned={}):
     """sd-cli flags for repainting with a t2i profile (re-read every time)."""
     cfg = profiles()
     prof = cfg["profiles"].get(model)
     if not prof: raise ValueError(f"no '{model}' profile in profiles.json")
-    d = {**cfg.get("defaults", {}), **prof.get("defaults", {})}
+    d = {**cfg.get("defaults", {}), **prof.get("defaults", {}), **tuned}
     args = []
     for flag, f in {**prof["files"], **prof.get("edit_files", {})}.items(): args += [flag, f]
     args += ["--steps", str(d.get("steps", 4)), "--cfg-scale", str(d.get("cfg", 1.0))]
@@ -655,10 +666,13 @@ def run_texturing(job, mesh, refs, methods, prompt):
         if jp.get("start"):                  # repaint part (or all) of an already textured model
             if method != "repaint": failures.append(f"{m}: area repaint needs a repaint (klein/qwen) profile"); continue
             method = "repaint-area"
-        cmd = ["python", here("texture3d.py"), mesh, out, "--method", method, "--seed", str(random.randrange(2**31))]
+        tuned = job_tune(job, "m2t", m); prof = {**prof, **tuned}
+        cmd = ["python", here("texture3d.py"), mesh, out, "--method", method,
+               "--seed", str(prof["seed"] if prof.get("seed") not in (None, "") else random.randrange(2**31))]
         if method == "repaint-area":
             cmd += ["--start", mesh, "--strength", str(jp.get("strength", 0.6))]
             if jp.get("area"): cmd += ["--area", jp["area"]]
+            if jp.get("angles"): cmd += ["--views", str(jp["angles"])]
         for v, f in refs.items(): cmd += ["--" + v, f]
         full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
         if full_prompt: cmd += ["--prompt", full_prompt]
@@ -668,16 +682,16 @@ def run_texturing(job, mesh, refs, methods, prompt):
                     "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
             if prof.get("offload"): cmd += ["--offload", prof["offload"]]
             if prof.get("steps"): cmd += ["--steps", str(prof["steps"])]
-            if prof.get("attn_mb"): cmd += ["--attn-mb", str(prof["attn_mb"])]
+            if prof.get("attn_mb") not in (None, ""): cmd += ["--attn-mb", str(prof["attn_mb"])]
             if prof.get("use_refs"): cmd += ["--use-refs", prof["use_refs"]]
         for k, flag in (("faces", "--faces"), ("size", "--size")):
             if prof.get(k): cmd += [flag, str(prof[k])]
         try:
-            if method in ("repaint", "repaint-area"): cmd += ["--sd-args", json.dumps(sd_edit_args(prof.get("t2i", m)))]
+            if method in ("repaint", "repaint-area"): cmd += ["--sd-args", json.dumps(sd_edit_args(prof.get("t2i", m), {k: prof[k] for k in ("steps", "cfg", "sampler") if prof.get(k) not in (None, "")}))]
         except Exception as e:
             failures.append(f"{m}: {e}"); continue
         t0 = time.time()
-        rc = run_logged(job, cmd, os.path.splitext(out)[0] + ".log")
+        rc = run_logged(job, cmd, os.path.splitext(out)[0] + ".log", tuning.env(tuning.m2t_fields(prof), prof))
         if job.get("cancel"): return
         if rc == 0 and os.path.exists(out):
             high = os.path.splitext(mesh)[0] + "_high.glb"
@@ -701,7 +715,7 @@ def finish_models(job):
     """Game-ready copies of every model the job made, in <project>/final/: normal + roughness maps
     baked for textured models, origin at the feet, optional scale. output/ gets these copies."""
     if job.get("cancel"): return
-    fc = finish_cfg(); p = job["params"]
+    fc = {**finish_cfg(), **job_tune(job, "finish")}; p = job["params"]
     height = p["height"] if "height" in p else fc.get("height")
     fdir = os.path.join(job["dir"], "final"); os.makedirs(fdir, exist_ok=True)
     models = [o for o in job["outputs"] if o.get("type") == "model" and not o.get("final")]
@@ -822,16 +836,16 @@ def args_lines(cmd):
             out.append(f"  {file_line(a) if os.path.isfile(a) else a}"); i += 1
     return out
 
-def run_logged(job, cmd, logfile):
+def run_logged(job, cmd, logfile, extra_env=None):
     """Run one model/helper process, streaming its output into `logfile` between headed sections:
-    what it was handed, what it printed, and what it left behind."""
+    what it was handed, what it printed, and what it left behind. extra_env: tuned settings (tuning.py)."""
     t0, started = time.time(), now()
     watch = {os.path.dirname(logfile), job.get("dir")}
     before = {os.path.join(w, f): os.path.getmtime(os.path.join(w, f)) for w in watch if w and os.path.isdir(w)
               for f in os.listdir(w) if os.path.isfile(os.path.join(w, f))}
     journal(job.get("dir"), "MODEL RUN START", [f"stage:   {job.get('stage')}", f"log:     {logfile}",
                                                f"command: {' '.join(cmd)}"])
-    gname, ghow, _ = active_gpu_profile(); genv = gpu_env()
+    gname, ghow, _ = active_gpu_profile(); genv, xenv = gpu_env(job), extra_env or {}
     with open(logfile, "w") as lf:
         w = lambda *ls: (lf.write("".join(l + "\n" for l in ls)), lf.flush())
         w(f"{BAR} ASSET STUDIO RUN {BAR}  {started}",
@@ -845,10 +859,11 @@ def run_logged(job, cmd, logfile):
           f"{BAR} JOB INPUT FILES {BAR}", *([f"  {k}: {file_line(v)}" for k, v in job.get("inputs", {}).items()] or ["  (none)"]), "",
           f"{BAR} ENVIRONMENT {BAR}", *(f"  {k}={v}" for k, v in sorted(os.environ.items()) if ENV_SHOWN.match(k)), "",
           f"{BAR} GPU PROFILE {BAR}", f"  {gname} ({ghow})", *(f"  {k}={v}" for k, v in sorted(genv.items())), "",
+          *([f"{BAR} TUNED SETTINGS {BAR}", *(f"  {k}={v}" for k, v in sorted(xenv.items())), ""] if xenv else []),
           f"{BAR} FULL COMMAND {BAR}", "  " + " ".join(cmd), "",
           f"{BAR} MODEL OUTPUT {BAR}")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                start_new_session=True, env={**os.environ, **genv})
+                                start_new_session=True, env={**os.environ, **genv, **xenv})
         current["proc"] = proc
         buf = ""
         while True:
@@ -886,8 +901,23 @@ def run_logged(job, cmd, logfile):
     journal(job.get("dir"), "MODEL RUN END", [f"log:       {logfile}"] + res)
     return rc
 
+scanning = threading.Lock()              # held while the watcher takes files out of the input folders
+inflight = {"n": 0}                      # requests that change something (uploads...), counted by AuthMiddleware
+
+def restart_for_update():
+    """Called by the worker between jobs, so nothing is cut off; queued jobs carry on in the new version."""
+    until = time.time() + 30             # let uploads finish (an agent's long wait can also be one: don't wait for ever)
+    while inflight["n"] and time.time() < until: time.sleep(0.2)
+    with scanning, lock:
+        save(); log("restarting for the update")
+        try: updater.restart()
+        except OSError as e:
+            log(f"couldn't restart: {e}"); updater.ready.clear()
+            updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart the container")
+
 def worker():
     while True:
+        if updater.ready.is_set(): restart_for_update()
         with lock:
             job = next((j for j in state["jobs"] if j["status"] == "queued"), None)
             if job:
@@ -1024,7 +1054,8 @@ def folder_params():
 def watcher():
     while True:
         for fn in (scan_t2i, scan_hy3d, scan_texture):
-            try: fn()
+            try:
+                with scanning: fn()
             except Exception as e: log(f"watcher error in {fn.__name__}: {e}")
         time.sleep(POLL)
 
@@ -1080,8 +1111,9 @@ class AuthMiddleware:
                 "send your API key: Authorization: Bearer as_... (Settings > My account > API access)")
         scope.setdefault("state", {}).update(as_user=user, as_how=how, as_ip=ip)   # for the MCP tools (see mount_mcp)
         t1, t2 = auth.current.set(user), auth.request_info.set({"ip": ip, "how": how, "host": host})
+        changes = req.method in UNSAFE; inflight["n"] += changes          # (one event loop: no lock needed)
         try: await self.app(scope, receive, send)
-        finally: auth.current.reset(t1); auth.request_info.reset(t2)
+        finally: inflight["n"] -= changes; auth.current.reset(t1); auth.request_info.reset(t2)
 
     async def deny(self, scope, receive, send, code, msg):
         hdr = {"WWW-Authenticate": 'Bearer realm="asset-studio"'} if code == 401 else None
@@ -1115,8 +1147,7 @@ def readable(path):
     return inside(path, [ROOT]) and not inside(path, [DATA, os.path.join(ROOT, "system")])
 
 # ---------------------------------------------------------------- API
-app = FastAPI(title="Asset Studio", version=open(os.path.join(os.path.dirname(__file__), "..", "VERSION")).read().strip()
-              if os.path.exists(os.path.join(os.path.dirname(__file__), "..", "VERSION")) else "0.1")
+app = FastAPI(title="Asset Studio", version=updater.file_version())
 app.add_middleware(AuthMiddleware)
 
 class T2IReq(BaseModel):
@@ -1138,6 +1169,7 @@ class T2IReq(BaseModel):
     tex_prompt: str = ""
     faces3d: str = ""
     height3d: str = ""
+    tune: dict = {}                             # see tuning.py; GET /api/tuning lists what can be set
 
 class MaterialReq(BaseModel):
     prompt: str
@@ -1148,6 +1180,7 @@ class MaterialReq(BaseModel):
     height: int | None = None
     normal_strength: float | None = None
     front: bool = False
+    tune: dict = {}
 
 class AudioReq(BaseModel):
     profile: str
@@ -1160,6 +1193,7 @@ class AudioReq(BaseModel):
     count: int = 1
     steps: int | None = None
     front: bool = False
+    tune: dict = {}
 
 class DeleteReq(BaseModel):
     path: str
@@ -1180,6 +1214,7 @@ class Send3D(BaseModel):
     tex_prompt: str = ""
     faces: str = ""
     height: str = ""
+    tune: dict = {}
 
 class TexReq(BaseModel):
     path: str
@@ -1187,6 +1222,7 @@ class TexReq(BaseModel):
     tex_prompt: str = ""
     front: bool = False
     height: str | None = None
+    tune: dict = {}
 
 class AreaReq(BaseModel):
     path: str                                   # the textured model the brush was used on (as shown)
@@ -1195,6 +1231,8 @@ class AreaReq(BaseModel):
     prompt: str = ""
     strength: float = 0.6
     method: str = ""                            # a repaint profile (klein, qwen); default: the first one
+    angles: int = 0                             # most camera angles to paint (0 = 3 for an area, 6 for the whole model)
+    tune: dict = {}                             # m2t settings of the method: steps, cfg, sampler, seed
     picks: list[list] = []                      # [view, x, y, radius]: a spot in a preview view (agents), added to points
 
 class FolderTex(BaseModel):
@@ -1205,6 +1243,15 @@ def tex_params(methods, prompt=""):
     bad = [x for x in m if x not in tex_names()]
     if bad: raise HTTPException(400, f"unknown texture method(s): {', '.join(bad)}")
     return ({"texture": m} | ({"tex_prompt": prompt.strip()} if prompt.strip() else {})) if m else {}
+
+def tune_params(tune, *sections):
+    """{"tune": ...} for a job's params, checked, keeping only the sections this kind of job uses."""
+    try: t = tuning.clean(tune, config(), auth.can("system"))
+    except PermissionError as e: raise HTTPException(403, str(e))
+    except ValueError as e: raise HTTPException(400, str(e))
+    t = {k: v for k, v in t.items() if k in sections}
+    return {"tune": t} if t else {}
+AFTER_IMAGE = ("i2m", "m2t", "finish", "gpu")
 
 def find(jid):
     j = next((j for j in state["jobs"] if j["id"] == jid), None)
@@ -1280,13 +1327,13 @@ def check_config(cfg):
                     errs.append(f"m2t.{name}: min_free_gb must be a number")
                 if p.get("use_refs", "all") not in ("all", "front", "none"):
                     errs.append(f"m2t.{name}: use_refs must be all, front or none")
-                st = p.get("steps", 0)
-                if st and (not isinstance(st, int) or isinstance(st, bool) or st < 1):
-                    errs.append(f"m2t.{name}: steps must be a whole number of 1 or more")
                 if p.get("method") == "repaint" and p.get("t2i", name) not in cfg["t2i"].get("profiles", {}):
                     errs.append(f"m2t.{name}: t2i profile '{p.get('t2i', name)}' doesn't exist")
+            errs += tuning.check_profile(sec, name, p)
             if sec == "i2m" and p.get("input", "single") not in ("single", "views"):
                 errs.append(f"i2m.{name}: input must be single or views")
+    for name, p in ((cfg.get("audio") or {}).get("profiles") or {}).items():
+        errs += tuning.check_profile("audio", name, p) if isinstance(p, dict) else [f"audio.{name}: must be an object"]
     g = cfg.get("gpu") or {}
     profs = g.get("profiles") or DEFAULT_GPU["profiles"]
     if g.get("profile", "auto") not in ("auto", *profs):
@@ -1311,8 +1358,37 @@ def api_config_get():
     require("system")
     name, how, s = active_gpu_profile()
     c = config()
-    if "gpu" not in c: c = {**c, "gpu": DEFAULT_GPU}     # older config files: show the GPU tab with the built-in profiles
-    return {"config": c, "path": CONFIG, "gpu_active": {"profile": name, "how": how, "settings": s}}
+    if "gpu" not in c: c = {**c, "gpu": DEFAULT_GPU}     # older config files: show the GPU page with the built-in profiles
+    # defaults: sections config.json may leave out. Shown on the page, written to the file only once changed.
+    return {"config": c, "path": CONFIG, "gpu_active": {"profile": name, "how": how, "settings": s}, "gpu_fields": tuning.GPU,
+            "fields": tunable(c, lambda perm: True, True, own=False),
+            "in_defaults": tuning.IN_DEFAULTS,
+            "defaults": {"finish": DEFAULT_FINISH, "material": DEFAULT_MATERIAL, "turnaround": DEFAULT_TURNAROUND, "system": DEFAULT_SYSTEM}}
+
+def tunable(c, can, hw, own=True):
+    """Every tunable field per section and profile, with the value it has now; own=False: the value it falls back to
+    when config.json doesn't set it (what the Settings page shows as the default)."""
+    gs = active_gpu_profile()[2]; common = c["t2i"].get("defaults", {})
+    img = lambda n: {**common, **(c["t2i"]["profiles"].get(n) or {}).get("defaults", {})}
+    def values(sec, name, p):           # where the value comes from, first one wins
+        mine = [(p.get("defaults") or {}) if sec in tuning.IN_DEFAULTS else p] if own else []
+        if sec == "t2i": return mine + [common]
+        if sec != "m2t": return mine
+        pbr = "paintpbr" in p.get("paint_model", "")
+        return mine + [img(p.get("t2i", name)) if p.get("method") == "repaint" else {},
+                       {"size": gs.get("texture_size"), "offload": gs.get("paint20_offload")} | ({"attn_mb": gs.get("paint21_attn_mb")} if pbr else {})]
+    role = lambda sec, k: f"gen.audio.{k}" if sec == "audio" else f"gen.3d.{sec}.{k}"
+    out = {sec: {k: tuning.with_defaults([f for f in fields(p) if hw or not f.get("hw")], *values(sec, k, p))
+                 for k, p in ((c.get(sec) or {}).get("profiles") or {}).items() if can(role(sec, k))}
+           for sec, fields in tuning.PROFILES.items()}
+    single = {"turnaround": turnaround_cfg(), "finish": finish_cfg(), "material": material_cfg(), "gpu": gs} if own else \
+             {"turnaround": DEFAULT_TURNAROUND, "finish": DEFAULT_FINISH, "material": DEFAULT_MATERIAL, "gpu": gs}
+    return out | {sec: tuning.with_defaults(f, single[sec]) if sec != "gpu" or hw else [] for sec, f in tuning.SINGLE.items()}
+
+@app.get("/api/tuning")
+def api_tuning():
+    """What a job's `tune` can set, for the models this user may use, with the value each has now."""
+    return tunable(config(), auth.can, auth.can("system"))
 
 class ConfigBody(BaseModel):
     config: dict
@@ -1334,6 +1410,33 @@ def api_config_put(body: ConfigBody):
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page():
     return open(here("static", "settings.html")).read()
+
+# ---- updates (updater.py): System administrators only, since an update is new code
+class UpdateSettings(BaseModel):
+    auto: bool
+    channel: str
+
+@app.get("/api/update")
+def api_update():
+    require("system")
+    return updater.info()
+
+@app.put("/api/update")
+def api_update_settings(r: UpdateSettings):
+    require("system")
+    if r.channel not in ("stable", "nightly"): raise HTTPException(400, "channel must be stable or nightly")
+    was = updater.read()
+    updater.write(auto=r.auto, channel=r.channel, **({"latest": None, "checked": None} if r.channel != was["channel"] else {}))
+    if r.auto and (not was["auto"] or r.channel != was["channel"]): updater.run(True, auto=True, log=log)
+    return updater.info()
+
+@app.post("/api/update/{what}")
+def api_update_run(what: str):
+    """check: only look. now: look, and install what's newer. switch: also go back to an older release."""
+    require("system")
+    if what not in ("check", "now", "switch"): raise HTTPException(404)
+    if not updater.run(what != "check", force=what == "switch", log=log): raise HTTPException(409, "an update is already under way")
+    return {"ok": True}
 
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas():
@@ -1371,15 +1474,16 @@ def api_state():
         return {"jobs": state["jobs"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
                 "default_models": defaults, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
-                "finish": fin, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
+                "finish": fin, "material_model": material_cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
                 "me": me()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
     if not r.prompt.strip(): raise HTTPException(400, "empty prompt")
+    shapes = [x for x in r.shape if x in shape_profiles("views")] if r.turnaround else r.shape    # a turnaround builds from a view set
     if r.then3d or r.texture or r.shape or r.turnaround:
         tex = r.texture or (turnaround_cfg().get("texture", []) if r.turnaround else [])
-        need_gen(t2i=default_t2i(r.models), i2m=default_shapes([] if r.turnaround else r.shape, "views" if r.turnaround else "single"), m2t=tex)
+        need_gen(t2i=default_t2i(r.models), i2m=default_shapes(shapes, "views" if r.turnaround else "single"), m2t=tex)
     else:
         need_gen(t2i=default_t2i(r.models))
     r.front = r.front and auth.can("queue")
@@ -1387,12 +1491,14 @@ def api_t2i(r: T2IReq):
               "seed": r.seed, "width": r.width, "height": r.height}
     if r.steps: params["steps"] = r.steps
     if r.cfg: params["cfg"] = r.cfg
+    params.update(tune_params(r.tune, "t2i", "turnaround"))
     if r.turnaround: params["turnaround"] = True
     if r.then3d or r.texture or r.shape or r.turnaround:
-        try: check_shapes(r.shape, "single")
+        try: check_shapes(shapes, "views" if r.turnaround else "single")
         except ValueError as e: raise HTTPException(400, str(e))
         params["then3d"] = ({"steps": r.steps3d} if r.steps3d else {}) | tex_params(r.texture, r.tex_prompt) \
-            | ({"shape": r.shape} if r.shape else {}) | finish_params(r.faces3d, r.height3d)
+            | ({"shape": shapes} if shapes else {}) | finish_params(r.faces3d, r.height3d) \
+            | tune_params(r.tune, *AFTER_IMAGE)
     base = safe_name(r.name or " ".join(r.prompt.split()[:5]), "prompt")
     name, d = new_project("t2i", base)
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
@@ -1406,6 +1512,7 @@ def api_audio(r: AudioReq):
     params = {"profile": r.profile, "prompt": r.prompt.strip(), "seed": r.seed, "count": max(1, min(8, r.count))}
     for k in ("lyrics", "seconds", "voice", "steps"):
         if getattr(r, k): params[k] = getattr(r, k).strip() if isinstance(getattr(r, k), str) else getattr(r, k)
+    params.update(tune_params(r.tune, "audio"))
     name, d = new_project("audio", safe_name(r.name or " ".join(r.prompt.split()[:5]), "audio"))
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + ("\n\n" + r.lyrics.strip() if r.lyrics.strip() else "") + "\n")
     return add_job("audio", name, params, front=r.front, folder=d)
@@ -1417,6 +1524,7 @@ def api_material(r: MaterialReq):
     params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "seed": r.seed}
     for k in ("width", "height", "normal_strength"):
         if getattr(r, k): params[k] = getattr(r, k)
+    params.update(tune_params(r.tune, "t2i", "material"))
     name, d = new_project("material", safe_name(r.name or " ".join(r.prompt.split()[:4]), "material"))
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
     return add_job("material", name, params, front=r.front, folder=d)
@@ -1424,7 +1532,8 @@ def api_material(r: MaterialReq):
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),
                  steps: str = Form(""), front: str = Form(""), texture: str = Form(""), tex_prompt: str = Form(""),
-                 shape: str = Form(""), seed: str = Form(""), faces: str = Form(""), height: str = Form("")):
+                 shape: str = Form(""), seed: str = Form(""), faces: str = Form(""), height: str = Form(""),
+                 tune: str = Form("")):
     """One file = single image. Several = a view set; `views` lists the view for each file in order
     (comma separated), otherwise the view is read from each filename's _front/_back/... suffix."""
     vlist = [v.strip().lower() for v in views.split(",")] if views else []
@@ -1432,6 +1541,8 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     need_gen(i2m=default_shapes([x.strip() for x in shape.split(",") if x.strip()], "views" if multi else "single"),
              m2t=[x.strip() for x in texture.split(",") if x.strip()])
     if not auth.can("queue"): front = ""
+    try: tuned = tune_params(json.loads(tune) if tune.strip() else {}, *AFTER_IMAGE)
+    except json.JSONDecodeError: raise HTTPException(400, "tune must be JSON")
     first = safe_name(files[0].filename or "image.png", "image.png")
     if name.strip(): base = name
     elif len(files) == 1 and not (vlist and vlist[0]) and not view_of(first)[1]: base = os.path.splitext(first)[0]
@@ -1447,7 +1558,7 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
         saved.append((vlist[i] if i < len(vlist) and vlist[i] else view_of(fn)[1], p, fn))
     params = {"steps": int(steps)} if steps.strip() else {}
     params.update(tex_params(texture.split(","), tex_prompt))
-    params.update(finish_params(faces, height))
+    params.update(finish_params(faces, height)); params.update(tuned)
     def reject(msg): shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, msg)
     if seed.strip(): params["seed"] = int(seed)
     shapes = [x.strip() for x in shape.split(",") if x.strip()]
@@ -1479,7 +1590,8 @@ def image_to_3d(path, params, front=False, source="ui", after=None, parent=None)
 def api_send3d(r: Send3D):
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "not a generated image")
     need_gen(i2m=default_shapes(r.shape, "single"), m2t=r.texture); r.front = r.front and auth.can("queue")
-    params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt) | finish_params(r.faces, r.height)
+    params = ({"steps": r.steps} if r.steps else {}) | tex_params(r.texture, r.tex_prompt) | finish_params(r.faces, r.height) \
+        | tune_params(r.tune, *AFTER_IMAGE)
     if r.shape:
         try: params["shape"] = check_shapes(r.shape, "single")
         except ValueError as e: raise HTTPException(400, str(e))
@@ -1494,6 +1606,7 @@ def api_texture(r: TexReq):
     need_gen(m2t=r.texture); r.front = r.front and auth.can("queue")
     params = tex_params(r.texture, r.tex_prompt)
     if not params: raise HTTPException(400, "pick at least one texture method")
+    params.update(tune_params(r.tune, "m2t", "finish", "gpu"))
     hit = lambda o: r.path in (o["path"], o.get("work"), o.get("final"))
     with lock:
         src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
@@ -1525,6 +1638,7 @@ def api_repaint_area(r: AreaReq):
     method = r.method or next((m for m in methods if auth.can(f"gen.3d.m2t.{m}")), methods[0] if methods else "")
     if method not in methods: raise HTTPException(400, f"'{method}' is not a repaint profile (have: {', '.join(methods) or 'none'})")
     need_gen(m2t=[method])
+    tuned = tune_params(r.tune, "m2t")
     if any(len(p) != 4 for p in r.points): raise HTTPException(400, "each point is [x, y, z, radius]")
     if area_picks(r): raise HTTPException(400, "some picks miss the model: check them with the preview first")
     if r.points and not r.bounds: r.bounds = shown_bounds(r.path)     # an agent: points in the file's own space
@@ -1541,6 +1655,8 @@ def api_repaint_area(r: AreaReq):
     name, d = new_project("texture", os.path.splitext(os.path.basename(start))[0] + "_area")
     params = {"texture": [method], "mesh": transfer(start, os.path.join(d, name + ".glb"), why=f"textured model to repaint, from job {src['id']}"),
               "start": True, "strength": min(max(r.strength, 0.1), 1.0)}
+    if r.angles: params["angles"] = max(1, min(24, r.angles))
+    params.update(tuned)
     if r.prompt.strip(): params["tex_prompt"] = r.prompt.strip()
     if r.points:
         params["area"] = os.path.join(d, name + "_area.json")
@@ -1987,6 +2103,7 @@ def mount_mcp():
 mount_mcp()
 
 if __name__ == "__main__":
+    updater.boot(log)                    # may hand over to an installed update and not come back
     import uvicorn
     auth.store()
     for st in ("t2i", "hy3d", "texture", "material", "audio"):
@@ -1997,4 +2114,5 @@ if __name__ == "__main__":
     log(f"GPU: {gpu.name} ({gpu.family}), fan control {'on' if gpu.fan_controllable else 'not available'}")
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watcher, daemon=True).start()
+    updater.schedule(log)
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8190")), log_level="warning")

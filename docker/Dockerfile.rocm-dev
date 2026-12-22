@@ -108,5 +108,7 @@ RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2" && pip install --no-c
 # TORCH_BLAS_PREFER_HIPBLASLT=0: hipBLASLt has no kernels for older cards, so use rocBLAS
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 TORCH_BLAS_PREFER_HIPBLASLT=0 \
     MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen
+# read by the updater: raise docker/IMAGE_VERSION when app/ starts to need something new in the image
+COPY docker/IMAGE_VERSION /etc/asset-studio-image
 WORKDIR /opt/asset-studio/app
 CMD ["python", "/opt/asset-studio/app/server.py"]

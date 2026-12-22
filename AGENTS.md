@@ -44,7 +44,7 @@ SKIP_QWEN=0 SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./model
 docker compose -f compose.nvidia.yaml up -d --build               # or: GFX=... docker compose -f compose.rocm.yaml up -d --build
 ```
 
-The studio's code (`app/`, `scripts/`) is mounted, not built in: later updates are `stop`, `git pull`, `start`,
+The studio's code (`app/`, `scripts/`) is mounted, not built in: later updates are Settings → Updates, or `stop`, `git pull`, `start`,
 with a rebuild only when `docker/` changed. The first build compiles stable-diffusion.cpp and two GPU extensions: 15–40 minutes. Run it in the
 background and read the log; don't assume success. If a pip or compile step fails, the likely cause is a
 version mismatch with the CUDA/ROCm base image: fix the Dockerfile, don't skip the step.

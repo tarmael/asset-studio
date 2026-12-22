@@ -15,8 +15,40 @@ header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.3px}
 .stat{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .stat b{color:var(--text);font-weight:600}
 .hot{color:var(--bad)!important}
-.stage3d{border:1px solid #3a3f4b;border-radius:8px;padding:8px 10px;margin:10px 0}
-.stage3d>label:first-child{margin-top:0}
+/* pipeline: the summary in the form, and the overlay that edits it */
+.pipebox{border:1px solid #3a3f4b;border-radius:8px;padding:10px;margin:12px 0}
+.pipebox .ph{display:flex;align-items:center;gap:8px;font-weight:600}
+.pipebox .ph span{flex:1}
+.flow{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin-top:8px;font-size:12px;color:var(--dim)}
+.flow b{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--text);font-weight:500}
+.flow b.tuned{border-color:var(--acc);color:var(--acc)}
+.dialog.pipe{width:min(860px,100%);padding:0;display:flex;flex-direction:column;max-height:calc(100dvh - 60px)}
+.pipe>header{position:static;background:none;padding:14px 18px;flex-wrap:nowrap}
+.pipe>header h3{margin:0;flex:1}
+.pipebody{overflow-y:auto;overscroll-behavior:contain;padding:4px 18px 14px;flex:1;min-height:0}
+.pipe>footer{border-top:1px solid var(--line);padding:12px 18px;display:flex;gap:12px;align-items:center}
+.pipe>footer .flow{margin:0;flex:1}
+.pstep{padding:14px 0;border-bottom:1px solid var(--line)}
+.pstep:last-child{border-bottom:0}
+.pstep h4{margin:0 0 2px;font-size:15px}
+.pstep>.hint{margin:0 0 10px}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.opt{margin:0;display:flex;gap:9px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;cursor:pointer;color:var(--dim);font-size:12px}
+.opt:hover{border-color:var(--dim)}
+.opt:has(input:checked){border-color:var(--acc)}
+.opt:has(input:focus-visible){outline:2px solid var(--acc2);outline-offset:1px}
+.opt input{accent-color:var(--acc);margin:3px 0 0;flex:none}
+.opt b{display:block;color:var(--text);font-size:14px;font-weight:600}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 14px}
+.adv>summary{cursor:pointer;font-size:15px;font-weight:700}
+.tgroup{margin-top:14px}
+.tgroup h5{margin:0;font-size:13px;color:var(--acc2)}
+.tfields{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 14px}
+.tf label{margin-top:8px}
+.tf.wide{grid-column:1/-1}
+.tf.set label{color:var(--acc)}
+.tf.set input,.tf.set select{border-color:var(--acc)}
+.tf :invalid{border-color:var(--bad)!important}
 .fan{margin-left:auto;display:flex;align-items:center;gap:8px}
 .fan input[type=range]{width:150px;accent-color:var(--acc)}
 .tabs.ws{margin:0}.tabs.ws button{font-size:14px;padding:6px 14px}
@@ -80,7 +112,8 @@ button.go{width:100%;margin-top:14px}
 .btn.s.del{background:#b3261e;border-color:#b3261e;color:#fff;margin-left:auto;font-weight:700}
 .btn.s.del:hover{background:#d63a30;border-color:#d63a30}
 .btn.danger{background:#b3261e;color:#fff}
-.card model-viewer{width:100%;aspect-ratio:1;background:#0003}
+/* wheel and vertical swipes over a model scroll the page; dragging sideways turns it (zoom is in Enlarge) */
+.card model-viewer{width:100%;aspect-ratio:1;background:#0003;touch-action:pan-y}
 details.log{grid-column:1/-1;font-size:11px;color:var(--dim)}
 details.log pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:4px 0 0}
 .modal{position:fixed;inset:0;background:#000c;display:none;align-items:flex-start;justify-content:center;z-index:9;padding:30px;overflow-y:auto;overscroll-behavior:contain}
@@ -106,6 +139,9 @@ body.modal-open{overflow:hidden}
 .areago-bar .go{flex:1}
 @media(max-width:700px){
   .modal{padding:6px}
+  .dialog.pipe{max-height:calc(100dvh - 12px)}
+  .pipe>footer .flow{display:none}
+  .pipe>footer .btn{flex:1;margin:0}
   .dialog.area{width:100%;padding:10px}
   .areawrap{gap:10px}
   .areawrap model-viewer{flex-basis:100%;height:52vh}
@@ -131,7 +167,6 @@ body.modal-open{overflow:hidden}
 .hw .err{color:#e77}
 .ho{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ho img{height:72px;border-radius:6px;cursor:zoom-in}
-.texprompt{margin-top:8px}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--acc);padding:9px 16px;border-radius:8px;display:none;z-index:10}
 </style>
 </head>
@@ -140,7 +175,8 @@ body.modal-open{overflow:hidden}
   <h1>Asset Studio</h1>
   <div class="tabs ws"><button data-ws="visual" class="on" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button></div>
   <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
-  <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Models (config.json), your account, users and LAN access" style="text-decoration:none">Settings ↗</a>
+  <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Model defaults, hardware, your account, users and LAN access" style="text-decoration:none">Settings ↗</a>
+  <button class="btn s" id="newbuild" hidden title="The studio was updated while this page was open" onclick="location.reload()">Studio updated: reload</button>
   <span class="stat" id="whoami" title=""></span>
   <button class="btn s" id="signout" title="Sign out of this browser (it won't be auto-logged-in again until someone signs in)">Sign out</button>
   <span class="stat" id="gpuname" title="">GPU <b id="busy">–</b></span>
@@ -178,21 +214,7 @@ body.modal-open{overflow:hidden}
       <div><label for="seed">Seed</label><input type="number" id="seed" value="-1"></div>
     </div>
     <div class="hint">Seed −1 = random. Keep a seed to tweak a prompt while keeping the composition.</div>
-    <div class="stage3d">
-      <label class="inline" title="Draws a front view from your prompt, then a side and a back view of the same character using the front as a reference, then builds one model from all three (view-set 3D, textured with Project unless you tick others)."><input type="checkbox" id="turnaround"> <b>Turnaround</b>: front + side + back views → one view-set 3D model per image model</label>
-      <label class="inline"><input type="checkbox" id="then3d"> <b>Auto generate 3D model</b> from each image</label>
-      <label>3D model <span class="hint" style="display:inline">(tick several to compare; each makes its own model)</span></label>
-      <div class="checks shapechecks" data-group="pipe" data-kind="single"></div>
-      <label>Texture with <span class="hint" style="display:inline">(ticking any option also ticks Auto generate)</span></label>
-      <div class="checks texchecks" data-group="pipe"></div>
-      <div class="row">
-        <div><label for="pipesteps">3D steps (optional)</label><input type="number" id="pipesteps" placeholder="default" min="1" max="100"></div>
-        <div><label for="pipenotes">Texture notes (klein/qwen)</label><input type="text" id="pipenotes" placeholder="optional"></div>
-        <div><label for="pipefaces">Faces</label><input type="number" class="facesIn" id="pipefaces" min="0" step="1000" title="Reduce the shape to this many faces before texturing; the full detail is baked into a normal map. 0 = keep every face."></div>
-        <div><label for="pipeheight">Height (m)</label><input type="number" class="heightIn" id="pipeheight" min="0" step="0.1" title="Scale the model to this many metres tall. Blank = keep the generator size. The origin always goes to the centre of the base."></div>
-      </div>
-      <div class="hint" id="pipesum"></div>
-    </div>
+    <div class="pipebox" data-pipe="t2i"></div>
     <label class="inline"><input type="checkbox" id="t2ifront"> Put at the top of the queue</label>
     <button class="go" id="t2igo">Add to queue</button>
     <button class="btn s" id="t2iclear" title="Empty the prompt and put every text → image setting back to its default (Undo in the message that follows)">Clear</button>
@@ -202,17 +224,15 @@ body.modal-open{overflow:hidden}
   <div id="tab-mat" hidden>
     <label for="matprompt">Material</label>
     <textarea id="matprompt" placeholder="Mossy cobblestone path, rounded grey stones with moss in the gaps, hand-painted game style."></textarea>
-    <div class="hint">Makes a seamless tiling colour texture, then height, normal, roughness and ambient-occlusion maps from it, plus a 2&times;2 tile check and a preview panel in the 3D viewer. "Seamless tileable texture, top-down, even lighting..." is added for you (config.json → material).</div>
+    <div class="hint">Makes a seamless tiling colour texture, then height, normal, roughness and ambient-occlusion maps from it, plus a 2&times;2 tile check and a preview panel in the 3D viewer. "Seamless tileable texture, top-down, even lighting..." is added for you (change it under Advanced).</div>
     <label>Models</label>
     <div class="checks" id="matmodels"></div>
     <div class="row">
       <div><label for="matname">Name (optional)</label><input type="text" id="matname" placeholder="from the prompt"></div>
       <div><label for="matsize">Size</label><select id="matsize"><option>1024x1024</option><option>768x768</option><option>512x512</option></select></div>
     </div>
-    <div class="row">
-      <div><label for="matseed">Seed</label><input type="number" id="matseed" value="-1"></div>
-      <div><label for="matstrength">Normal strength</label><input type="number" id="matstrength" min="0.5" max="20" step="0.5" placeholder="4"></div>
-    </div>
+    <label for="matseed">Seed</label><input type="number" id="matseed" value="-1">
+    <div class="pipebox" data-pipe="mat"></div>
     <label class="inline"><input type="checkbox" id="matfront"> Put at the top of the queue</label>
     <button class="go" id="matgo">Add to queue</button>
   </div>
@@ -236,19 +256,9 @@ body.modal-open{overflow:hidden}
     </div>
     <div class="row">
       <div><label for="name3d">Name (optional)</label><input type="text" id="name3d" placeholder="from the file name"></div>
-      <div><label for="steps3d">Steps (optional)</label><input type="number" id="steps3d" placeholder="default" min="1" max="100"></div>
       <div><label for="seed3d">Seed (optional)</label><input type="number" id="seed3d" placeholder="1234" min="0" title="Same images + same seed = same shape. Change it for a different shape."></div>
-      <div><label for="faces3d">Faces</label><input type="number" class="facesIn" id="faces3d" min="0" step="1000" title="Reduce the shape to this many faces before texturing; the full detail is baked into a normal map. 0 = keep every face."></div>
-      <div><label for="height3d">Height (m)</label><input type="number" class="heightIn" id="height3d" min="0" step="0.1" title="Scale the model to this many metres tall. Blank = keep the generator size. The origin always goes to the centre of the base."></div>
     </div>
-    <div class="stage3d">
-      <label>3D model <span class="hint" style="display:inline">(tick several to compare)</span></label>
-      <div class="checks shapechecks" data-group="job" data-kind="single"></div>
-      <label>Texture with <span class="hint" style="display:inline">(each makes its own .glb; untextured is always kept)</span></label>
-      <div class="checks texchecks" data-group="job"></div>
-      <label for="texprompt3d">Texture notes (klein/qwen)</label>
-      <input type="text" class="texprompt" id="texprompt3d" placeholder="optional, e.g. weathered leather, bright colours">
-    </div>
+    <div class="pipebox" data-pipe="job"></div>
     <label class="inline"><input type="checkbox" id="i3dfront"> Put at the top of the queue</label>
     <button class="go" id="i3dgo">Add to queue</button>
     <input type="file" id="picker" accept="image/*" hidden multiple>
@@ -284,6 +294,7 @@ body.modal-open{overflow:hidden}
     <div><label for="aseed">Seed</label><input type="number" id="aseed" value="-1"></div>
   </div>
   <div class="hint" id="ahint"></div>
+  <div class="pipebox" data-pipe="audio"></div>
   <label class="inline"><input type="checkbox" id="afront"> Put at the top of the queue</label>
   <button class="go" id="ago">Add to queue</button>
 </section>
@@ -333,7 +344,7 @@ function tabs(attr, show) {
 tabs("tab", t => { $("#tab-t2i").hidden = t !== "t2i"; $("#tab-i3d").hidden = t !== "i3d"; $("#tab-mat").hidden = t !== "mat" });
 let mode = "single";
 tabs("mode", m => { mode = m; $("#mode-single").hidden = m !== "single"; $("#mode-views").hidden = m !== "views";
-  const el = $('.shapechecks[data-group="job"]'); el.dataset.kind = m; if (S.shapes) shapeBoxes(el) });
+  if (S.shapes) pipeSum() });
 // ---------- workspaces: images & 3D, audio (the queue is shared)
 tabs("ws", w => { $$(".ws-visual").forEach(e => e.hidden = w !== "visual"); $$(".ws-audio").forEach(e => e.hidden = w !== "audio");
   localStorage.ws = w });
@@ -351,7 +362,7 @@ function audioForm() {
   const cur = $("#aprofiles input:checked")?.value;
   $("#aprofiles").innerHTML = profs.length ? profs.map(([k, d], i) => `<label class="inline" title="${esc(d.description)}">
       <input type="radio" name="aprof" value="${esc(k)}" ${(cur ? cur === k : i === 0) ? "checked" : ""}> ${esc(k)}</label>`).join("")
-    : `<span class="hint">No ${amode} model in config.json → audio.</span>`;
+    : `<span class="hint">No ${amode} model set up (Settings → Audio).</span>`;
   if (!$("#aprofiles input:checked") && profs.length) $("#aprofiles input").checked = true;
   $("#apromptlabel").textContent = m.label; $("#aprompt").placeholder = m.ph; $("#ahint").textContent = m.hint;
   $("#alyricsbox").hidden = amode !== "music"; $("#asecbox").hidden = amode === "speech"; $("#avoicebox").hidden = amode !== "speech";
@@ -362,6 +373,7 @@ function audioForm() {
   if (voices.length && $("#avoice").dataset.for !== $("#aprofiles input:checked")?.value) {
     $("#avoice").innerHTML = voices.map(v => `<option>${esc(v)}</option>`).join(""); $("#avoice").dataset.for = $("#aprofiles input:checked").value }
   $$("#aprofiles input").forEach(c => c.onchange = audioForm);
+  pipeSum();
 }
 tabs("amode", m => { amode = m; audioForm() });
 tabs("ares", t => { aresTab = t; lastAudioKey = ""; renderAudio() });
@@ -373,7 +385,7 @@ $("#ago").onclick = async () => {
     const j = await api("api/audio", {profile, prompt: $("#aprompt").value, name: $("#aname").value,
       lyrics: amode === "music" ? $("#alyrics").value : "", seconds: amode === "speech" ? null : (+$("#aseconds").value || null),
       voice: amode === "speech" ? (voices.length ? $("#avoice").value : $("#avoicewav").value) : "",
-      count: +$("#acount").value || 1, seed: +$("#aseed").value, front: $("#afront").checked});
+      count: +$("#acount").value || 1, seed: +$("#aseed").value, front: $("#afront").checked, tune: tuneOf(PIPE.audio, "audio")});
     toast(`Queued ${amode}: ${j.name}`); refresh();
   } catch (e) { toast(e.message) }
 };
@@ -400,12 +412,11 @@ tabs("res", t => { resTab = t; $("#res-images").hidden = t !== "images"; $("#res
 function showTab(t) { $(`[data-tab="${t}"]`).click() }
 
 // ---------- state
+let build = null;             // the version this page came from
 let S = {jobs: [], profiles: {}}, modelsBuilt = false, dragId = null;
 async function refresh() {
   try { S = await api("api/state") } catch { return }
-  const fin = S.finish || {};
-  $$(".facesIn").forEach(el => el.placeholder = fin.faces ? fin.faces : "keep all");
-  $$(".heightIn").forEach(el => el.placeholder = fin.height ? fin.height : "keep size");
+  build ??= S.build; $("#newbuild").hidden = S.build === build;
   const g = S.gpu || {};
   $("#busy").textContent = g.busy != null ? g.busy + "%" : (g.family === "none" ? "none" : "–");
   $("#gpuname").title = `${g.name || ""} (${g.family || "?"})`;
@@ -430,8 +441,8 @@ async function refresh() {
   if (!modelsBuilt && Object.keys(S.profiles).length) {
     $("#models").innerHTML = Object.entries(S.profiles).map(([k, d]) =>
       `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${S.default_models.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
-    $("#matmodels").innerHTML = Object.entries(S.profiles).map(([k, d], i) =>
-      `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${i === 0 ? "checked" : ""}> ${k}</label>`).join("");
+    $("#matmodels").innerHTML = Object.entries(S.profiles).map(([k, d], i, all) =>
+      `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${(all.some(([n]) => n === S.material_model) ? k === S.material_model : i === 0) ? "checked" : ""}> ${k}</label>`).join("");
     modelsBuilt = true;
   }
   buildTex();
@@ -444,33 +455,12 @@ const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "textu
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
-const shapeKey = (group, kind) => `shape_${group}_${kind}`;
-function shapeBoxes(el) {
-  const g = el.dataset.group, kind = el.dataset.kind;
-  const saved = localStorage[shapeKey(g, kind)];
-  const checked = saved ? JSON.parse(saved) : ((S.default_shapes || {})[kind] || []);
-  el.innerHTML = Object.entries(S.shapes || {}).filter(([, v]) => v.input === kind).map(([k, v]) =>
-    `<label title="${esc(v.description)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("")
-    || `<span class="hint">no ${kind === "views" ? "view-set" : "single-image"} 3D models you can use (config.json or your roles)</span>`;
-  el.querySelectorAll("input").forEach(c => c.onchange = () => {
-    localStorage[shapeKey(g, kind)] = JSON.stringify(shapePicks(g));
-    if (g === "pipe" && c.checked && !$("#then3d").checked) { $("#then3d").checked = true; localStorage.then3d = "1" }
-    pipeSum() });
-}
-const shapePicks = group => $$(`.shapechecks[data-group="${group}"] input:checked`).map(c => c.value);
 let texBuilt = "";
 function buildTex() {
-  const key = JSON.stringify([Object.keys(S.tex_methods || {}), S.shapes]);
+  const key = JSON.stringify([S.tex_methods, S.shapes, S.default_shapes, S.finish]);
   if (texBuilt === key) return; texBuilt = key;
-  $$(".shapechecks").forEach(shapeBoxes);
-  $$('.texchecks[data-group="job"]').forEach(el => el.innerHTML = texBoxes("job", JSON.parse(localStorage.texJob || '["project"]')));
   $$('.texchecks[data-group="folder"]').forEach(el => el.innerHTML = texBoxes("folder", S.folder_texture || []));
-  $$('.texchecks[data-group="job"] input').forEach(c => c.onchange = () => localStorage.texJob = JSON.stringify(picks("job")));
   $$('.texchecks[data-group="folder"] input').forEach(c => c.onchange = () => api("api/folder-texture", {texture: picks("folder")}));
-  $$('.texchecks[data-group="pipe"]').forEach(el => el.innerHTML = texBoxes("pipe", localStorage.then3d === "1" ? JSON.parse(localStorage.texPipe || '["project"]') : []));
-  $$('.texchecks[data-group="pipe"] input').forEach(c => c.onchange = () => {
-    if (c.checked && !$("#then3d").checked) { $("#then3d").checked = true; localStorage.then3d = "1" }
-    localStorage.texPipe = JSON.stringify(picks("pipe")); pipeSum() });
   pipeSum();
   if (S.config_error) toast(S.config_error);
 }
@@ -577,13 +567,13 @@ function renderResults() {
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}">
       <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${o.seconds}s</div>
       <div class="acts">
-        <button class="btn s" data-send="${esc(o.path)}" title="Queue this image for Hunyuan3D-2.1">→ 3D</button>
+        <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
         <button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>
         <a class="btn s" href="${fileUrl(o.path)}" download>⇩</a>
         <button class="btn s del" data-del="${esc(o.path)}" title="Delete this file">✕</button>
       </div></div>`).join("") : `<div class="empty">No images yet.</div>`;
   $("#res-models").innerHTML = models.length ? models.map(o => `<div class="card">
-      <model-viewer src="${fileUrl(o.path)}" camera-controls auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
+      <model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
       <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")} · ${o.seconds}s</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
@@ -595,22 +585,12 @@ function renderResults() {
   $$("[data-zoom]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.zoom)}">`));
   $$("button[data-zoom3d]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.zoom3d)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
   $$("[data-send]").forEach(b => b.onclick = async () => {
-    const sh = JSON.parse(localStorage[shapeKey("job", "single")] || "null") || (S.default_shapes || {}).single || [];
-    try { const j = await api("api/send3d", {path: b.dataset.send, shape: sh, texture: picks("job"), tex_prompt: $("#texprompt3d").value,
-      faces: $("#faces3d").value, height: $("#height3d").value});
-      toast(`Queued 3D: ${j.name}` + (picks("job").length ? ` (texture: ${picks("job").join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
+    const P = PIPE.job, tex = texOf(P);
+    try { const j = await api("api/send3d", {path: b.dataset.send, shape: shapesOf(P, "single"), texture: tex, tex_prompt: notesOf(P),
+      faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "single")});
+      toast(`Queued 3D: ${j.name}` + (tex.length ? ` (texture: ${tex.join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
   });
-  $$("[data-tex]").forEach(b => b.onclick = () => {
-    modal(`<div class="dialog"><h3>Texture ${esc(b.dataset.tex.split("/").pop())}</h3>
-      <div class="checks texchecks" data-group="dlg">${texBoxes("dlg", picks("job"))}</div>
-      <input type="text" id="texpromptDlg" placeholder="klein/qwen only: extra texture notes" value="${esc($("#texprompt3d").value)}">
-      <div class="hint">Uses the reference image(s) of the job that made this model. Hover a method for details.</div>
-      <button class="go" id="texgo">Add to queue</button></div>`);
-    $("#texgo").onclick = async () => {
-      try { const j = await api("api/texture", {path: b.dataset.tex, texture: picks("dlg"), tex_prompt: $("#texpromptDlg").value});
-        closeModal(); toast(`Queued texture: ${j.name}`); refresh() } catch (e) { toast(e.message) }
-    };
-  });
+  $$("[data-tex]").forEach(b => b.onclick = () => openPipe("tex", b.dataset.tex));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
@@ -629,7 +609,7 @@ function renderResults() {
 // repaints just that part from close-up renders, guided by the job's reference images
 function areaDialog(path) {
   const methods = S.repaint_methods || [];
-  if (!methods.length) return toast("No repaint profile (method: repaint, e.g. klein) in config.json → m2t");
+  if (!methods.length) return toast("No repaint profile (e.g. klein) set up: Settings → Texture");
   modal(`<div class="dialog area"><h3>Repaint area · ${esc(path.split("/").pop())} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
     <div class="areawrap">
       <model-viewer id="amv" src="${fileUrl(path)}" camera-controls touch-action="none" shadow-intensity="1" interaction-prompt="none"></model-viewer>
@@ -647,7 +627,8 @@ function areaDialog(path) {
         <div class="hint">How far it may move from the current texture: low keeps the layout and colours, 1 repaints freely.</div>
         <label>Model <select id="ameth">${methods.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>
         <div class="hint">Each camera angle takes a few minutes; an area uses up to 3, the whole model up to 6.</div>
-        <div class="areago-bar"><button class="go" id="areago">Add to queue</button></div>
+        <details class="adv" id="aadv"><summary>Advanced</summary><div id="aadvin"></div></details>
+      <div class="areago-bar"><button class="go" id="areago">Add to queue</button></div>
       </div></div></div>`);
   const m = $("#modal"), mv = $("#amv"), close = closeModal;
   m.querySelector("[data-close]").onclick = close;
@@ -738,12 +719,27 @@ function areaDialog(path) {
     } catch (e) { toast(e.message); b.textContent = "Preview area" } finally { b.disabled = false }
   };
   m.querySelector('.amode button[data-mode="brush"]').addEventListener("click", endPreview);
+  // the painter's own settings for this repaint; which ones depends on the method picked
+  let atune = {};
+  const advDraw = async () => {
+    atune = {};
+    try { TUNE = await api("api/tuning") } catch (e) { return toast(e.message) }
+    const box = $("#aadvin"); if (!box) return;
+    const fields = (TUNE.m2t[$("#ameth").value] || []).filter(f => ["steps", "cfg", "sampler", "seed"].includes(f.key));
+    box.innerHTML = fields.map(f => tuneField(f, "m2t", "area")).join("") + `<div class="tf"><label for="aangles">Most camera angles</label>
+      <input type="number" id="aangles" min="1" max="24" step="1" placeholder="3 for an area, 6 for the whole model"></div>`;
+  };
+  $("#aadv").ontoggle = e => { if (e.target.open && !$("#aadvin").firstChild) advDraw() };
+  $("#ameth").addEventListener("change", () => { if ($("#aadvin").firstChild) advDraw() });
+  $("#aadvin").oninput = e => { const {key, type} = e.target.dataset; if (!key) return;
+    if (e.target.value === "") delete atune[key]; else atune[key] = type === "choice" ? e.target.value : +e.target.value };
   $("#aundo").onclick = () => { endPreview(); if (strokes.length) drop(strokes.pop()); count() };
   $("#aclear").onclick = () => { endPreview(); drop(pts.length); strokes = []; count() };
   $("#areago").onclick = async () => {
     const bounds = previewing ? shownBounds : bbox(); endPreview();   // the shown file's box, not the preview's
     try { const j = await api("api/repaint-area", {path, points: pts, bounds, prompt: $("#aprompt").value,
-        strength: $("#astr").value / 100, method: $("#ameth").value});
+        strength: $("#astr").value / 100, method: $("#ameth").value, angles: +$("#aangles")?.value || 0,
+        tune: Object.keys(atune).length ? {m2t: {[$("#ameth").value]: atune}} : {}});
       close(); toast(`Queued area repaint: ${j.name}`); refresh() } catch (e) { toast(e.message) }
   };
 }
@@ -758,28 +754,22 @@ function endAdjust(restore) {
 }
 // ---------- Clear: the text → image form back to its defaults, with Undo
 const t2iFields = () => $$("#tab-t2i input, #tab-t2i textarea, #tab-t2i select");
-// shape boxes are set quietly: their change handler would tick Auto generate again
-const quiet = el => !!el.closest(".shapechecks");
 const setField = (el, v) => {
   const k = el.type === "checkbox" ? "checked" : "value"; if (el[k] === v) return;
-  el[k] = v; if (quiet(el)) return; el.dispatchEvent(new Event(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", {bubbles: true}));
+  el[k] = v; el.dispatchEvent(new Event(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", {bubbles: true}));
 };
 $("#t2iclear").onclick = () => {
-  const saved = t2iFields().map(el => [el, el.type === "checkbox" ? el.checked : el.value]), adj = adjustSaved;
+  const saved = t2iFields().map(el => [el, el.type === "checkbox" ? el.checked : el.value]), adj = adjustSaved, pipe = PIPE.t2i;
   endAdjust(false);
   t2iFields().forEach(el => setField(el,
     el.closest("#models") ? S.default_models.includes(el.value) :
-    el.closest(".texchecks") ? false :
-    el.closest(".shapechecks") ? ((S.default_shapes || {})[el.closest(".shapechecks").dataset.kind] || []).includes(el.value) :
     el.type === "checkbox" ? el.defaultChecked :
     el.tagName === "SELECT" ? (el.querySelector("option[selected]") || el.options[0]).value : el.defaultValue));
-  const saveShapes = () => $$("#tab-t2i .shapechecks").forEach(el =>
-    localStorage[shapeKey(el.dataset.group, el.dataset.kind)] = JSON.stringify(shapePicks(el.dataset.group)));
-  saveShapes(); pipeSum();
+  PIPE.t2i = newPipe(); savePipe();
   toast("Text → image cleared", {label: "Undo", fn: () => {
     saved.forEach(([el, v]) => el.isConnected && setField(el, v));
     if (adj) { adjustSaved = adj; $("#adjcancel").hidden = false }
-    saveShapes(); pipeSum(); toast("Restored") }});
+    PIPE.t2i = pipe; savePipe(); toast("Restored") }});
 };
 $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form restored") };
 async function showHistory(id) {
@@ -824,52 +814,228 @@ function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.ad
 function closeModal() { const m = $("#modal"); m.classList.remove("on"); m.innerHTML = ""; document.body.classList.remove("modal-open") }
 $("#modal").onclick = e => { if (e.target.id === "modal") closeModal() };
 
-// ---------- new t2i
-function pipeSum() {
-  const el = $("#pipesum"); if (!el) return;
-  const nm = $$("#models input:checked").length, tex = picks("pipe").length;
-  if ($("#turnaround").checked) {
-    el.textContent = `${nm * 3} images (front, side, back) → ${nm} view-set model${nm == 1 ? "" : "s"}` +
-      ` → ${nm * Math.max(1, tex)} textured .glb file${nm * Math.max(1, tex) == 1 ? "" : "s"}` + (tex ? "" : " (Project)");
-    return }
-  if (!$("#then3d").checked) { el.textContent = "Images only."; return }
-  const imgs = nm * (+$("#count").value || 1);
-  const mods = imgs * Math.max(1, shapePicks("pipe").length);
-  el.textContent = `${imgs} image${imgs == 1 ? "" : "s"} → ${mods} model${mods == 1 ? "" : "s"}` +
-    (tex ? ` → ${mods * tex} textured .glb file${mods * tex == 1 ? "" : "s"}` : " (untextured)");
+// ---------- pipeline: which steps run, chosen in an overlay. One set for Text → image, one for Image → 3D
+// (also used by an image's "→ 3D" button); materials and audio have one step, so only its settings.
+// Kept in localStorage, except the texture notes.
+const newPipe = () => ({goal: "images", shapes: {single: null, views: null}, tex: ["project"], notes: "",
+  facesMode: "default", faces: "", heightMode: "default", height: "", tune: {}});
+const oldKey = k => { try { return JSON.parse(localStorage[k]) } catch { return null } };
+function loadPipe(which) {
+  const saved = oldKey("pipeline_" + which);
+  if (saved) return {...newPipe(), ...saved};
+  const p = newPipe(), old = which === "t2i" ? "pipe" : "job";         // choices made before the overlay existed
+  p.shapes = {single: oldKey(`shape_${old}_single`), views: oldKey(`shape_${old}_views`)};
+  p.tex = oldKey(which === "t2i" ? "texPipe" : "texJob") || p.tex;
+  if (which === "t2i") p.goal = localStorage.turnaround === "1" ? "turnaround" : localStorage.then3d === "1" ? "model" : "images";
+  return p;
 }
-$("#then3d").checked = localStorage.then3d === "1";
-$("#then3d").onchange = () => {
-  localStorage.then3d = $("#then3d").checked ? "1" : "0";
-  if (!$("#then3d").checked) { $$('.texchecks[data-group="pipe"] input').forEach(c => c.checked = false); localStorage.texPipe = JSON.stringify([]) }
-  pipeSum() };
-$("#count").oninput = pipeSum; $("#models").onchange = pipeSum;
-$("#turnaround").checked = localStorage.turnaround === "1";
-$("#turnaround").onchange = () => { localStorage.turnaround = $("#turnaround").checked ? "1" : "0"; pipeSum() };
+const PIPE = {t2i: loadPipe("t2i"), job: loadPipe("job"), mat: loadPipe("mat"), audio: loadPipe("audio"), tex: null};
+const ONE_STEP = {mat: "Material", audio: "Audio"};
+function savePipe() {
+  for (const w of ["t2i", "job", "mat", "audio"]) localStorage["pipeline_" + w] = JSON.stringify({...PIPE[w], notes: ""});
+  pipeSum();
+}
+// what the choices come to, leaving out anything no longer in config.json or not in your roles
+const shapeNames = kind => Object.entries(S.shapes || {}).filter(([, v]) => v.input === kind).map(([k]) => k);
+const shapesOf = (P, kind) => {
+  const dflt = ((S.default_shapes || {})[kind] || []), got = (P.shapes[kind] || dflt).filter(k => shapeNames(kind).includes(k));
+  return got.length ? got : dflt };
+const texOf = P => P.tex.filter(k => k in (S.tex_methods || {}));
+const takesNotes = P => texOf(P).some(k => (S.repaint_methods || []).includes(k));
+const notesOf = P => takesNotes(P) ? P.notes : "";
+const facesOf = P => P.facesMode === "all" ? "0" : P.facesMode === "set" ? P.faces : "";
+const heightOf = P => P.heightMode === "keep" ? "0" : P.heightMode === "set" ? P.height : "";
+const imageModels = () => $$("#models input:checked").map(c => c.value);
+let TUNE = null;             // GET /api/tuning: every setting that can be tuned, with its value now
+// the models this pipeline would run, as [section, profile, heading]; finish and gpu have no profile
+function stagesOf(P, which, kind = mode) {
+  if (which === "mat") return [...$$("#matmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]), ["material", null, "Material maps"]];
+  if (which === "audio") return $$("#aprofiles input:checked").map(c => ["audio", c.value, "Audio · " + c.value]);
+  const out = [], made = which !== "t2i" || P.goal !== "images";
+  if (which === "t2i") { imageModels().forEach(m => out.push(["t2i", m, "Image · " + m])); kind = P.goal === "turnaround" ? "views" : "single" }
+  if (which === "t2i" && P.goal === "turnaround") out.push(["turnaround", null, "Turnaround views"]);
+  if (made && which !== "tex") shapesOf(P, kind).forEach(m => out.push(["i2m", m, "3D model · " + m]));
+  const tex = texOf(P);
+  if (made) (tex.length || P.goal !== "turnaround" || which !== "t2i" ? tex : ["project"]).forEach(m => out.push(["m2t", m, "Texture · " + m]));
+  if (made) out.push(["finish", null, "Finishing"], ["gpu", null, "Memory use, for this job only"]);
+  return out;
+}
+const tuneAt = (P, sec, prof) => (prof === null ? P.tune[sec] : (P.tune[sec] || {})[prof]) || {};
+// only what applies to the steps chosen now: settings tuned for an unticked model stay in the form, unsent
+function tuneOf(P, which, kind) {
+  const out = {};
+  for (const [sec, prof] of stagesOf(P, which, kind)) {
+    const v = tuneAt(P, sec, prof); if (!Object.keys(v).length) continue;
+    if (prof === null) out[sec] = v; else (out[sec] ??= {})[prof] = v;
+  }
+  return out;
+}
+const tuneCount = (P, which) => Object.entries(tuneOf(P, which)).reduce((n, [sec, v]) =>
+  n + (["t2i", "i2m", "m2t", "audio"].includes(sec) ? Object.values(v) : [v]).reduce((a, x) => a + Object.keys(x).length, 0), 0);
+function flowHtml(P, which) {
+  const nm = imageModels().length, many = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, tex = texOf(P), out = [];
+  let models = 1;
+  if (ONE_STEP[which]) out.push(...stagesOf(P, which).map(x => x[1] || "height, normal, roughness and AO maps"));
+  else if (which === "t2i") {
+    const imgs = nm * (P.goal === "turnaround" ? 3 : Math.max(1, +$("#count").value || 1));
+    out.push(many(imgs, "image") + (P.goal === "turnaround" ? " (front, side, back)" : ""));
+    models = P.goal === "turnaround" ? nm : imgs;
+  }
+  if (!ONE_STEP[which] && (which !== "t2i" || P.goal !== "images")) {
+    if (which !== "tex") {
+      const sh = shapesOf(P, which === "t2i" ? (P.goal === "turnaround" ? "views" : "single") : mode);
+      models *= Math.max(1, sh.length); out.push(`${many(models, "3D model")}: ${sh.join(", ") || "none available"}`) }
+    out.push(tex.length ? `${many(models * tex.length, "textured file")}: ${tex.join(", ")}` : which === "t2i" && P.goal === "turnaround" ? "textured: project" : "no texture");
+    const fin = [P.facesMode === "all" ? "every face" : P.facesMode === "set" && P.faces ? (+P.faces).toLocaleString() + " faces" : "",
+      P.heightMode === "set" && P.height ? P.height + " m tall" : ""].filter(Boolean);
+    if (fin.length) out.push(fin.join(", "));
+  }
+  const n = tuneCount(P, which);
+  return out.map(t => `<b>${esc(t)}</b>`).join("<span>→</span>") + (n ? `<b class="tuned">${n} tuned</b>` : "");
+}
+function pipeSum() {
+  $$(".pipebox").forEach(el => {
+    const which = el.dataset.pipe;
+    if (!el.firstChild) {
+      el.innerHTML = `<div class="ph"><span>${ONE_STEP[which] ? "Settings" : "Pipeline"}</span><button class="btn s" type="button">${ONE_STEP[which] ? "Advanced…" : "Choose steps…"}</button></div><div class="flow"></div>`;
+      el.querySelector("button").onclick = () => openPipe(which);
+    }
+    el.querySelector(".flow").innerHTML = flowHtml(PIPE[which], which);
+  });
+}
+const optCard = (type, name, value, on, title, text) => `<label class="opt"><input type="${type}" name="${name}" value="${esc(value)}"${on ? " checked" : ""}>
+  <span><b>${esc(title)}</b>${esc(text)}</span></label>`;
+const selectHtml = (id, opts, cur) => `<select id="${id}">${opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+function tuneField(f, sec, prof, v) {
+  const id = `tn_${sec}_${prof ?? ""}_${f.key}`, at = `id="${esc(id)}" data-sec="${sec}" data-prof="${esc(prof ?? "")}" data-key="${f.key}" data-type="${f.type}"`;
+  const shown = x => f.type === "bool" ? (x ? "on" : "off") : x === null || x === "" ? (f.key === "seed" ? "random" : "model's own") : x;
+  const opts = f.type === "bool" ? [true, false] : f.choices;
+  const inp = opts ? `<select ${at}><option value="">Default (${esc(shown(f.default))})</option>${opts.map(o =>
+      `<option value="${esc(o)}"${v !== undefined && String(o) === String(v) ? " selected" : ""}>${esc(shown(o))}</option>`).join("")}</select>`
+    : f.type === "text" && String(f.default || "").length > 60 ? `<textarea ${at} rows="4" maxlength="2000" data-default="${esc(f.default)}" style="min-height:0">${esc(v ?? f.default)}</textarea>`
+    : f.type === "text" ? `<input type="text" ${at} maxlength="2000" value="${esc(v)}" placeholder="${esc(f.default || "none")}">`
+    : `<input type="number" ${at} min="${f.min}" max="${f.max}" step="${f.type === "int" ? 1 : "any"}" value="${esc(v)}" placeholder="${esc(shown(f.default))}">`;
+  return `<div class="tf${v === undefined ? "" : " set"}${inp.startsWith("<textarea") ? " wide" : ""}"><label for="${esc(id)}">${esc(f.label)}</label>${inp}${f.help ? `<div class="hint">${esc(f.help)}</div>` : ""}</div>`;
+}
+// which: "t2i", "job" (Image → 3D), or "tex" (texture the finished model at `mesh`, and queue it from here)
+async function openPipe(which, mesh) {
+  const from = document.activeElement;
+  if (which === "tex") PIPE.tex = {...structuredClone(PIPE.job), heightMode: "default", height: ""};
+  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split("/").pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : "Image → 3D pipeline";
+  modal(`<div class="dialog pipe" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <header><h3>${esc(title)}</h3><button class="btn s" data-close>Close</button></header>
+    <div class="pipebody"></div>
+    <footer><div class="flow"></div><button class="btn" id="pipedone">${which === "tex" ? "Add to queue" : "Done"}</button></footer></div>`);
+  const box = $("#modal .pipe"), body = box.querySelector(".pipebody");
+  const one = !!ONE_STEP[which]; let advOpen = one;
+  const step = (h, hint, html) => `<section class="pstep" style="background:none;border-width:0 0 1px;border-radius:0"><h4>${h}</h4>${hint ? `<div class="hint">${hint}</div>` : ""}${html}</section>`;
+  const sum = () => { box.querySelector(".flow").innerHTML = flowHtml(P, which); if (which !== "tex") savePipe() };
+  function draw() {
+    const fin = S.finish || {}, turn = which === "t2i" && P.goal === "turnaround", made = !one && (which !== "t2i" || P.goal !== "images");
+    const kind = which === "job" ? mode : turn ? "views" : "single";
+    let h = "";
+    if (which === "t2i") h += step("What to make", "", `<div class="opts">` +
+      optCard("radio", "goal", "images", P.goal === "images", "Images only", "Stop after the pictures.") +
+      optCard("radio", "goal", "model", P.goal === "model", "Images, then 3D", "Each picture becomes its own 3D model.") +
+      optCard("radio", "goal", "turnaround", P.goal === "turnaround", "Turnaround, then 3D", "Draws the front, side and back of one character and builds one model from all three.") + `</div>`);
+    if (made && which !== "tex") h += step("3D model", "Tick several to compare; each makes its own model.",
+      `<div class="opts">${shapeNames(kind).map(k => optCard("checkbox", "shape", k, shapesOf(P, kind).includes(k), k, S.shapes[k].description)).join("")
+          || `<span class="hint">No ${kind === "views" ? "view-set" : "single-image"} 3D models you can use (Settings → Image → 3D, or your roles).</span>`}</div>`);
+    if (made) h += step("Texture", which === "tex" ? "Uses the pictures of the job that made this model. Each method makes its own file."
+        : turn ? "Each makes its own file. With none ticked, a turnaround uses project." : "Each makes its own file. Tick none to keep the bare shape.",
+      `<div class="opts">${Object.entries(S.tex_methods || {}).map(([k, d]) => optCard("checkbox", "tex", k, P.tex.includes(k), k, d)).join("")}</div>` +
+      (takesNotes(P) ? `<label for="pnotes">Notes for ${esc(texOf(P).filter(k => S.repaint_methods.includes(k)).join(" and "))} (optional)</label>
+        <input type="text" id="pnotes" value="${esc(P.notes)}" placeholder="e.g. weathered leather, bright colours">` : ""));
+    if (made) h += step("Finishing", "", `<div class="pair">` + (which === "tex" ? "" : `<div><label for="pfacesmode">Face count</label>` +
+        selectHtml("pfacesmode", [["default", "Studio default (" + (fin.faces ? (+fin.faces).toLocaleString() + " faces" : "keep every face") + ")"], ["all", "Keep every face"], ["set", "Choose a number…"]], P.facesMode) +
+        (P.facesMode === "set" ? `<label for="pfaces">Faces</label><input type="number" id="pfaces" min="100" step="1" value="${esc(P.faces)}" placeholder="${fin.faces || 20000}">` : "") + `</div>`) +
+      `<div><label for="pheightmode">Size</label>` + selectHtml("pheightmode", which === "tex" ? [["default", "Same as this model"], ["set", "Choose a height…"]]
+        : [["default", fin.height ? `Studio default (${fin.height} m tall)` : "Keep the generator's size"], ...(fin.height ? [["keep", "Keep the generator's size"]] : []), ["set", "Choose a height…"]], P.heightMode) +
+        (P.heightMode === "set" ? `<label for="pheight">Height (metres)</label><input type="number" id="pheight" min="0.01" step="any" value="${esc(P.height)}" placeholder="1.8">` : "") + `</div></div>`);
+    const groups = !TUNE ? "" : stagesOf(P, which).map(([sec, prof, head]) => {
+      const fields = (prof === null ? TUNE[sec] : TUNE[sec]?.[prof]) || [], v = tuneAt(P, sec, prof);
+      return fields.length ? `<div class="tgroup"><h5>${esc(head)}</h5><div class="tfields">${fields.map(f => tuneField(f, sec, prof, v[f.key])).join("")}</div></div>` : "" }).join("");
+    const n = tuneCount(P, which);
+    h += `<details class="pstep adv"${advOpen ? " open" : ""}><summary>Advanced${n ? ` · ${n} tuned` : ""}</summary>
+      <div class="hint">Every setting of the models chosen above. Leave one alone to use the studio's value; changes stay until you reset them.
+        ${n ? `<button class="btn s" type="button" id="treset">Reset all</button>` : ""}</div>${groups || `<div class="hint">${TUNE ? "Pick a model first." : "Loading…"}</div>`}</details>`;
+    const focus = document.activeElement?.closest(".pipebody") && document.activeElement, id = focus?.id, nm = focus?.name, val = focus?.value, top = body.scrollTop;
+    body.innerHTML = h; body.scrollTop = top; sum();
+    const back = id ? document.getElementById(id) : nm ? [...body.querySelectorAll(`[name="${nm}"]`)].find(x => x.value === val) : null;
+    back?.focus({preventScroll: true});
+    body.querySelector(".adv").ontoggle = e => advOpen = e.target.open;
+    const rs = $("#treset"); if (rs) rs.onclick = () => { stagesOf(P, which).forEach(([sec, prof]) => prof === null ? delete P.tune[sec] : P.tune[sec] && delete P.tune[sec][prof]); draw() };
+  }
+  body.oninput = e => {
+    const el = e.target;
+    if (el.id === "pnotes") P.notes = el.value;
+    else if (el.id === "pfaces") P.faces = el.value;
+    else if (el.id === "pheight") P.height = el.value;
+    else if (el.dataset.key) {
+      const {sec, prof, key, type} = el.dataset, at = prof ? ((P.tune[sec] ??= {})[prof] ??= {}) : (P.tune[sec] ??= {});
+      if (el.value.trim() === "" || el.value.trim() === el.dataset.default) delete at[key];
+      else at[key] = type === "bool" ? el.value === "true" : type === "int" || type === "float" ? +el.value : el.value;
+      el.closest(".tf").classList.toggle("set", key in at);
+      const n = tuneCount(P, which); body.querySelector(".adv summary").textContent = "Advanced" + (n ? ` · ${n} tuned` : "");
+    } else return;
+    sum();
+  };
+  body.onchange = e => {
+    const el = e.target, ticked = n => [...body.querySelectorAll(`[name="${n}"]:checked`)].map(c => c.value);
+    if (el.name === "goal") P.goal = el.value;
+    else if (el.name === "shape") {
+      const got = ticked("shape"); if (!got.length) { el.checked = true; return toast("At least one 3D model is needed") }
+      P.shapes[which === "job" ? mode : P.goal === "turnaround" ? "views" : "single"] = got }
+    else if (el.name === "tex") P.tex = ticked("tex");
+    else if (el.id === "pfacesmode") P.facesMode = el.value;
+    else if (el.id === "pheightmode") P.heightMode = el.value;
+    else if (!el.dataset.key) return;
+    draw();
+    if (["pfacesmode", "pheightmode"].includes(el.id) && el.value === "set") $(el.id === "pfacesmode" ? "#pfaces" : "#pheight").focus();
+  };
+  const close = () => { closeModal(); from?.isConnected && from.focus() };
+  // a value out of range would be refused by the server: show which one instead of closing
+  const invalid = () => { const bad = body.querySelector("input:invalid"); if (!bad) return false;
+    if (bad.closest(".adv")) body.querySelector(".adv").open = true;
+    bad.reportValidity(); return true };
+  box.querySelector("[data-close]").onclick = close;
+  box.onkeydown = e => { if (e.key === "Escape") close() };
+  $("#pipedone").onclick = async () => {
+    if (invalid()) return;
+    if (which !== "tex") return close();
+    if (!texOf(P).length) return toast("Pick at least one texture method");
+    try {
+      const j = await api("api/texture", {path: mesh, texture: texOf(P), tex_prompt: notesOf(P), height: P.heightMode === "set" && P.height ? P.height : null, tune: tuneOf(P, "tex")});
+      close(); toast(`Queued texture: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+  };
+  draw(); (body.querySelector("input:checked") || box.querySelector("[data-close]")).focus({preventScroll: true});
+  try { TUNE = await api("api/tuning") } catch (e) { toast(e.message) }
+  if (box.isConnected) draw();
+}
+$("#count").oninput = pipeSum; $("#models").onchange = pipeSum; $("#matmodels").onchange = pipeSum;
 $("#matgo").onclick = async () => {
   const [w, h] = $("#matsize").value.split("x").map(Number);
   const models = $$("#matmodels input:checked").map(c => c.value);
   if (!models.length) return toast("Pick at least one model");
   try {
     const j = await api("api/material", {prompt: $("#matprompt").value, name: $("#matname").value, models,
-      seed: +$("#matseed").value, width: w, height: h, normal_strength: +$("#matstrength").value || null, front: $("#matfront").checked});
+      seed: +$("#matseed").value, width: w, height: h, tune: tuneOf(PIPE.mat, "mat"), front: $("#matfront").checked});
     toast(`Queued material: ${j.name}`); refresh();
   } catch (e) { toast(e.message) }
 };
 $("#t2igo").onclick = async () => {
+  const P = PIPE.t2i, made = P.goal !== "images";
   const [w, h] = $("#size").value.split("x").map(Number);
   const models = $$("#models input:checked").map(c => c.value);
   if (!models.length) return toast("Pick at least one model");
   try {
     const j = await api("api/t2i", {prompt: $("#prompt").value, name: $("#name").value, models,
       count: +$("#count").value || 1, seed: +$("#seed").value, width: w, height: h, front: $("#t2ifront").checked,
-      turnaround: $("#turnaround").checked,
-      then3d: $("#then3d").checked, texture: ($("#then3d").checked || $("#turnaround").checked) ? picks("pipe") : [],
-      shape: $("#then3d").checked ? shapePicks("pipe") : [],
-      steps3d: +$("#pipesteps").value || null, tex_prompt: $("#pipenotes").value,
-      faces3d: $("#pipefaces").value, height3d: $("#pipeheight").value});
+      turnaround: P.goal === "turnaround", then3d: P.goal === "model", texture: made ? texOf(P) : [],
+      shape: made ? shapesOf(P, P.goal === "turnaround" ? "views" : "single") : [], tex_prompt: made ? notesOf(P) : "",
+      faces3d: made ? facesOf(P) : "", height3d: made ? heightOf(P) : "", tune: tuneOf(P, "t2i")});
     endAdjust(false);
-    toast(`Queued: ${j.name}` + ($("#turnaround").checked ? " (turnaround → 3D)" : $("#then3d").checked ? " → 3D" + (picks("pipe").length ? " → texture" : "") : "")); refresh();
+    toast(`Queued: ${j.name}` + (P.goal === "turnaround" ? " (turnaround → 3D)" : made ? " → 3D" + (texOf(P).length ? " → texture" : "") : "")); refresh();
   } catch (e) { toast(e.message) }
 };
 
@@ -918,6 +1084,7 @@ $$(".drop").forEach(el => {
 });
 $("#picker").onchange = e => { accept(e.target.files, pickSlot); e.target.value = "" };
 $("#i3dgo").onclick = async () => {
+  const P = PIPE.job;
   const fd = new FormData();
   if (mode === "single") {
     if (!picked.single) return toast("Drop an image first");
@@ -928,11 +1095,11 @@ $("#i3dgo").onclick = async () => {
     vs.forEach(v => fd.append("files", picked[v]));
     fd.append("views", vs.join(","));
   }
-  fd.append("name", $("#name3d").value); fd.append("steps", $("#steps3d").value); fd.append("seed", $("#seed3d").value);
-  fd.append("faces", $("#faces3d").value); fd.append("height", $("#height3d").value);
+  fd.append("name", $("#name3d").value); fd.append("seed", $("#seed3d").value);
+  fd.append("faces", facesOf(P)); fd.append("height", heightOf(P));
   fd.append("front", $("#i3dfront").checked ? "1" : "");
-  fd.append("texture", picks("job").join(",")); fd.append("tex_prompt", $("#texprompt3d").value);
-  fd.append("shape", shapePicks("job").join(","));
+  fd.append("texture", texOf(P).join(",")); fd.append("tex_prompt", notesOf(P));
+  fd.append("shape", shapesOf(P, mode).join(",")); fd.append("tune", JSON.stringify(tuneOf(P, "job")));
   try {
     const j = await api("api/3d", fd, true); toast(`Queued 3D: ${j.name}`);
     Object.keys(picked).forEach(k => setSlot(k, null)); $("#name3d").value = ""; refresh();

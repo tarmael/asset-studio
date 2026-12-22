@@ -16,25 +16,46 @@ header h1{font-size:17px;margin:0;letter-spacing:.3px}
 .btn.s{background:var(--panel2);color:var(--text);font-weight:500;padding:5px 9px;font-size:12px;border:1px solid var(--line)}
 .btn.s:hover{border-color:var(--acc)}
 .btn.bad{color:var(--bad)}
-main{padding:14px;max-width:1200px;margin:0 auto}
-.tabs{display:flex;gap:4px;margin-bottom:12px;background:var(--panel2);padding:3px;border-radius:8px;flex-wrap:wrap}
-.tabs button{flex:1;background:none;border:0;color:var(--dim);padding:7px 12px;border-radius:6px;cursor:pointer;font:inherit;white-space:nowrap}
-.tabs button.on{background:var(--bg);color:var(--text)}
+.btn:disabled{opacity:.5;cursor:default}
+input[type=radio]{accent-color:var(--acc);margin:0}
+main{padding:18px;max-width:1080px;margin:0 auto;display:grid;grid-template-columns:210px minmax(0,1fr);gap:22px;align-items:start}
+#nav{position:sticky;top:76px;display:grid;gap:18px}
+.ng h2{margin:0;font-size:14px}
+.ng p{margin:0 0 6px;color:var(--dim);font-size:12px}
+.ng button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:7px;color:var(--dim);padding:7px 10px;font:inherit;cursor:pointer}
+.ng button:hover{color:var(--text)}
+.ng button.on{background:var(--panel2);color:var(--text);font-weight:600}
+#navsel{display:none;font-size:16px;padding:10px}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr);padding:12px;gap:12px}#nav{display:none}#navsel{display:block}header .dim{display:none}}
 section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:14px}
-section h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 10px;display:flex;align-items:center;gap:8px}
-.help{color:var(--dim);font-size:12px;margin:0 0 12px;white-space:pre-wrap}
+section h2{font-size:17px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.help{color:var(--dim);font-size:13px;margin:0 0 12px;white-space:pre-line}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
 .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 .card h3{margin:0 0 6px;font-size:14px;display:flex;align-items:center;gap:6px}
 .card h3 .sp{flex:1}
-.f{display:grid;grid-template-columns:120px 1fr;gap:6px;align-items:start;margin:5px 0}
-.f>span{color:var(--dim);font-size:12px;padding-top:7px;overflow-wrap:anywhere}
+.f{display:grid;grid-template-columns:minmax(110px,210px) minmax(0,1fr);gap:4px 14px;align-items:start;margin:10px 0}
+@media(max-width:560px){.f{grid-template-columns:minmax(0,1fr)}.f>span{padding-top:0!important}}
+.mine .f>span{color:var(--acc)}.mine input,.mine select{border-color:var(--acc)}
+.stage{margin:18px 0 4px;font-size:14px}
+.ticks{display:flex;flex-wrap:wrap;gap:4px 16px;padding-top:6px}
+.ticks label{display:flex;gap:6px;align-items:center}.ticks input{margin:0!important}
+.prof{border-top:1px solid var(--line)}
+.prof>summary{display:grid;grid-template-columns:minmax(110px,210px) minmax(0,1fr);gap:4px 14px;padding:11px 0;margin:0;list-style:none}
+.prof>summary::-webkit-details-marker{display:none}
+.prof>summary b{color:var(--text);font-size:14px}.prof>summary b::before{content:"›";display:inline-block;width:14px;color:var(--dim)}
+.prof[open]>summary b::before{transform:rotate(90deg)}
+.prof>summary:hover b{color:var(--acc)}
+.prof .in{padding:0 0 14px 14px}
+.files{margin:12px 0}
+textarea.plain{font:inherit;font-size:13px}
+.f>span{color:var(--text);font-size:13px;padding-top:6px;overflow-wrap:anywhere}
 input[type=text],input[type=number],select,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px}
 textarea{font:12px/1.4 ui-monospace,monospace;resize:vertical;min-height:34px}
 textarea.raw{min-height:70vh}
 input[type=checkbox]{accent-color:var(--acc);margin-top:8px}
 .bad-in{border-color:var(--bad)!important}
-.note{font-size:11px;color:var(--dim);grid-column:2}
+.note{font-size:12px;color:var(--dim);margin-top:3px}
 #msg{font-size:13px}
 #msg.ok{color:var(--ok)} #msg.err{color:var(--bad)}
 .dirty{color:var(--acc)}
@@ -52,9 +73,9 @@ input[type=password]{width:100%;background:var(--bg);color:var(--text);border:1p
 </head>
 <body>
 <header>
-  <h1>Asset Studio</h1><span class="dim">Settings · <code id="path">config.json</code></span>
+  <h1>Asset Studio</h1><span class="dim">Settings</span>
   <span class="sp"></span>
-  <span id="msg"></span>
+  <span id="msg" role="status"></span>
   <span class="dim" id="who"></span>
   <button class="btn s" id="reload" title="Throw away unsaved edits and load config.json again">Reload</button>
   <button class="btn" id="save">Save</button>
@@ -62,110 +83,186 @@ input[type=password]{width:100%;background:var(--bg);color:var(--text);border:1p
   <a class="btn s" href="/">← Studio</a>
 </header>
 <main>
-  <div class="tabs" id="tabs"></div>
+  <nav id="nav" aria-label="Settings"></nav>
+  <select id="navsel" aria-label="Settings page"></select>
   <div id="body"></div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const TITLES = {t2i: "Text → image", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", turnaround: "Turnaround", audio: "Audio", gpu: "GPU", system: "System"};
-// fields with a fixed set of values get a dropdown; notes explain the tuning ones
-const CHOICES = {
-  "m2t.method": ["project", "hunyuan-paint", "repaint"],
-  "m2t.offload": ["model", "sequential", "none"],
-  "i2m.input": ["single", "views"],
-  "i2m.code": ["hy3dshape", "hy3dgen", "triposg"],
-  "gpu.paint20_offload": ["model", "sequential", "none"],
-  "gpu.paint21_text_encoder": ["cpu", "gpu"],
-  "gpu.paint21_image_encoder": ["cpu", "gpu"],
-};
-const NOTES = {
-  "m2t.offload": "model: parts swap between RAM and GPU (default). sequential: layer by layer, least VRAM, slowest. none: all on the GPU, fastest, most VRAM.",
-  "m2t.steps": "Paint only: diffusion steps for the full model (Tencent's default 30; fewer is faster, rougher). Turbo always runs 10 and ignores this.",
-  "m2t.min_free_gb": "Refuse to start unless this much system RAM is free, instead of being killed mid-load. 0 = don't check. See System → free_ram_extra_gb if your system keeps RAM in a cache it frees on demand.",
-  "system.free_ram_extra_gb": "GiB your system frees on demand that Linux doesn't report as available (some filesystem caches). Added to free RAM before the min_free_gb check. 0 = believe the kernel.",
-};
-let GPU_ACTIVE = null;
-let cfg = null, tab = null, dirty = false, ME = null;
-const ACCOUNT_TABS = {_me: "My account", _users: "Users", _access: "Access"};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// Pipeline = what gets made and how it looks. Hardware = how the work fits this computer. Nothing is in both.
+const GROUPS = [
+  ["Pipeline", "What gets made, and how it looks", {t2i: "Text → image", turnaround: "Turnaround", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", audio: "Audio"}],
+  ["Hardware", "How the work fits this computer", {gpu: "Graphics card", system: "Memory limits"}],
+  ["Accounts", "Who can use the studio", {_me: "My account", _users: "Users", _access: "Auto-login"}],
+  ["Studio", "The program itself", {_update: "Updates"}],
+  ["Expert", "", {_raw: "Raw config.json"}]];
+const TITLES = Object.assign({}, ...GROUPS.map(g => g[2]));
+const INTRO = {
+  t2i: "The models that draw pictures from a prompt.",
+  turnaround: "Draws the front, side and back of one character from one prompt, then builds a 3D model from the three.",
+  i2m: "The models that turn a picture, or a view set, into a 3D shape.",
+  m2t: "The methods that colour a 3D shape.",
+  finish: "Applied to every 3D model at the end: fewer faces, a normal map, real-world size.",
+  material: "Seamless tiling textures with height, normal, roughness and occlusion maps.",
+  audio: "The models for music, sound effects and narration."};
+const RAW_CHOICES = {"m2t.method": ["project", "hunyuan-paint", "repaint"], "i2m.input": ["single", "views"], "i2m.code": ["hy3dshape", "hy3dgen", "triposg"]};
+const RAW_LABELS = {files: "Model files", args: "Extra command-line options", edit_files: "Extra files for repainting", model: "Model folder", load_args: "Loading options",
+  code: "Engine code", input: "Takes", rotate: "Rotate result", method: "Method", paint_model: "Paint model", t2i: "Repaints with", prompt: "Always add to the prompt",
+  mode: "Makes", engine: "Engine", python: "Python", voices: "Voices", seconds: "Length (seconds)", voice: "Voice", device: "Runs on"};
+let cfg = null, tab = null, dirty = false, ME = null, D = null;      // D: the whole answer of GET /api/config
 
 function setMsg(t, cls = "") { $("#msg").textContent = t; $("#msg").className = cls; }
 function markDirty() { dirty = true; setMsg("Unsaved changes", "dirty"); }
+const isAccount = t => ["_me", "_users", "_access", "_update"].includes(t);     // pages that save by themselves
+// a section with the built-in values filled in where config.json leaves them out
+const sect = s => ({...(D?.defaults?.[s] || {}), ...(cfg[s] || {})});
+const inDefaults = sec => (D.in_defaults || []).includes(sec);
 
-async function load() {
+async function load(keepMsg) {
   ME = await (await fetch("/api/me")).json();
   $("#who").textContent = `${ME.name} (${ME.how})`;
-  let secs = [];
   if (ME.can.system) {
-    const r = await fetch("/api/config"); const d = await r.json();
-    cfg = d.config; $("#path").textContent = d.path; GPU_ACTIVE = d.gpu_active || null;
-    secs = Object.keys(cfg).filter(k => !k.startsWith("_") && typeof cfg[k] === "object" && cfg[k] && !Array.isArray(cfg[k]));
-  } else { cfg = {}; $("#path").textContent = "your account"; }
-  dirty = false; setMsg("");
-  const acct = ["_me", ...(ME.can.users ? ["_users", "_access"] : [])];
-  const params = new URLSearchParams(location.search).get("tab");
-  if (params && !tab) tab = params;
-  if (!tab || !(tab in cfg) && tab !== "_raw" && !acct.includes(tab)) tab = secs.includes("m2t") ? "m2t" : secs[0] || "_me";
-  if (tab === "_raw" && !ME.can.system) tab = "_me";
-  $("#tabs").innerHTML = secs.map(s => `<button data-t="${s}">${esc(TITLES[s] || s)}</button>`).join("") +
-    (ME.can.system ? `<button data-t="_raw">Raw JSON</button>` : "") + acct.map(t => `<button data-t="${t}">${ACCOUNT_TABS[t]}</button>`).join("");
+    D = await (await fetch("/api/config")).json(); cfg = D.config; 
+  } else { cfg = {}; D = null; }
+  dirty = false; if (!keepMsg) setMsg("");
+  const shown = t => t === "_me" ? true : isAccount(t) && t !== "_update" ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
+  tab ||= new URLSearchParams(location.search).get("tab");
+  const all = GROUPS.map(([g, sub, items]) => [g, sub, Object.entries(items).filter(([t]) => shown(t))]).filter(g => g[2].length);
+  if (!all.some(g => g[2].some(([t]) => t === tab))) tab = all[0][2][0][0];
+  $("#nav").innerHTML = all.map(([g, sub, items]) => `<div class="ng"><h2>${g}</h2>${sub ? `<p>${sub}</p>` : ""}${items.map(([t, n]) =>
+    `<button data-t="${t}">${esc(n)}</button>`).join("")}</div>`).join("");
+  $("#navsel").innerHTML = all.map(([g, , items]) => `<optgroup label="${g}">${items.map(([t, n]) => `<option value="${t}">${esc(n)}</option>`).join("")}</optgroup>`).join("");
   render();
 }
 
-function field(sec, obj, key, path) {
-  const v = obj[key], id = path.join("|"), ck = `${sec}.${key}`, note = NOTES[ck] ? `<div class="note">${esc(NOTES[ck])}</div>` : "";
+// ---------------------------------------------------------------- fields
+// every control carries its place in config.json (data-p) and type (data-k); "blank" ones are removed when emptied,
+// which puts the default back
+const at = (path, kind, blank) => `data-p="${esc(JSON.stringify(path))}" data-k="${kind}"${blank ? " data-blank" : ""}`;
+const row = (label, input, help, extra = "") => `<div class="f"><span>${esc(label)}</span><div>${input}${help ? `<div class="note">${esc(help)}</div>` : ""}</div>${extra}</div>`;
+const options = (list, cur) => list.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o];
+  return `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(t)}</option>` }).join("");
+const num = (label, path, v, help, ph = "") => row(label, `<input type="number" step="any" min="0" aria-label="${esc(label)}" ${at(path, "num", true)} value="${esc(v)}" placeholder="${esc(ph)}">`, help);
+const ticks = (label, path, all, on, help) => row(label, `<div class="ticks">${all.map(k => `<label><input type="checkbox" value="${esc(k)}" ${at(path, "list")}${on.includes(k) ? " checked" : ""}> ${esc(k)}</label>`).join("") || "none"}</div>`, help);
+// a tunable field (tuning.py). v: its value in config.json, undefined = the default
+function tuned(f, path, v, dflt = f.default) {
+  const set = v !== undefined && v !== null && v !== "";
+  const say = x => f.type === "bool" ? (x ? "on" : "off") : x === null || x === undefined || x === "" ? (f.key === "seed" ? "random" : "model's own") : x;
+  const name = `aria-label="${esc(f.label)}"`;
   let inp;
-  if (CHOICES[ck]) {
-    const opts = CHOICES[ck].includes(v) || v === undefined ? CHOICES[ck] : [v, ...CHOICES[ck]];
-    inp = `<select data-p="${esc(id)}" data-k="str">${opts.map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-  } else if (typeof v === "boolean") inp = `<input type="checkbox" data-p="${esc(id)}" data-k="bool"${v ? " checked" : ""}>`;
-  else if (typeof v === "number") inp = `<input type="number" step="any" data-p="${esc(id)}" data-k="num" value="${v}">`;
-  else if (typeof v === "string" && v.length < 90 && !v.includes("\n")) inp = `<input type="text" data-p="${esc(id)}" data-k="str" value="${esc(v)}">`;
-  else if (typeof v === "string") inp = `<textarea data-p="${esc(id)}" data-k="str" rows="3" style="font:inherit;font-size:13px">${esc(v)}</textarea>`;
-  else inp = `<textarea data-p="${esc(id)}" data-k="json" rows="${Math.min(8, JSON.stringify(v, null, 1).split("\n").length)}">${esc(JSON.stringify(v, null, 1))}</textarea>`;
-  return `<label class="f"><span>${esc(key)}</span>${inp}${note}</label>`;
+  if (f.type === "bool" || f.type === "choice") {
+    const list = f.type === "bool" ? [[true, "on"], [false, "off"]] : f.choices.map(c => [c, c]);
+    if (set && !list.some(([c]) => String(c) === String(v))) list.unshift([v, v]);
+    const kind = f.type === "bool" ? "bool" : typeof f.choices[0] === "number" ? "num" : "str";
+    inp = `<select ${name} ${at(path, kind, true)}><option value="">Default (${esc(say(dflt))})</option>${options(list, set ? v : "\0")}</select>`;
+  } else if (f.type === "text") inp = `<textarea ${name} rows="${String(v || dflt || "").length > 60 ? 4 : 1}" ${at(path, "str", true)} placeholder="${esc(dflt || "none")}">${esc(v)}</textarea>`;
+  else inp = `<input type="number" ${name} step="${f.type === "int" ? 1 : "any"}" min="${f.min}" max="${f.max}" ${at(path, "num", true)} value="${esc(v)}" placeholder="${esc(say(dflt))}">`;
+  return row(f.label, inp, f.help);
 }
+// anything config.json holds that has no field of its own: shown by its type
+function raw(sec, key, v, path) {
+  const label = RAW_LABELS[key] || key, name = `aria-label="${esc(label)}"`, ch = key === "t2i" ? Object.keys(cfg.t2i.profiles) : RAW_CHOICES[`${sec}.${key}`];
+  if (ch) return row(label, `<select ${name} ${at(path, "str")}>${options(ch.includes(v) ? ch : [v, ...ch], v)}</select>`);
+  if (typeof v === "boolean") return row(label, `<select ${name} ${at(path, "bool")}>${options([[true, "on"], [false, "off"]], v)}</select>`);
+  if (typeof v === "number") return row(label, `<input type="number" step="any" ${name} ${at(path, "num")} value="${v}">`);
+  if (typeof v === "string") return row(label, `<input type="text" ${name} ${at(path, "str")} value="${esc(v)}">`);
+  const j = JSON.stringify(v, null, 1);
+  return row(label, `<textarea ${name} ${at(path, "json")} rows="${Math.min(8, j.split("\n").length)}">${esc(j)}</textarea>`, key === "args" ? "One option or value per line, in JSON. --backend te=cpu keeps the text encoder off the graphics card; with 16 GB or more, removing those two makes prompts faster." : "");
+}
+const sectionHead = (t, extra = "") => `<h2>${esc(t)}<span class="sp"></span>${extra}</h2>`;
+const singleFields = (sec, s) => (D.fields[sec] || []).map(f => tuned(f, [sec, f.key], (cfg[sec] || {})[f.key], s[f.key])).join("");
 
+// ---------------------------------------------------------------- pages
+function profileCard(sec, name, p) {
+  const base = [sec, "profiles", name], own = inDefaults(sec) ? [...base, "defaults"] : base, vals = inDefaults(sec) ? p.defaults || {} : p;
+  const fields = D.fields[sec][name] || [], main = fields.filter(f => !f.hw), hw = fields.filter(f => f.hw), known = new Set(["description", "defaults", ...(inDefaults(sec) ? [] : fields.map(f => f.key))]);
+  const rest = Object.keys(p).filter(k => !known.has(k) && !k.startsWith("_"));
+  const restD = inDefaults(sec) ? Object.keys(vals).filter(k => !fields.some(f => f.key === k)) : [];
+  return `<details class="prof" data-prof="${esc(name)}"${openProfs.has(sec + name) ? " open" : ""}><summary><b>${esc(name)}</b><span>${esc(p.description)}</span></summary>
+    <div class="in">
+    ${row("Description", `<textarea rows="2" class="plain" aria-label="Description" ${at([...base, "description"], "str")}>${esc(p.description)}</textarea>`)}
+    ${restD.map(k => raw(sec, k, vals[k], [...own, k])).join("")}
+    ${main.length ? main.map(f => tuned(f, [...own, f.key], vals[f.key])).join("") : `<p class="help">Save to see this model's settings.</p>`}
+    ${hw.length ? `<p class="help">How much memory it uses is set under Hardware. <button class="btn s" data-go="system">Memory limits</button></p>` : ""}
+    <details class="files"><summary>Files and engine</summary>${rest.map(k => raw(sec, k, p[k], [...base, k])).join("")}
+      <button class="btn s" data-addkey="${esc(name)}">+ Field</button></details>
+    <div class="row"><button class="btn s" data-dup="${esc(name)}">Duplicate</button><button class="btn s bad" data-del="${esc(name)}">Delete</button></div></div></details>`;
+}
+const openProfs = new Set();
+function pipelinePage() {
+  const s = sect(tab), profs = s.profiles, names = sec => Object.keys(cfg[sec]?.profiles || {});
+  let top = "";
+  if (tab === "t2i") {
+    top = ticks("Ticked for a new job", ["t2i", "default_models"], names("t2i"), s.default_models || [], "");
+    const d = s.defaults || {}, L = {width: "Width (px)", height: "Height (px)", seed: "Seed", count: "Images per model", negative: "Negative prompt"};
+    top += Object.keys({width: 1024, height: 1024, ...d}).map(k => k === "negative" ? row(L[k], `<input type="text" aria-label="${L[k]}" ${at(["t2i", "defaults", k], "str")} value="${esc(d[k])}">`, "Does nothing on models whose prompt strength is 1.")
+      : row(L[k] || k, `<input type="number" step="any" aria-label="${esc(L[k] || k)}" ${at(["t2i", "defaults", k], "num")} value="${esc(d[k])}">`, k === "width" ? "Used by prompt files and agents that don't give a size." : k === "seed" ? "-1 = random." : "")).join("");
+  } else if (tab === "i2m") {
+    const of = kind => names("i2m").filter(k => (cfg.i2m.profiles[k].input || "single") === kind);
+    top = ticks("Ticked for one picture", ["i2m", "default_single"], of("single"), s.default_single || []) + ticks("Ticked for a view set", ["i2m", "default_views"], of("views"), s.default_views || []);
+  } else if (tab === "turnaround") top = ticks("Texture with, if none is ticked", ["turnaround", "texture"], names("m2t"), s.texture || []) + singleFields("turnaround", s);
+  else if (tab === "finish") top = num("Faces", ["finish", "faces"], (cfg.finish || {}).faces, "Shapes are reduced to this many before texturing. 0 = keep every face.", D.defaults.finish.faces) +
+    num("Height (metres)", ["finish", "height"], (cfg.finish || {}).height, "Scale every model to this. Blank = keep the generator's size.", "generator's size") + singleFields("finish", s);
+  else if (tab === "material") top = row("Ticked for a new job", `<select aria-label="Image model" ${at(["material", "model"], "str")}>${options(names("t2i"), s.model)}</select>`) +
+    num("Width (px)", ["material", "width"], (cfg.material || {}).width, "", D.defaults.material.width) + num("Height (px)", ["material", "height"], (cfg.material || {}).height, "", D.defaults.material.height) + singleFields("material", s);
+  return `<section>${sectionHead(TITLES[tab])}<p class="help">${esc(INTRO[tab])} These are the studio's defaults: any one job can change them under Advanced on the studio page.</p>${top}</section>` +
+    (profs ? `<section>${sectionHead(tab === "m2t" ? "Methods" : "Models", `<button class="btn s" data-add>+ New</button>`)}${Object.entries(profs).map(([n, p]) => profileCard(tab, n, p)).join("")}</section>` : "");
+}
+function gpuPage() {
+  const g = cfg.gpu, act = D.gpu_active, profs = g.profiles || {}, over = g.overrides || {}, base = g.profile && profs[g.profile] ? g.profile : act.profile, stages = {};
+  D.gpu_fields.forEach(f => (stages[f.stage] ??= []).push(f));
+  const line = f => { const mine = over[f.key] !== undefined;
+    return `<div class="${mine ? "mine" : ""}">${tuned(f, ["gpu", "overrides", f.key], over[f.key], (profs[base] || {})[f.key])}</div>` };
+  const sized = Object.entries(cfg.m2t.profiles).filter(([, p]) => p.size).map(([n, p]) => `${n} (${p.size} px)`);
+  return `<section>${sectionHead("Graphics card")}<p class="help">How the models are fitted onto your card. Changing these affects speed and memory, not which steps run.</p>
+      ${row("Card profile", `<select aria-label="Card profile" ${at(["gpu", "profile"], "str")} data-redraw>${options([["auto", `Automatic (now: ${act.profile})`], ...Object.entries(profs).map(([n, p]) => [n, `${n}${p.verified ? " (tested)" : " (estimate)"}`])], g.profile || "auto")}</select>`, (profs[base] || {}).description)}
+      <p class="help">Running now: <b>${esc(act.profile)}</b> (${esc(act.how)}). Saved changes apply from the next job.</p></section>
+    <section>${sectionHead("Settings", Object.keys(over).length ? `<button class="btn s" data-clearover>Reset all to ${esc(base)}</button>` : "")}
+      <p class="help">Each starts from the ${esc(base)} profile. Fill one in to use your own value instead; clear it to go back.</p>
+      ${Object.entries(stages).map(([st, fs]) => `<h3 class="stage">${esc(st)}</h3>${fs.map(line).join("")}`).join("")}
+      ${sized.length ? `<p class="help">These texture methods set their own texture size: ${esc(sized.join(", "))}. <button class="btn s" data-go="m2t">Texture</button></p>` : ""}</section>
+    <section>${sectionHead("Card profiles", `<button class="btn s" data-add>+ New</button>`)}<p class="help">The starting points themselves. You rarely need to edit these: use the settings above.</p>
+      ${Object.entries(profs).map(([n, p]) => `<details class="prof" data-prof="${esc(n)}"${openProfs.has("gpu" + n) ? " open" : ""}><summary><b>${esc(n)}</b><span>${esc(p.description)}</span></summary><div class="in">
+        ${row("Description", `<textarea rows="2" class="plain" aria-label="Description" ${at(["gpu", "profiles", n, "description"], "str")}>${esc(p.description)}</textarea>`)}
+        ${num("For cards with (GB)", ["gpu", "profiles", n, "vram_gb"], p.vram_gb, "Automatic picks the largest that fits.")}
+        ${row("Tested", `<select aria-label="Tested" ${at(["gpu", "profiles", n, "verified"], "bool")}>${options([[true, "yes"], [false, "no, an estimate"]], !!p.verified)}</select>`)}
+        ${D.gpu_fields.map(f => tuned(f, ["gpu", "profiles", n, f.key], p[f.key])).join("")}
+        <div class="row"><button class="btn s" data-dup="${esc(n)}">Duplicate</button><button class="btn s bad" data-del="${esc(n)}">Delete</button></div></div></details>`).join("")}</section>`;
+}
+function memoryPage() {
+  const list = Object.entries(cfg.m2t.profiles).map(([n, p]) => [n, p, (D.fields.m2t[n] || []).filter(f => f.hw)]).filter(x => x[2].length);
+  return `<section>${sectionHead("System RAM")}${num("RAM freed on demand (GB)", ["system", "free_ram_extra_gb"], (cfg.system || {}).free_ram_extra_gb,
+      "Some systems (ZFS, for one) keep a large file cache that Linux doesn't count as free. Enter how much it gives back, so models aren't refused for lack of RAM. 0 = believe Linux.", 0)}</section>
+    <section>${sectionHead("Limits per model")}<p class="help">Exceptions for the models that need the most memory. Leave the first two alone to follow Graphics card.</p>
+      ${list.map(([n, p, fs]) => `<h3 class="stage">${esc(n)}</h3>${fs.map(f => tuned(f, ["m2t", "profiles", n, f.key], p[f.key])).join("")}`).join("") || `<p class="help">No Paint models set up.</p>`}</section>`;
+}
 function render() {
-  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
-  const acct = tab in ACCOUNT_TABS;
-  $("#save").style.display = $("#reload").style.display = acct ? "none" : "";
-  if (acct) return ({_me: renderMe, _users: renderUsers, _access: renderAccess})[tab]();
+  document.querySelectorAll("#nav button").forEach(b => { b.classList.toggle("on", b.dataset.t === tab); b.toggleAttribute("aria-current", b.dataset.t === tab) });
+  $("#navsel").value = tab;
+  $("#save").style.display = $("#reload").style.display = isAccount(tab) ? "none" : "";
+  if (isAccount(tab)) return ({_me: renderMe, _users: renderUsers, _access: renderAccess, _update: renderUpdate})[tab]();
   if (tab === "_raw") {
-    $("#body").innerHTML = `<section><h2>config.json</h2><p class="help">The whole file. Edits here replace everything when you save.</p>
-      <textarea class="raw" id="raw">${esc(JSON.stringify(cfg, null, 2))}</textarea></section>`;
+    $("#body").innerHTML = `<section>${sectionHead("config.json")}<p class="help"><code>${esc(D.path)}</code>\nThe whole file. Edits here replace everything when you save.</p>
+      <textarea class="raw" id="raw" aria-label="config.json">${esc(JSON.stringify(cfg, null, 2))}</textarea></section>`;
     $("#raw").oninput = markDirty;
     return;
   }
-  const s = cfg[tab], top = Object.keys(s).filter(k => !k.startsWith("_") && k !== "profiles");
-  let h = `<section><h2>${esc(TITLES[tab] || tab)}</h2>${s._help ? `<p class="help">${esc(s._help)}</p>` : ""}`;
-  if (tab === "gpu" && GPU_ACTIVE) h += `<p class="help"><b>In use now:</b> ${esc(GPU_ACTIVE.profile)} (${esc(GPU_ACTIVE.how)}) &mdash; ${esc(Object.entries(GPU_ACTIVE.settings).map(([k, v]) => `${k} ${v}`).join(", "))}. Saved changes apply from the next job.</p>`;
-  h += top.length ? top.map(k => field(tab, s, k, [tab, k])).join("") : "";
-  h += `</section>`;
-  if (s.profiles) {
-    h += `<section><h2>Profiles<span class="sp"></span><button class="btn s" data-add>+ New profile</button></h2><div class="cards">`;
-    for (const [name, p] of Object.entries(s.profiles)) {
-      h += `<div class="card"><h3>${esc(name)}<span class="sp"></span>
-        <button class="btn s" data-dup="${esc(name)}" title="Copy this profile under a new name">Duplicate</button>
-        <button class="btn s bad" data-del="${esc(name)}">Delete</button></h3>
-        ${Object.keys(p).map(k => field(tab, p, k, [tab, "profiles", name, k])).join("")}
-        <button class="btn s" data-addkey="${esc(name)}" style="margin-top:6px">+ Field</button></div>`;
-    }
-    h += `</div></section>`;
-  }
-  $("#body").innerHTML = h;
+  $("#body").innerHTML = tab === "gpu" ? gpuPage() : tab === "system" ? memoryPage() : pipelinePage();
 }
 
-function setAt(path, val) {
-  let o = cfg; for (const k of path.slice(0, -1)) o = o[k];
-  o[path[path.length - 1]] = val;
+function setAt(path, val) {                       // undefined removes it; missing sections are made on the way
+  let o = cfg; for (const k of path.slice(0, -1)) o = o[k] ??= {};
+  if (val === undefined) delete o[path.at(-1)]; else o[path.at(-1)] = val;
 }
-
-$("#tabs").onclick = e => {
-  const t = e.target.dataset.t; if (!t) return;
-  if (tab === "_raw" && !syncRaw()) return;
-  tab = t; render();
-};
+function go(t) {
+  if (t === tab) return;
+  if (tab === "_raw" && !syncRaw()) { $("#navsel").value = tab; return }
+  if (document.querySelector("#body .bad-in")) { $("#navsel").value = tab; return setMsg("Fix the fields marked red first", "err") }
+  tab = t; history.replaceState(null, "", "?tab=" + t); render(); window.scrollTo(0, 0);
+}
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.t) };
+$("#navsel").onchange = e => go(e.target.value);
 function syncRaw() {
   const r = $("#raw"); if (!r) return true;
   try { cfg = JSON.parse(r.value); return true; }
@@ -173,28 +270,42 @@ function syncRaw() {
 }
 
 $("#body").addEventListener("input", e => {
-  const el = e.target, p = el.dataset.p; if (!p || tab in ACCOUNT_TABS) return;
-  const path = p.split("|"), k = el.dataset.k;
-  if (k === "bool") setAt(path, el.checked);
-  else if (k === "num") { if (el.value === "" || isNaN(+el.value)) { el.classList.add("bad-in"); return; } setAt(path, +el.value); }
-  else if (k === "json") { try { setAt(path, JSON.parse(el.value)); } catch { el.classList.add("bad-in"); return; } }
+  const el = e.target; if (!el.dataset.p || isAccount(tab)) return;
+  const path = JSON.parse(el.dataset.p), k = el.dataset.k, empty = el.value.trim() === "" && !el.validity.badInput;
+  el.classList.remove("bad-in");
+  if (k === "list") setAt(path, [...el.closest(".ticks").querySelectorAll("input:checked")].map(c => c.value));
+  else if (empty && "blank" in el.dataset) setAt(path, undefined);
+  else if (k === "bool") setAt(path, el.value === "true");
+  else if (k === "num") { if (empty || isNaN(+el.value) || !el.validity.valid) { el.classList.add("bad-in"); return markDirty() } setAt(path, +el.value) }
+  else if (k === "json") { try { setAt(path, JSON.parse(el.value)) } catch { el.classList.add("bad-in"); return markDirty() } }
   else setAt(path, el.value);
-  el.classList.remove("bad-in"); markDirty();
+  if (path[0] === "gpu" && path[1] === "overrides") el.closest(".f").parentElement.classList.toggle("mine", path[2] in cfg.gpu.overrides);
+  markDirty();
 });
-$("#body").addEventListener("change", e => { if (e.target.type === "checkbox" || e.target.tagName === "SELECT") e.target.dispatchEvent(new Event("input", {bubbles: true})); });
+$("#body").addEventListener("change", e => { if ("redraw" in e.target.dataset) render() });
+$("#body").addEventListener("toggle", e => { const n = e.target.dataset?.prof; if (n !== undefined) openProfs[e.target.open ? "add" : "delete"](tab + n) }, true);
 
 $("#body").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b || tab in ACCOUNT_TABS) return;
-  const pr = cfg[tab].profiles;
-  if (b.dataset.del !== undefined) {
-    if (!confirm(`Delete profile "${b.dataset.del}"? (Not saved until you press Save.)`)) return;
+  const b = e.target.closest("button"); if (!b || isAccount(tab) || tab === "_raw") return;
+  if (b.dataset.go) return go(b.dataset.go);
+  if (document.querySelector("#body .bad-in")) return setMsg("Fix the fields marked red first", "err");
+  const pr = cfg[tab]?.profiles;
+  if (b.dataset.clearover !== undefined) cfg.gpu.overrides = {};
+  else if (b.dataset.del !== undefined) {
+    if (!confirm(`Delete "${b.dataset.del}"? (Not saved until you press Save.)`)) return;
     delete pr[b.dataset.del];
   } else if (b.dataset.dup !== undefined || b.dataset.add !== undefined) {
-    const name = prompt("New profile name:"); if (!name) return;
-    if (pr[name]) return alert("A profile with that name already exists.");
-    pr[name] = b.dataset.dup ? structuredClone(pr[b.dataset.dup]) : {description: ""};
+    const name = prompt("Name:")?.trim(); if (!name) return;
+    if (pr[name]) return alert("That name is already used.");
+    // a new one starts as a copy, so it has every field it needs
+    const src = b.dataset.dup ?? Object.keys(pr)[0];
+    pr[name] = src ? structuredClone(pr[src]) : {description: ""};
+    if (b.dataset.dup === undefined) pr[name].description = src ? `Copied from ${src}: change the files and settings.` : "";
+    if (D.fields[tab]) D.fields[tab][name] = D.fields[tab][src] || [];
+    if (tab === "gpu") pr[name].verified = false;
+    openProfs.add(tab + name);
   } else if (b.dataset.addkey !== undefined) {
-    const k = prompt("Field name (e.g. min_free_gb):"); if (!k) return;
+    const k = prompt("Field name (e.g. rotate):"); if (!k) return;
     const v = prompt("Value (JSON: 12, true, \"text\", [..]):", '""'); if (v === null) return;
     try { pr[b.dataset.addkey][k] = JSON.parse(v); } catch { pr[b.dataset.addkey][k] = v; }
   } else return;
@@ -203,9 +314,9 @@ $("#body").addEventListener("click", e => {
 
 $("#save").onclick = async () => {
   if (tab === "_raw" && !syncRaw()) return;
-  if (document.querySelector(".bad-in")) return setMsg("Fix the fields marked red first", "err");
+  if (document.querySelector("#body .bad-in")) return setMsg("Fix the fields marked red first", "err");
   const r = await fetch("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({config: cfg})});
-  if (r.ok) { dirty = false; setMsg("Saved. The next job uses it.", "ok"); }
+  if (r.ok) { setMsg("Saved. The next job uses it.", "ok"); const y = scrollY; await load(true); window.scrollTo(0, y) }
   else { const d = await r.json().catch(() => ({})); setMsg("Not saved: " + (d.detail || r.statusText), "err"); }
 };
 $("#reload").onclick = () => { if (!dirty || confirm("Discard unsaved changes?")) load(); };
@@ -344,14 +455,14 @@ Signing out from a browser stops auto-login there until someone signs in on it a
     <label class="row"><input type="checkbox" id="alon"${a.enabled ? " checked" : ""}> Auto-login on</label>
     <label class="f"><span>Sign in as</span><select id="aluser">${AUTH.users.map(u => `<option${u.name === a.user ? " selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
     <label class="f"><span>Allow list</span><textarea id="alallow" rows="3" style="font:13px ui-monospace,monospace">${esc(a.allow || "")}</textarea>
-      <div class="note">Comma-separated: <code>192.168.1.20</code> one computer · <code>192.168.1.0/24</code> a network ·
+      <div class="note" style="grid-column:-2/-1">Comma-separated: <code>192.168.1.20</code> one computer · <code>192.168.1.0/24</code> a network ·
       <code>192.168.1.*</code> or <code>10.*</code> wildcards · <code>192.168.1.10-40</code> a range · <code>*</code> anywhere.
       The default is this computer plus private home-network ranges. Also used for keyless API calls.</div></label>
     <label class="f"><span>Extra host names</span><input type="text" id="alhosts" value="${esc(a.hosts || "")}" placeholder="studio.example.com">
-      <div class="note">Auto-login only answers when the address bar shows an IP, <code>localhost</code>, a one-word name or a <code>.local</code>/<code>.lan</code>/<code>.home.arpa</code> name
+      <div class="note" style="grid-column:-2/-1">Auto-login only answers when the address bar shows an IP, <code>localhost</code>, a one-word name or a <code>.local</code>/<code>.lan</code>/<code>.home.arpa</code> name
       (so other websites can't use it through DNS tricks). List any other names you use here.</div></label>
     <label class="f"><span>Trusted proxies</span><input type="text" id="alproxy" value="${esc(AUTH.trusted_proxies || "")}" placeholder="none">
-      <div class="note">Only if a reverse proxy sits in front: its address, so the X-Forwarded-For it sends is believed. Leave empty otherwise.</div></label>
+      <div class="note" style="grid-column:-2/-1">Only if a reverse proxy sits in front: its address, so the X-Forwarded-For it sends is believed. Leave empty otherwise.</div></label>
     <div class="row"><button class="btn" id="alsave">Save</button><span id="almsg"></span></div></section>
     <section><h2>Check</h2><p class="help" id="alcheck"></p></section>`;
   const check = () => {
@@ -367,6 +478,56 @@ Signing out from a browser stops auto-login there until someone signs in on it a
             hosts: $("#alhosts").value, trusted_proxies: $("#alproxy").value}); flash($("#almsg"), "Saved"); }
     catch (e) { flash($("#almsg"), e.message, false); }
   };
+}
+
+// ---------------------------------------------------------------- updates
+let upTimer = null, upFrom = null;           // upFrom: the version running when an update was started from this page
+async function renderUpdate() {
+  clearTimeout(upTimer);
+  if (tab !== "_update") return;
+  let u;
+  try { u = await call("GET", "/api/update"); }
+  catch (e) {                                // the few seconds between the old process and the new one
+    if (tab !== "_update") return;
+    if (!$("#upstate")) $("#body").innerHTML = `<section><h2>Updates</h2><p id="upstate"></p></section>`;
+    $("#upstate").textContent = upFrom !== null ? "Restarting the studio…" : e.message;
+    upTimer = setTimeout(renderUpdate, 1500); return;
+  }
+  if (tab !== "_update") return;
+  const run = u.running, name = run.name || "v" + run.version, busy = u.phase !== "idle", L = u.latest;
+  if (upFrom !== null && upFrom !== name) { sessionStorage.upDone = `Updated to ${name}.`; upFrom = null; if (!dirty) return location.reload(); }
+  if (upFrom !== null && !busy) upFrom = null;
+  const what = {checking: "Checking GitHub…", downloading: `Downloading and testing ${L ? L.name : "the update"}…`,
+    waiting: "Ready. It installs as soon as the current job is finished; waiting jobs carry on afterwards."}[u.phase]
+    || {same: "You're up to date.", newer: L && `${L.name} is available.`, older: L && `You're ahead of the latest release (${L.name}). Stable will update you when a newer one comes out.`,
+        none: "No release has been published yet. Nothing to update to on Stable."}[u.compare] || "Not checked yet.";
+  const done = sessionStorage.upDone; delete sessionStorage.upDone;
+  $("#body").innerHTML = `<section><h2>Updates</h2>
+      ${done ? `<p class="ok">${esc(done)}</p>` : ""}
+      <p>Running <b>${esc(name)}</b>${run.installed ? ` <span class="dim">installed ${esc(run.installed.replace("T", " ").slice(0, 16))}</span>` : ""}</p>
+      <p id="upstate" role="status">${esc(what)}</p>
+      ${u.error ? `<p class="err">${esc(u.error)}</p>` : ""}${u.note ? `<p class="dim">${esc(u.note)}</p>` : ""}
+      <div class="row"><button class="btn" id="upnow"${busy ? " disabled" : ""}>Update now</button>
+        <button class="btn s" id="upcheck"${busy ? " disabled" : ""}>Check only</button>
+        ${u.compare === "older" ? `<button class="btn s" id="upswitch"${busy ? " disabled" : ""}>Go back to ${esc(L.name)}</button>` : ""}
+        ${u.checked ? `<span class="dim">Last checked ${esc(u.checked.replace("T", " ").slice(0, 16))}</span>` : ""}</div>
+      <p class="help">The studio is away for a few seconds while it switches; the container keeps running. Your settings, queue and models aren't touched.</p></section>
+    <section><h2>How to update</h2>
+      <label class="row"><input type="checkbox" id="upauto"${u.auto ? " checked" : ""} style="margin:0"> Update automatically</label>
+      <p class="help">Checks when the studio starts and every 24 hours, and installs what it finds once no job is running.</p>
+      <label class="row"><input type="radio" name="upch" value="stable"${u.channel === "stable" ? " checked" : ""}> <b>Stable</b> <span class="dim">Published releases only.</span></label>
+      <label class="row"><input type="radio" name="upch" value="nightly"${u.channel === "nightly" ? " checked" : ""}> <b>Nightly</b> <span class="dim">The latest code on main, as soon as it's there. Newer, and more likely to have bugs.</span></label></section>
+    ${L && L.notes && u.compare === "newer" ? `<section><h2>What's new in ${esc(L.name)}</h2><p class="help" style="white-space:pre-wrap;color:var(--text)">${esc(L.notes)}</p></section>` : ""}`;
+  const start = kind => async () => {
+    if (kind !== "check") upFrom = name;
+    try { await call("POST", "/api/update/" + kind); } catch (e) { setMsg(e.message, "err"); }
+    renderUpdate(); };
+  $("#upnow").onclick = start("now"); $("#upcheck").onclick = start("check");
+  if ($("#upswitch")) $("#upswitch").onclick = () => { if (confirm(`Replace the running version with the older ${L.name}?`)) start("switch")(); };
+  const put = async () => { try { await call("PUT", "/api/update", {auto: $("#upauto").checked, channel: $("[name=upch]:checked").value});
+      if ($("#upauto").checked) upFrom = name; } catch (e) { setMsg(e.message, "err"); } renderUpdate(); };
+  $("#upauto").onchange = put; document.querySelectorAll("[name=upch]").forEach(r => r.onchange = put);
+  if (busy) upTimer = setTimeout(renderUpdate, 1500);
 }
 
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });

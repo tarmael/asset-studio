@@ -32,7 +32,7 @@ control; the Dockerfile is what differs per vendor.
 
 ## Version
 
-0.1 (`VERSION`, git tag `v0.1.0`). Check a running build with `python3 scripts/smoke-test.py`: one
+0.1 (`app/VERSION`, git tag `v0.1.0`). Check a running build with `python3 scripts/smoke-test.py`: one
 prompt through image, 3D and two texture methods, failing if any job fails.
 
 ## Set up
@@ -51,16 +51,26 @@ development builds of PyTorch and ROCm; the first build compiles torchvision, ab
 
 The first build takes a while (it compiles stable-diffusion.cpp and two small CUDA/HIP extensions).
 
-**Updating.** The image holds only the GPU software and the third-party model code. The studio's own code
-(`app/`, `scripts/`) is mounted from this folder, so an update is:
+**Updating.** Settings → Updates has **Update now** and an automatic option (checks at start and every 24 hours).
+*Stable* follows published releases, *Nightly* the latest commit on `main`. The studio downloads the new version
+into its data folder (`asset-studio/system/updates/`), checks that it starts, waits for the current job, then
+replaces its own process; the container isn't restarted. A version that fails to start three times is dropped for the
+one before it. Your `config.json` is left alone, so models added to the shipped one don't appear by themselves.
+
+The image holds the GPU software and the third-party model code, which an update can't change. If a version needs
+a newer image, the Updates page says so; then, with the queue empty:
 
 ```bash
-docker compose -f compose.nvidia.yaml stop     # or compose.rocm.yaml; wait for the queue to be empty first
 git pull
-docker compose -f compose.nvidia.yaml start
+docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
 
-Rebuild (`up -d --build`) only when `git pull` changed something in `docker/`.
+Updating by hand this way (without `--build`: `stop`, `git pull`, `start`) always works too, and the code you pulled
+then replaces an update installed from the page.
+
+*Publishing a release* (maintainers): raise `app/VERSION` and push to `main`, then push a tag with the same number; its
+message becomes the release notes: `git tag -a v0.2.0 && git push origin v0.2.0`. GitHub builds both images (about an hour)
+and publishes the release if they pass. If the change needs a rebuilt image, raise `docker/IMAGE_VERSION` too. A fork can point its studio at itself with the `UPDATE_REPO` environment variable.
 
 ## Accounts
 
@@ -116,10 +126,16 @@ Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:
 
 ## Tuning for your GPU
 
-Hardware settings live in `config.json` → `gpu` (Settings → GPU). A **GPU profile** is a baseline for a
+**Settings** is split in two. *Pipeline* (Text → image, Turnaround, Image → 3D, Texture, Finishing, Materials, Audio)
+holds what gets made and how it looks; *Hardware* (Graphics card, Memory limits) holds how the work fits your computer.
+They are the studio's defaults: any one job can change them on the studio page, under **Choose steps… → Advanced**
+(agents and scripts: `tune`, with every setting and its range listed at `GET /api/tuning`). A job's own value wins over
+the model's profile, which wins over the graphics card settings. Memory settings on a job need the System administrator role.
+
+Hardware settings live in `config.json` → `gpu` (Settings → Graphics card). A **GPU profile** is a baseline for a
 card size: which parts of each model sit on the GPU or the CPU, how big Paint 2.1's views are, how
 attention is sliced to fit, and the texture size. `gpu.profile` is `auto` (the largest profile whose
-`vram_gb` fits your card; Settings → GPU shows which is in use) or a profile name, and `gpu.overrides`
+`vram_gb` fits your card; Settings → Graphics card shows which is in use) or a profile name, and `gpu.overrides`
 holds your own changes on top, e.g. `{"paint21_view_size": 768, "paint21_image_encoder": "gpu"}`. A
 setting written in a model's own profile (`m2t.offload`, `m2t.attn_mb`) still wins. Each run's log shows
 the profile and values it used under `GPU PROFILE`.

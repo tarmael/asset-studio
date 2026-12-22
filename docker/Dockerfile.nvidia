@@ -44,5 +44,7 @@ RUN pip install --no-cache-dir "mcp==2.4.0"
 # so updating it is stop, git pull, start.
 # Plenty of VRAM: keep the whole shape model on the GPU (RESIDENT_GB is only a cap)
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 RESIDENT_GB=64
+# read by the updater: raise docker/IMAGE_VERSION when app/ starts to need something new in the image
+COPY docker/IMAGE_VERSION /etc/asset-studio-image
 WORKDIR /opt/asset-studio/app
 CMD ["python", "/opt/asset-studio/app/server.py"]

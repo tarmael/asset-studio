@@ -20,7 +20,7 @@ Rules of thumb:
 - A GGUF quant uses about its file size in VRAM, plus 1–2 GB to work in at 1024×1024.
 - On AMD with Vulkan, keep each model file under 4 GiB.
 - Run out of memory? Use a smaller quant, add `"--backend", "te=cpu"` to a t2i profile's `args`, or
-  lower `gpu.overrides.shape_resident_gb` for 3D (README, "Tuning for your GPU").
+  lower "Shape model kept on the card" for 3D (Settings → Graphics card; README, "Tuning for your GPU").
 
 ## t2i: text → image (stable-diffusion.cpp)
 

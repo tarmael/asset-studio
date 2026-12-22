@@ -15,7 +15,7 @@ Two ways to use it:
 Without a key, set ASSET_STUDIO_USER instead (sent as X-User): accepted only from the auto-login allow list,
 for a user whose API access is on with no key set. See docs/CONNECT-AGENTS.md.
 """
-import base64, os, time
+import base64, json, os, time
 try:
     import httpx2 as httpx                                  # what mcp 2.x installs
 except ImportError:
@@ -113,20 +113,32 @@ async def list_models(ctx: Context) -> dict:
 
 
 @mcp.tool()
+async def list_settings(ctx: Context, section: str = "") -> dict:
+    """Every setting a job's `tune` can change, with its range and its value now. section: t2i, turnaround, i2m, m2t,
+    finish, material, audio or gpu (empty = all). Pass only what you want to change, in the same layout without the
+    lists: tune = {"i2m": {"hy21": {"steps": 20}}, "m2t": {"project": {"size": 4096}}, "finish": {"roughness": 0.5}}."""
+    t = await get(ctx, "/api/tuning")
+    if section and section not in t: raise StudioError(f"no section {section} (have: {', '.join(t)})")
+    return {section: t[section]} if section else t
+
+
+@mcp.tool()
 async def generate_image(ctx: Context, prompt: str, models: list[str] | None = None, count: int = 1, seed: int = -1,
                          width: int = 1024, height: int = 1024, steps: int | None = None, name: str = "",
                          then_3d: bool = False, shapes: list[str] | None = None, steps_3d: int | None = None,
                          texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False,
-                         faces: int | None = None, height_m: float | None = None) -> dict:
+                         faces: int | None = None, height_m: float | None = None,
+                         tune: dict | None = None) -> dict:
     """Queue text -> image, one image per model per count. models: names from list_models (empty = defaults).
     then_3d: also turn every image into a 3D model (shapes: single-image 3D models; texture: texture methods,
     e.g. ["project"]). turnaround: draw front, side and back views of one character and build one view-set
     model from them. faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
+    tune: any other setting, see list_settings.
     Returns the job; use wait_for_job with follow_pipeline=true to wait for the 3D/texture follow-ups too."""
     body = {"prompt": prompt, "models": models or [], "count": count, "seed": seed, "width": width,
             "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "shape": shapes or [],
             "texture": texture or [], "tex_prompt": texture_prompt,
-            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m)}
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}}
     if steps: body["steps"] = steps
     if steps_3d: body["steps3d"] = steps_3d
     return summary(await post(ctx, "/api/t2i", body))
@@ -142,18 +154,18 @@ async def image_to_3d(ctx: Context, image: str = "", image_base64: str = "", vie
                       views_base64: dict[str, str] | None = None, shapes: list[str] | None = None,
                       steps: int | None = None, texture: list[str] | None = None, texture_prompt: str = "",
                       name: str = "", seed: int | None = None, faces: int | None = None,
-                      height_m: float | None = None) -> dict:
+                      height_m: float | None = None, tune: dict | None = None) -> dict:
     """Queue image -> 3D. Give one of:
     image: a generated image's studio path (from a job's outputs), or (local server only) a file on this computer;
     image_base64: an image's bytes as base64 (PNG/JPG/WebP), to send your own picture;
     views / views_base64: a view set {"front": ..., "back": ..., "left"?, "right"?} of local files / base64 images
     (front and back required).
     shapes: 3D models from list_models (single or views to match). texture: texture methods to apply afterwards,
-    e.g. ["project", "hunyuan"]. name: the project name (also used for base64 images)."""
+    e.g. ["project", "hunyuan"]. name: the project name (also used for base64 images). tune: any other setting, see list_settings."""
     fin = {"faces": "" if faces is None else str(faces), "height": "" if height_m is None else str(height_m)}
     local_ok = not EMBEDDED
     if image and not image_base64 and not views and not views_base64 and not (local_ok and os.path.isfile(image)):
-        body = {"path": image, "shape": shapes or [], "texture": texture or [], "tex_prompt": texture_prompt, **fin}
+        body = {"path": image, "shape": shapes or [], "texture": texture or [], "tex_prompt": texture_prompt, "tune": tune or {}, **fin}
         if steps: body["steps"] = steps
         return summary(await post(ctx, "/api/send3d", body))
     base = name or "image"
@@ -173,17 +185,17 @@ async def image_to_3d(ctx: Context, image: str = "", image_base64: str = "", vie
     is_set = bool(views or views_base64)
     data = {"views": ",".join(v for v, _ in files) if is_set else "", "name": name, "shape": ",".join(shapes or []),
             "texture": ",".join(texture or []), "tex_prompt": texture_prompt, "steps": str(steps or ""),
-            "seed": "" if seed is None else str(seed), **fin}
+            "seed": "" if seed is None else str(seed), "tune": json.dumps(tune or {}), **fin}
     return summary((await call(ctx, "POST", "/api/3d", data=data, files=[("files", f) for _, f in files])).json())
 
 
 @mcp.tool()
 async def texture_model(ctx: Context, model_path: str, methods: list[str], prompt: str = "",
-                        height_m: float | None = None) -> dict:
+                        height_m: float | None = None, tune: dict | None = None) -> dict:
     """Texture (or re-texture) a generated model with the reference images of the job that made it.
     model_path: a .glb path from a job's outputs. methods: texture methods from list_models; each makes its
-    own textured copy. prompt: extra guidance for the repaint methods."""
-    body = {"path": model_path, "texture": methods, "tex_prompt": prompt}
+    own textured copy. prompt: extra guidance for the repaint methods. tune: any other setting, see list_settings."""
+    body = {"path": model_path, "texture": methods, "tex_prompt": prompt, "tune": tune or {}}
     if height_m is not None: body["height"] = str(height_m)
     return summary(await post(ctx, "/api/texture", body))
 
@@ -226,20 +238,22 @@ mcp.tool()(repaint_area)                                  # after the help is ad
 
 @mcp.tool()
 async def generate_material(ctx: Context, prompt: str, models: list[str] | None = None, seed: int = -1,
-                            width: int | None = None, height: int | None = None, name: str = "") -> dict:
-    """Queue a seamless tiling material: colour texture plus height, normal, roughness and AO maps."""
+                            width: int | None = None, height: int | None = None, name: str = "",
+                            tune: dict | None = None) -> dict:
+    """Queue a seamless tiling material: colour texture plus height, normal, roughness and AO maps. tune: see list_settings."""
     return summary(await post(ctx, "/api/material", {"prompt": prompt, "models": models or [], "seed": seed,
-                                                     "width": width, "height": height, "name": name}))
+                                                     "width": width, "height": height, "name": name, "tune": tune or {}}))
 
 
 @mcp.tool()
 async def generate_audio(ctx: Context, profile: str, prompt: str, lyrics: str = "", seconds: float | None = None,
-                         voice: str = "", count: int = 1, seed: int = -1, name: str = "") -> dict:
+                         voice: str = "", count: int = 1, seed: int = -1, name: str = "",
+                         tune: dict | None = None) -> dict:
     """Queue audio with a profile from list_models: music (prompt = style, optional lyrics), sfx
-    (prompt = the sound) or speech (prompt = the text; voice from the profile's voices)."""
+    (prompt = the sound) or speech (prompt = the text; voice from the profile's voices). tune: see list_settings."""
     return summary(await post(ctx, "/api/audio", {"profile": profile, "prompt": prompt, "lyrics": lyrics,
                                                   "seconds": seconds, "voice": voice, "count": count, "seed": seed,
-                                                  "name": name}))
+                                                  "name": name, "tune": tune or {}}))
 
 
 @mcp.tool()

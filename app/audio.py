@@ -23,6 +23,10 @@ ap.add_argument("--lyrics", default="")
 ap.add_argument("--voice", default="")
 ap.add_argument("--seed", type=int, default=-1)
 ap.add_argument("--steps", type=int, default=0)
+ap.add_argument("--speed", type=float, default=1.0, help="kokoro: speaking speed")
+ap.add_argument("--exaggeration", type=float, default=0.5, help="chatterbox: emotion")
+ap.add_argument("--cfg-weight", type=float, default=0.5, help="chatterbox: pacing")
+ap.add_argument("--temperature", type=float, default=0.8, help="chatterbox: variation")
 ap.add_argument("--model", required=True, help="model folder")
 ap.add_argument("--device", default="cuda")
 a = ap.parse_args()
@@ -51,7 +55,7 @@ if a.engine == "kokoro":
                    model=os.path.join(a.model, "kokoro-v1_0.pth")).to(dev).eval()
     pipe = KPipeline(lang_code=voice[0], model=model, repo_id="hexgrad/Kokoro-82M")
     progress("speaking")
-    parts = [r.audio for r in pipe(a.prompt, voice=os.path.join(a.model, "voices", voice + ".pt"))]
+    parts = [r.audio for r in pipe(a.prompt, voice=os.path.join(a.model, "voices", voice + ".pt"), speed=a.speed)]
     save(torch.cat(parts), 24000)
 
 elif a.engine == "chatterbox":
@@ -59,7 +63,8 @@ elif a.engine == "chatterbox":
     from chatterbox.tts import ChatterboxTTS
     model = ChatterboxTTS.from_local(a.model, dev)
     progress("speaking")
-    wav = model.generate(a.prompt, audio_prompt_path=a.voice or None)
+    wav = model.generate(a.prompt, audio_prompt_path=a.voice or None, exaggeration=a.exaggeration,
+                         cfg_weight=a.cfg_weight, temperature=a.temperature)
     save(wav[0], model.sr)
 
 elif a.engine == "stable-audio":
