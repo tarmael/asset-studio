@@ -205,8 +205,10 @@
     }
   },
   "system": {
-    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel.",
-    "free_ram_extra_gb": 0
+    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel. max_attempts: how often each step of a job is tried before it counts as failed (2 = one retry, 1 = none); steps that worked aren't repeated. min_free_disk_gb: the queue waits while less disk space than this is free. 0 = don't check.",
+    "free_ram_extra_gb": 0,
+    "max_attempts": 2,
+    "min_free_disk_gb": 2
   },
   "gpu": {
     "_help": "Hardware baselines. shape_resident_gb 64 = the whole shape model on the GPU. profile: auto (the largest profile whose vram_gb fits this card) or a profile name. overrides: your own settings on top of it, e.g. {\"paint21_view_size\": 768}. A setting in a model's own profile (Image → 3D, Texture) wins over both. Keys: shape_resident_gb (GB of the 3D shape model kept on the GPU, the rest streamed in per step), attn_chunk (attention rows per slice), texture_size (texture atlas px), upscale_tile (upscaler tile px), paint20_offload (model | sequential | none), paint21_view_size (512 | 768 px views Paint 2.1 paints), paint21_attn_mb (largest attention block in MiB, 0 = fixed slices), paint21_text_encoder / paint21_image_encoder (cpu | gpu). Only 8gb is tested; the others are estimates: please report what works on your card.",

@@ -3,7 +3,7 @@
 Jobs come from the web UI or from the inbox folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
-import json, os, random, re, secrets, shutil, signal, subprocess, threading, time, urllib.parse, uuid
+import hashlib, hmac, json, os, random, re, secrets, shutil, signal, subprocess, threading, time, urllib.parse, uuid
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -21,7 +21,7 @@ CONFIG = os.environ.get("CONFIG", os.path.join(ROOT, "config", "config.json"))
 OLD_T2I_CFG = os.path.join(ROOT, "config", "profiles.json")
 # On disk every kind of work has one name: inbox/<kind>/ is watched for files, jobs/<kind>/<state>/<job>/ holds a job's
 # working files, and finished files go to library/<project>/<folder>/ (library.py)
-STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "update": "updates"}
+STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "rig": "rigs", "export": "packs", "update": "updates"}
 SUBS = ("processing", "done", "failed")
 def sdir(kind, sub): return os.path.join(ROOT, "jobs", STAGE[kind], sub)
 def inbox(kind): return os.path.join(ROOT, "inbox", STAGE[kind])
@@ -31,7 +31,7 @@ SETTLE = int(os.environ.get("SETTLE_SECONDS", "30"))   # a view set must be unto
 POLL = int(os.environ.get("POLL", "10"))
 VIEWS = ("front", "back", "left", "right")
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
-T2I_KEYS = {"turnaround", "material", "to3d", "shape3d", "texture", "texture_notes", "steps3d", "faces3d", "height3d", "models", "count", "seed", "size", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative"}
+T2I_KEYS = {"style", "turnaround", "material", "to3d", "shape3d", "texture", "texture_notes", "steps3d", "faces3d", "height3d", "models", "count", "seed", "size", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative"}
 
 lock = threading.RLock()
 wake = threading.Event()
@@ -39,6 +39,7 @@ state = {"jobs": [], "fan": {"percent": int(os.environ.get("FAN_PERCENT", "85"))
          "folders": [],          # projects and folders (library.py)
          "folder_texture": []}   # texture methods applied to 3D jobs that come from the inbox
 current = {"proc": None, "job": None}
+threads = {}                             # worker and watcher, for /api/health
 
 def now(): return datetime.now().isoformat(timespec="seconds")
 def log(msg): print(f"{datetime.now():%F %T} {msg}", flush=True)
@@ -86,11 +87,24 @@ def transfer(src, dst, op="copy", why="", d=None):
                                       f"from:  {before}", f"to:    {file_line(out) if os.path.isfile(out) else out + '  (folder)'}"])
     return out
 
+trouble = {}                             # what is wrong right now, in words: shown on the page and by /api/health
+
 def save():
+    """Write the queue. A full or broken disk must not stop the studio: it goes on from memory, and the watcher
+    tries again until it works."""
     with lock:
         tmp = os.path.join(DATA, "queue.json.tmp")
-        json.dump(state, open(tmp, "w"), indent=1)
-        os.replace(tmp, os.path.join(DATA, "queue.json"))
+        try:
+            with open(tmp, "w") as f: json.dump(state, f, indent=1)
+            os.replace(tmp, os.path.join(DATA, "queue.json"))
+        except OSError as e:
+            if "save" not in trouble: log(f"the queue can't be saved: {e}")
+            trouble["save"] = f"the queue can't be saved ({e.strerror or e}): a restart now would lose recent changes"
+            try: os.remove(tmp)
+            except OSError: pass
+            return False
+        if trouble.pop("save", None): log("the queue is saved again")
+        return True
 
 def load():
     p = os.path.join(DATA, "queue.json")
@@ -98,7 +112,13 @@ def load():
         state.update(json.load(open(p)))
     for j in state["jobs"]:           # anything cut off by a restart goes back in the queue
         if j["status"] == "running":
+            # a job that takes the whole studio down each time must not run for ever
+            j["interrupted"] = j.get("interrupted", 0) + 1; most = max(3, max_attempts() + 1)
             j["status"], j["stage"] = "queued", None
+            if j["interrupted"] >= most:
+                try: finish_project(j, "failed", why := f"the studio stopped {j['interrupted']} times while this job was running")
+                except Exception as e: log(f"couldn't file away '{j['name']}': {e}")
+                j.update(status="failed", error=why, finished=now())
 
 def new_project(kind, base):
     """Reserve a project name for this stage and create <stage>/processing/<name>/."""
@@ -162,7 +182,7 @@ def unique_name(base, kind, ext=""):
     return n
 
 # ---------------------------------------------------------------- gpu / fan
-import tuning, updater
+import catalog, tuning, updater
 from gpuinfo import GPU as _GPU, host_stats
 gpu = _GPU(GPU)
 _fan_last = ["unset"]
@@ -247,10 +267,39 @@ def material_cfg(): return {**DEFAULT_MATERIAL, **config().get("material", {})}
 def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **config().get("turnaround", {})}
 
 DEFAULT_SYSTEM = {
-    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel.",
-    "free_ram_extra_gb": 0}
+    "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel. "
+             "max_attempts: how often each step of a job is tried before it counts as failed (2 = one retry, 1 = none); steps that worked aren't repeated. "
+             "min_free_disk_gb: the queue waits while less disk space than this is free. 0 = don't check.",
+    "free_ram_extra_gb": 0, "max_attempts": 2, "min_free_disk_gb": 2}
 
 def system_cfg(): return {**DEFAULT_SYSTEM, **config().get("system", {})}
+
+def max_attempts():
+    try: return min(10, max(1, int(system_cfg()["max_attempts"])))
+    except Exception: return DEFAULT_SYSTEM["max_attempts"]         # config.json is being edited
+
+def disk_stats():
+    try: u = shutil.disk_usage(ROOT)
+    except OSError: return {}
+    return {"disk_free_gb": round(u.free / 2**30, 1), "disk_total_gb": round(u.total / 2**30, 1)}
+
+def disk_low():
+    """Why the queue has to wait for disk space, or None."""
+    try: least = float(system_cfg().get("min_free_disk_gb") or 0)
+    except Exception: least = DEFAULT_SYSTEM["min_free_disk_gb"]
+    free = disk_stats().get("disk_free_gb")
+    return f"only {free:g} GB of disk space is free: the queue waits until there is {least:g} GB" if least and free is not None and free < least else None
+
+# ---- models that aren't downloaded (catalog.py): not offered, and refused with the command that gets them
+def absent(sec, name, cfg=None): return catalog.missing(sec, name, cfg or config())
+
+def present(sec, names, cfg=None):
+    """Defaults without the models that aren't downloaded; all of them if none is, so the error can say how to get them."""
+    return [n for n in names if not absent(sec, n, cfg)] or list(names)
+
+def absent_text(sec, name, cfg):
+    m = catalog.model_of(sec, name, cfg); gone = absent(sec, name, cfg)
+    return f"{name} isn't downloaded" + (f": get it under Settings → Models, or run  bash scripts/download-models.sh {m}" if m else f" (missing: {', '.join(gone[:3])})")
 
 # ---- GPU profiles: hardware baselines (which parts sit on the GPU or CPU, view sizes, memory slicing).
 # The chosen profile, plus gpu.overrides, reaches every model process as environment variables; a setting
@@ -396,7 +445,7 @@ def parse_prompt_file(text):
         check_shapes(shapes, "single")
         settings["then3d"] = ({"steps": int(steps3d)} if steps3d else {}) | ({"texture": tex} if tex else {}) \
             | ({"tex_prompt": notes} if notes else {}) | ({"shape": shapes} if shapes else {}) | fin
-    settings["prompt"] = prompt
+    settings |= {k: v for k, v in styles.apply(settings.pop("style", ""), prompt).items() if k not in settings}
     return settings
 
 def sd_cmd(prof, s, prompt, out, seed, refs=(), extra=()):
@@ -415,8 +464,8 @@ def sd_cmd(prof, s, prompt, out, seed, refs=(), extra=()):
 def t2i_models(p):
     cfg = profiles()
     names = list(cfg["profiles"])
-    models = p.get("models") or cfg.get("default_models", names)
-    if models == ["all"]: models = names
+    models = p.get("models") or present("t2i", cfg.get("default_models", names))
+    if models == ["all"]: models = present("t2i", names)
     bad = [m for m in models if m not in cfg["profiles"]]
     if bad: raise ValueError(f"no profile named {', '.join(bad)} (have: {', '.join(names)})")
     return cfg, models
@@ -593,7 +642,7 @@ def run_3d(job):
     p = job["params"]
     kind = "views" if job["kind"] == "3dmv" else "single"
     cfg = config()["i2m"]
-    shapes = check_shapes(p.get("shape") or cfg.get(f"default_{kind}") or list(shape_profiles(kind))[:1], kind)
+    shapes = check_shapes(default_shapes(p.get("shape"), kind), kind)
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     failures = []
     for si, sname in enumerate(shapes):
@@ -743,7 +792,7 @@ def _repath(job, old, new):
     job["inputs"] = {k: fix(v) for k, v in job["inputs"].items()}
     if "mesh" in job["params"]: job["params"]["mesh"] = fix(job["params"]["mesh"])
     for o in job["outputs"]:
-        for k in ("path", "work", "final", "high"):
+        for k in ("path", "work", "final", "high", "preview"):
             if k in o: o[k] = fix(o[k])
     job["dir"] = fix(job["dir"])
 
@@ -767,6 +816,7 @@ def finish_project(job, status, err):
         open(os.path.join(job["dir"], "error.txt"), "w").write(f"{status}: {err or 'cancelled'}\n")
     if job["kind"] == "rip": return save()      # its pictures are already on their board (boards.py)
     with lock:
+        packs.remember(job)
         for o in job["outputs"]:
             if not os.path.isfile(o["path"]): continue
             src = o["final"] if o.get("final") and os.path.isfile(o["final"]) else o["path"]
@@ -786,6 +836,8 @@ def plan_steps(job):
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
         if k == "rip": return 1 if p.get("mode") == "upscale" else 3 if p.get("left") else 2          # (Focus: repaint, join)
+        if k == "rig": return 1
+        if k == "export": return len(p["items"]) + 1
         if k == "update": return 1 if p.get("what") == "check" else 2
         if k == "audio": return max(1, int(p.get("count") or 1))
         t = len(p.get("texture") or [])
@@ -842,7 +894,30 @@ def args_lines(cmd):
             out.append(f"  {file_line(a) if os.path.isfile(a) else a}"); i += 1
     return out
 
+RETRY_WAIT = float(os.environ.get("RETRY_WAIT_SECONDS", "5"))      # lets the card's memory settle
+
+REFUSED = 3                              # a helper's exit code for "this input can't work": trying again won't help
+
 def run_logged(job, cmd, logfile, extra_env=None):
+    """run_once, tried again when it fails: Settings -> Limits and retries. Only this step repeats, so what the job
+    already made is kept. The failed try's log is kept as <name>.try1.log. Returns the last exit code."""
+    most = max_attempts()
+    for n in range(1, most + 1):
+        rc = run_once(job, cmd, logfile, extra_env)
+        if rc in (0, REFUSED) or job.get("cancel") or n == most: return rc
+        base, ext = os.path.splitext(logfile); os.replace(logfile, f"{base}.try{n}{ext}")
+        why = job["log"][-1] if job["log"] else f"exit code {rc}"
+        with lock:
+            job["retries"] = job.get("retries", 0) + 1
+            job["stage"] = f"{job.get('step') or 'step'} › trying again ({n + 1} of {most})"; job["log"] = (job["log"] + [f"-- failed (exit code {rc}), trying again ({n + 1} of {most}) --"])[-40:]
+            save()
+        journal(job.get("dir"), "TRYING AGAIN", [f"try {n} of {most} failed: exit code {rc}", f"last line: {why}", f"its log:   {base}.try{n}{ext}"])
+        log(f"'{job['name']}': {os.path.basename(logfile)} failed (exit {rc}), trying again ({n + 1} of {most})")
+        until = time.time() + RETRY_WAIT
+        while time.time() < until and not job.get("cancel"): time.sleep(0.2)
+        if job.get("cancel"): return rc
+
+def run_once(job, cmd, logfile, extra_env=None):
     """Run one model/helper process, streaming its output into `logfile` between headed sections:
     what it was handed, what it printed, and what it left behind. extra_env: tuned settings (tuning.py)."""
     t0, started = time.time(), now()
@@ -871,33 +946,39 @@ def run_logged(job, cmd, logfile, extra_env=None):
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 start_new_session=True, env={**os.environ, **genv, **xenv})
         current["proc"] = proc
-        buf = ""
-        while True:
-            ch = proc.stdout.read(1)
-            if not ch: break
-            if ch in "\r\n":
-                line = buf.strip(); buf = ""
-                if not line: continue
-                if line.startswith("@@"):
-                    try:
-                        info = json.loads(line[2:]); set_substage(job, info)
-                        lf.write(f"\n---- {info.get('stage')}" + (f" ({info['n']}/{info['of']})" if info.get("n") else "") + f" ----  {datetime.now():%T}\n")
-                    except ValueError:
-                        lf.write(line + "\n")
-                    continue
-                lf.write(line + "\n")
-                m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
-                with lock:
-                    if m and m.re.pattern.startswith("(Sampling"):
-                        job["progress"] = int(m.group(2))
-                    elif m:
-                        job["progress"] = round(100 * int(m.group(1)) / max(1, int(m.group(2))))
-                    if m: update_overall(job)
-                    job["log"] = (job["log"] + [line[:300]])[-40:]
-            else:
-                buf += ch
-        rc = proc.wait()
-        current["proc"] = None
+        try:
+            buf = ""
+            while True:
+                ch = proc.stdout.read(1)
+                if not ch: break
+                if ch in "\r\n":
+                    line = buf.strip(); buf = ""
+                    if not line: continue
+                    if line.startswith("@@"):
+                        try:
+                            info = json.loads(line[2:]); set_substage(job, info)
+                            lf.write(f"\n---- {info.get('stage')}" + (f" ({info['n']}/{info['of']})" if info.get("n") else "") + f" ----  {datetime.now():%T}\n")
+                        except ValueError:
+                            lf.write(line + "\n")
+                        continue
+                    lf.write(line + "\n")
+                    m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
+                    with lock:
+                        if m and m.re.pattern.startswith("(Sampling"):
+                            job["progress"] = int(m.group(2))
+                        elif m:
+                            job["progress"] = round(100 * int(m.group(1)) / max(1, int(m.group(2))))
+                        if m: update_overall(job)
+                        job["log"] = (job["log"] + [line[:300]])[-40:]
+                else:
+                    buf += ch
+            rc = proc.wait()
+        finally:                          # (the log can't be written, say): never leave it running next to the next job
+            if proc.poll() is None:
+                try: os.killpg(proc.pid, signal.SIGKILL)
+                except OSError: pass
+                proc.wait()
+            current["proc"] = None
         made = sorted(p for w in watch if w and os.path.isdir(w) for p in (os.path.join(w, f) for f in os.listdir(w))
                       if os.path.isfile(p) and p != logfile and os.path.basename(p) != JOURNAL and before.get(p) != os.path.getmtime(p))
         secs = round(time.time() - t0)
@@ -916,10 +997,10 @@ def restart_for_update():
     while inflight["n"] and time.time() < until: time.sleep(0.2)
     with scanning, lock:
         save(); log("restarting for the update")
-        try: updater.restart()
+        try: downloads.halt(); updater.restart()
         except OSError as e:
             log(f"couldn't restart: {e}"); updater.ready.clear()
-            updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart the container")
+            updater.status.update(phase="idle", error=f"couldn't restart by itself ({e}): restart the container"); downloads.start()
 
 def queue_update(what, auto=False):
     """An update check or install as a job in the queue. None if one is already waiting or running."""
@@ -939,44 +1020,75 @@ def run_update(job):
     journal(job["dir"], "RESULT", [job["result"]])
     if updater.ready.is_set(): job.pop("cancel", None)        # installed: too late to stop, the restart follows
 
+def needs(job):
+    """Models this job uses that aren't downloaded, in words."""
+    cfg, p, k = config(), job["params"], job["kind"]
+    use = {"t2i": [("t2i", m) for m in (default_t2i(p.get("models")) if k == "t2i" else p.get("models") or [])] if k in ("t2i", "material") else [],
+           "i2m": [("i2m", m) for m in p.get("shape") or []] if k in ("3d", "3dmv") else [],
+           "m2t": [("m2t", m) for m in p.get("texture") or []] if k in ("3d", "3dmv", "texture") else [],
+           "audio": [("audio", p.get("profile"))] if k == "audio" else []}
+    return [absent_text(sec, n, cfg) for l in use.values() for sec, n in l if absent(sec, n, cfg)]
+
 def worker():
+    """Runs the queue. Whatever goes wrong with one job, the next one gets its turn."""
     while True:
-        if updater.ready.is_set(): restart_for_update()
-        with lock:
-            job = next((j for j in state["jobs"] if j["status"] == "queued"), None)
-            if job:
-                job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
-                           steps_total=plan_steps(job), error=None, log=[])
-                job.pop("cancel", None)
-                current["job"] = job
-                save()
-        if not job:
-            fan_set(None if state["fan"].get("auto_when_idle", True) else state["fan"]["percent"])
-            wake.wait(5); wake.clear()
-            continue
-        if job["kind"] != "update": fan_set(state["fan"]["percent"])
-        log(f"start {job['kind']} '{job['name']}'")
-        t0 = time.time()
-        journal(job.get("dir"), "JOB STARTED", [f"id: {job['id']}", f"planned steps: {job.get('steps_total')}",
-                                               f"queued: {job['created']}   started: {job['started']}"])
-        try:
-            {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip, "update": run_update}.get(job["kind"], run_3d)(job)
-            status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
+        try: work()
         except Exception as e:
             import traceback
-            status, err = "failed", str(e)
-            journal(job.get("dir"), "ERROR", traceback.format_exc().rstrip().splitlines())
-        try: finish_project(job, status, err)
-        except Exception as e: log(f"couldn't file away '{job['name']}': {e}")
-        secs = round(time.time() - t0)
-        journal(job.get("dir"), f"JOB {status.upper()}", [f"time: {secs // 60}m {secs % 60}s"] + ([f"error: {err}"] if err else []) +
-                ["outputs:"] + ([f"  {o.get('type')}: {o['path']}" + (f"  (working copy {o['work']})" if o.get("work") else "")
-                                 for o in job["outputs"]] or ["  (none)"]))
-        with lock:
-            job.update(status=status, error=err, finished=now(), stage=None)
-            current["job"] = None
+            log(f"worker error: {e}\n{traceback.format_exc()}")
+            with lock:
+                j, current["job"] = current["job"], None
+                if j and j["status"] == "running": j.update(status="failed", error=f"studio error: {e}", finished=now(), stage=None)
+            try: save()
+            except Exception as e2: log(f"the queue can't be saved: {e2}")
+            time.sleep(1)
+
+def work():
+    """One round of the queue: the next job, or a short wait when there is none."""
+    if updater.ready.is_set(): restart_for_update()
+    low = disk_low()
+    if low and "disk" not in trouble: log(low)
+    if low: trouble["disk"] = low
+    else: trouble.pop("disk", None)
+    with lock:
+        job = None if low else next((j for j in state["jobs"] if j["status"] == "queued"), None)
+        if job:
+            job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
+                       steps_total=plan_steps(job), error=None, log=[])
+            job.pop("cancel", None); job.pop("retries", None)
+            current["job"] = job
             save()
-        log(f"{status} {job['kind']} '{job['name']}'" + (f": {err}" if err else ""))
+    if not job:
+        fan_set(None if state["fan"].get("auto_when_idle", True) else state["fan"]["percent"])
+        wake.wait(5); wake.clear()
+        return
+    if job["kind"] != "update": fan_set(state["fan"]["percent"])
+    log(f"start {job['kind']} '{job['name']}'")
+    t0 = time.time()
+    journal(job.get("dir"), "JOB STARTED", [f"id: {job['id']}", f"planned steps: {job.get('steps_total')}",
+                                           f"queued: {job['created']}   started: {job['started']}"])
+    try:
+        gone = needs(job)
+        if gone: raise RuntimeError("; ".join(gone))
+        {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip, "rig": packs.run_rig, "export": packs.run_export, "update": run_update}.get(job["kind"], run_3d)(job)
+        status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
+    except Exception as e:
+        import traceback
+        status, err = "failed", str(e)
+        journal(job.get("dir"), "ERROR", traceback.format_exc().rstrip().splitlines())
+    try: finish_project(job, status, err)
+    except Exception as e:
+        log(f"couldn't file away '{job['name']}': {e}")
+        status, err = "failed" if status == "done" else status, err or f"the finished files couldn't be put in the library: {e}"
+    secs = round(time.time() - t0)
+    journal(job.get("dir"), f"JOB {status.upper()}", [f"time: {secs // 60}m {secs % 60}s"] + ([f"error: {err}"] if err else []) +
+            ["outputs:"] + ([f"  {o.get('type')}: {o['path']}" + (f"  (working copy {o['work']})" if o.get("work") else "")
+                             for o in job["outputs"]] or ["  (none)"]))
+    with lock:
+        job.update(status=status, error=err, finished=now(), stage=None); job.pop("interrupted", None)
+        current["job"] = None
+        save()
+    log(f"{status} {job['kind']} '{job['name']}'" + (f": {err}" if err else ""))
 
 # ---------------------------------------------------------------- folder watcher
 def stable(paths, checks=3, gap=2.0):
@@ -1081,6 +1193,7 @@ def watcher():
             try:
                 with scanning: fn()
             except Exception as e: log(f"watcher error in {fn.__name__}: {e}")
+        if "save" in trouble: save()
         time.sleep(POLL)
 
 # ---------------------------------------------------------------- accounts
@@ -1102,6 +1215,10 @@ class AuthMiddleware:
         bearer = req.headers.get("authorization", "")
         key = bearer[7:].strip() if bearer.lower().startswith("bearer ") else req.headers.get("x-api-key", "").strip()
         user, how = None, None
+        if scope["path"] == "/file" and req.method in ("GET", "HEAD") and req.query_params.get("sig"):      # a link from /api/link: it is the permission
+            q = req.query_params
+            if not link_ok(q.get("path", ""), q.get("exp", ""), q["sig"]): return await self.deny(scope, receive, send, 403, "this download link has expired: ask for a new one")
+            return await self.app(scope, receive, send)
         internal = req.headers.get("x-studio-internal")
         if internal and secrets.compare_digest(internal, auth.INTERNAL):
             # a tool of the built-in MCP server (/mcp) calling the API in-process for the user it already identified
@@ -1143,6 +1260,11 @@ class AuthMiddleware:
         hdr = {"WWW-Authenticate": 'Bearer realm="asset-studio"'} if code == 401 else None
         await JSONResponse({"detail": msg}, code, headers=hdr)(scope, receive, send)
 
+LINK_KEY, LINK_SECONDS = secrets.token_bytes(32), 3600        # (a restart ends every link)
+def link_sig(path, exp): return hmac.new(LINK_KEY, f"{exp}\n{path}".encode(), hashlib.sha256).hexdigest()
+def link_ok(path, exp, sig):
+    return exp.isascii() and exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(link_sig(path, exp).encode(), sig.encode())
+
 def require(perm):
     if not auth.can(perm): raise HTTPException(403, f"{auth.current.get() or 'you'}: no permission ({perm})")
 
@@ -1157,14 +1279,18 @@ def need_gen(t2i=(), i2m=(), m2t=(), audio=(), material=False):
     miss = [w for w in dict.fromkeys(want) if not auth.can(w)]
     if miss: raise HTTPException(403, "not allowed for " + (auth.current.get() or "you") + ": " +
                                  ", ".join(m.split(".", 2)[-1] for m in miss))
+    cfg = config()
+    gone = [absent_text(sec, n, cfg) for sec, l in (("t2i", t2i), ("i2m", i2m), ("m2t", m2t), ("audio", audio)) for n in dict.fromkeys(l) if absent(sec, n, cfg)]
+    if gone: raise HTTPException(409, "; ".join(gone))
 
 def default_t2i(models):
     c = config()["t2i"]
-    m = models or c.get("default_models", list(c["profiles"]))
-    return list(c["profiles"]) if m == ["all"] else m
+    m = models or present("t2i", c.get("default_models", list(c["profiles"])))
+    return present("t2i", list(c["profiles"])) if m == ["all"] else m
 
 def default_shapes(shapes, kind):
-    return shapes or config()["i2m"].get(f"default_{kind}") or list(shape_profiles(kind))[:1]
+    if shapes: return shapes
+    have = present("i2m", list(shape_profiles(kind))); return [n for n in config()["i2m"].get(f"default_{kind}") or [] if n in have] or have[:1]
 
 def edit_models():
     """The image models that can edit pictures: all of them, unless a profile says "edit": false."""
@@ -1180,6 +1306,7 @@ app.add_middleware(AuthMiddleware)
 
 class T2IReq(BaseModel):
     prompt: str
+    style: str = ""                             # a style preset (GET /api/state: styles)
     name: str = ""
     models: list[str] = []
     count: int = 1
@@ -1394,22 +1521,26 @@ def check_config(cfg):
                 errs.append(f"{where}.{k} must be {'text' if t is str else 'a number, 0 or more'}")
             elif ok and v not in ok:
                 errs.append(f"{where}.{k} must be one of {', '.join(map(str, ok))}")
+    n = (cfg.get("system") or {}).get("max_attempts", 2)
+    if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 10: errs.append("system.max_attempts must be a whole number from 1 to 10")
+    least = (cfg.get("system") or {}).get("min_free_disk_gb", 0)
+    if not isinstance(least, (int, float)) or isinstance(least, bool) or least < 0: errs.append("system.min_free_disk_gb must be a number, 0 or more")
     extra = (cfg.get("system") or {}).get("free_ram_extra_gb", 0)
     if not isinstance(extra, (int, float)) or isinstance(extra, bool) or extra < 0:
         errs.append("system.free_ram_extra_gb must be a number, 0 or more")
-    return errs
+    return errs + styles.problems(cfg.get("styles"))
 
 @app.get("/api/config")
 def api_config_get():
-    require("system")
+    require("system"); rev = config_rev()
     name, how, s = active_gpu_profile()
     c = config()
     if "gpu" not in c: c = {**c, "gpu": DEFAULT_GPU}     # older config files: show the GPU page with the built-in profiles
     # defaults: sections config.json may leave out. Shown on the page, written to the file only once changed.
-    return {"config": c, "path": CONFIG, "gpu_active": {"profile": name, "how": how, "settings": s}, "gpu_fields": tuning.GPU,
+    return {"config": c, "rev": rev, "path": CONFIG, "gpu_active": {"profile": name, "how": how, "settings": s}, "gpu_fields": tuning.GPU,
             "fields": tunable(c, lambda perm: True, True, own=False),
             "in_defaults": tuning.IN_DEFAULTS,
-            "defaults": {"finish": DEFAULT_FINISH, "material": DEFAULT_MATERIAL, "turnaround": DEFAULT_TURNAROUND, "system": DEFAULT_SYSTEM}}
+            "defaults": {"finish": DEFAULT_FINISH, "material": DEFAULT_MATERIAL, "turnaround": DEFAULT_TURNAROUND, "system": DEFAULT_SYSTEM, "styles": styles.DEFAULT}}
 
 def tunable(c, can, hw, own=True):
     """Every tunable field per section and profile, with the value it has now; own=False: the value it falls back to
@@ -1438,6 +1569,20 @@ def api_tuning():
 
 class ConfigBody(BaseModel):
     config: dict
+    rev: str | None = None            # `rev` of the answer this was made from: refused if the file has changed since
+
+def config_rev():
+    try:
+        with open(CONFIG, "rb") as f: return hashlib.sha256(f.read()).hexdigest()[:16]
+    except OSError: return ""
+
+def write_config(cfg, why):
+    """Replace config.json, keeping the previous one as config.json.bak. Call with the lock held."""
+    if os.path.exists(CONFIG): shutil.copy2(CONFIG, CONFIG + ".bak")
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False); f.write("\n")
+    os.replace(tmp, CONFIG); log(f"config.json saved: {why} (previous copy: config.json.bak)")
 
 @app.put("/api/config")
 def api_config_put(body: ConfigBody):
@@ -1445,12 +1590,9 @@ def api_config_put(body: ConfigBody):
     errs = check_config(body.config)
     if errs: raise HTTPException(400, "; ".join(errs))
     with lock:
-        if os.path.exists(CONFIG): shutil.copy2(CONFIG, CONFIG + ".bak")
-        tmp = CONFIG + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(body.config, f, indent=2, ensure_ascii=False); f.write("\n")
-        os.replace(tmp, CONFIG)
-    log("config.json saved from the Settings page (previous copy: config.json.bak)")
+        if body.rev is not None and body.rev != config_rev():
+            raise HTTPException(409, "config.json has changed since this page was opened, for example because a model finished downloading. Reload, and make your change again.")
+        write_config(body.config, "from the Settings page")
     return {"ok": True}
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -1525,12 +1667,15 @@ def audio_info():
 @app.get("/api/state")
 def api_state():
     with lock:
-        cfg, tex, shapes, err, repaint = {}, {}, {}, None, []
+        cfg, tex, shapes, err, repaint, gone = {}, {}, {}, None, [], {}
         defaults, edits, dshape, fin = [], [], {}, {}
         try:
             c = config()
             f = finish_cfg(); fin = {"faces": f.get("faces"), "height": f.get("height")}
-            ok = lambda sec, k: auth.can(f"gen.3d.{sec}.{k}")   # only the models this user may use
+            for sec in ("t2i", "i2m", "m2t", "audio"):
+                for k in (c.get(sec) or {}).get("profiles") or {}:
+                    if auth.can(f"gen.audio.{k}" if sec == "audio" else f"gen.3d.{sec}.{k}") and absent(sec, k, c): gone[f"{sec}.{k}"] = absent_text(sec, k, c)
+            ok = lambda sec, k: auth.can(f"gen.3d.{sec}.{k}") and f"{sec}.{k}" not in gone   # only the models this user may use, and that are here
             cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items() if ok("t2i", k)}
             defaults = [m for m in c["t2i"].get("default_models", list(cfg)) if m in cfg]
             edits = [m for m in edit_models() if m in cfg]
@@ -1542,10 +1687,10 @@ def api_state():
                       "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
-        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats(), "profiles": cfg,
+        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "not_downloaded": gone, "profiles": cfg,
                 "default_models": defaults, "edit_models": edits, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
-                "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}")},
+                "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
                 "me": me()}
 
 @app.post("/api/t2i")
@@ -1559,8 +1704,9 @@ def api_t2i(r: T2IReq):
     else:
         need_gen(t2i=default_t2i(r.models))
     r.front = r.front and auth.can("queue")
-    params = {"prompt": " ".join(r.prompt.split()), "models": r.models, "count": max(1, min(16, r.count)),
-              "seed": r.seed, "width": r.width, "height": r.height}
+    try: styled = styles.apply(r.style, " ".join(r.prompt.split()))
+    except ValueError as e: raise HTTPException(400, str(e))
+    params = styled | {"models": r.models, "count": max(1, min(16, r.count)), "seed": r.seed, "width": r.width, "height": r.height}
     if r.steps: params["steps"] = r.steps
     if r.cfg: params["cfg"] = r.cfg
     params.update(tune_params(r.tune, "t2i", "turnaround"))
@@ -1758,6 +1904,7 @@ def api_texture(r: TexReq):
     with lock:
         src = next((j for j in state["jobs"] if any(hit(o) for o in j["outputs"])), None)
     if not src: raise HTTPException(400, "can't find the job that made this model (its reference images are needed)")
+    if any(hit(o) and o.get("rigged") for o in src["outputs"]): raise HTTPException(400, "texture the model first, then rig it: texturing would lose the bones")
     refs = refs_for(src)
     if not all(os.path.exists(f) for f in refs.values()): raise HTTPException(400, "the reference images are gone")
     entry = next(o for o in src["outputs"] if hit(o))
@@ -1932,8 +2079,9 @@ def api_cancel(jid: str):
             except Exception as e: log(f"couldn't file away '{j['name']}': {e}")
         elif j["status"] == "running":
             j["cancel"] = True
-            if current["proc"]:
-                os.killpg(current["proc"].pid, signal.SIGTERM)
+            if (proc := current["proc"]):
+                try: os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError: pass             # it just ended by itself
         save()
     return {"ok": True}
 
@@ -2011,24 +2159,41 @@ def api_meta(path: str):
                 if o["path"] == path or o.get("work") == path: return o.get("meta", {})
     return {}
 
+class LinkReq(BaseModel):
+    path: str
+
+@app.post("/api/link")
+def api_link(r: LinkReq):
+    """A download address for one file that works for an hour without signing in, for tools that can't send a key."""
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(404, "no such file")
+    exp = str(int(time.time()) + LINK_SECONDS)
+    return {"url": "/file?" + urllib.parse.urlencode({"path": r.path, "exp": exp, "sig": link_sig(r.path, exp)}), "seconds": LINK_SECONDS}
+
+@app.get("/api/models")
+def api_models():
+    """The models the studio knows: which are downloaded, their licence, the sizes there are and what suits this card, and the downloads."""
+    return {"models": catalog.status(config()), "checked": os.path.isdir(catalog.ROOT), "repo": updater.REPO} | downloads.info(config()) | disk_stats()
+
 @app.api_route("/file", methods=["GET", "HEAD"])
 def api_file(path: str):
     if not readable(path) or not os.path.isfile(path):
         raise HTTPException(404)
-    return FileResponse(path, filename=os.path.basename(path) if path.endswith(".glb") else None)
+    return FileResponse(path, filename=os.path.basename(path) if path.endswith((".glb", ".zip")) else None)
 
 # ---------------------------------------------------------------- account endpoints
 def me():
     name, info = auth.current.get(), auth.request_info.get()
     u = auth.store()["users"].get(name or "", {})
     return {"name": name, "roles": u.get("roles", []), "how": info.get("how"), "ip": info.get("ip"),
-            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material", "gen.3d.rip")},
+            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material", "gen.3d.rip", "gen.3d.rig")},
             "has_password": bool(u.get("password")), "api_enabled": bool(u.get("api", {}).get("enabled")),
             "has_key": bool(u.get("api", {}).get("key")), "key_hint": u.get("api", {}).get("hint", "")}
 
 @app.get("/api/health")
 def api_health():
-    return {"ok": True}
+    """503 when the queue can't run any more (Docker then shows the container as unhealthy); warnings are problems it can get over."""
+    dead = [n for n, t in threads.items() if not t.is_alive()]
+    return JSONResponse({"ok": not dead, "stopped": dead, "warnings": sorted(trouble)}, 503 if dead else 200)
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page():
@@ -2217,8 +2382,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, library
-boards.mount(app, sys.modules[__name__]); library.mount(app, sys.modules[__name__])
+import sys, boards, downloads, library, packs, storage, styles
+for m in (boards, library, packs, storage, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():
@@ -2271,7 +2436,8 @@ if __name__ == "__main__":
     try: config()
     except Exception as e: log(f"config problem: {e}")
     log(f"GPU: {gpu.name} ({gpu.family}), fan control {'on' if gpu.fan_controllable else 'not available'}")
-    threading.Thread(target=worker, daemon=True).start()
-    threading.Thread(target=watcher, daemon=True).start()
+    for name, fn in (("worker", worker), ("watcher", watcher)):
+        threads[name] = threading.Thread(target=fn, daemon=True, name=name); threads[name].start()
+    downloads.start()
     updater.schedule(lambda: queue_update("now", auto=True))
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8190")), log_level="warning")

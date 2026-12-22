@@ -19,6 +19,10 @@ A local web app with one GPU queue for game assets:
   *Redraw*, *Regenerate*, *Focus* (one outlined detail) and *Upscale* (2× or 4×, up to 4096 px) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
+- **Asset packs**: a folder, or a whole project, as one `.zip` for a game project: named models as `.glb` and `.fbx` with levels
+  of detail, collision shapes and textures, plus thumbnails, a manifest and the licence of every model that was used
+- **Bones and animation**: gives a standing two-legged character a skeleton and the clips idle, walk, run and wave
+- **Styles and batches**: one look for a whole set, and a list of prompts queued in one go
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
 - Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
   discrete Radeons
@@ -48,9 +52,28 @@ Needs Docker with Compose. NVIDIA also needs the NVIDIA Container Toolkit.
 
 ```bash
 bash scripts/download-models.sh --plan   # what suits your card, with download sizes and VRAM estimates; downloads nothing
-bash scripts/download-models.sh          # ~55 GB into ./models; SKIP_QWEN=1 leaves out Qwen-Image, SKIP_PAINT_FULL=1 the full Paint model, SKIP_PAINT21=1 Paint 2.1 (~11.5 GB)
 docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
+
+Then open **Settings → Models and disk** and download the models you want. For each image model the size that suits your card is chosen
+already, with settings to match; pick another (Q4_K_M, Q8_0…) if you like, and change to a different one later. Only the 8 GB choices for klein 4B and
+Qwen have been tested, the rest are estimates: **Tell us how it runs** on a model opens a GitHub issue to fill in. When a model is ready, **Settings** next to it opens
+its own settings. Downloads run next to the job queue and go on after a restart.
+
+*Coming from an older version?* The studio could only read the models folder then. `git pull` and `docker compose -f … up -d` once, with the
+queue empty; with a compose file of your own, take `:ro` off its `/models` line first.
+
+Or download from the command line, before or after starting it:
+
+```bash
+bash scripts/download-models.sh                          # the usual set: ~94 GB into ./models for an 8 GB card, more for a bigger one
+bash scripts/download-models.sh klein --size Q4_K_M      # one model, in a size of your choice
+```
+
+To download less, put any of these in front: `SKIP_AUDIO=1` (28 GB), `SKIP_PAINT21=1` (11 GB), `SKIP_QWEN=1` (11 GB), `SKIP_PAINT_FULL=1`
+(5 to 10 GB). Or name just the models you want: `bash scripts/download-models.sh klein triposg`. Every file is pinned to one version and
+checked before it is used, and a download that was cut off goes on where it stopped. `--status` lists what you have and `--verify` checks every
+file for damage. A model that isn't downloaded isn't offered in the studio.
 
 The image models' files are picked for the size of your card (`VRAM=16` in front overrides what it finds). Estimated VRAM
 for one 1024×1024 picture, which editing raises with every reference:
@@ -103,6 +126,37 @@ then replaces an update installed from the page.
 message becomes the release notes: `git tag -a v0.2.0 && git push origin v0.2.0`. GitHub builds both images (about an hour)
 and publishes the release if they pass. If the change needs a rebuilt image, raise `docker/IMAGE_VERSION` too. A fork can point its studio at itself with the `UPDATE_REPO` environment variable.
 
+## Asset packs
+
+**Export pack…** on any folder makes a job that builds the `.zip` and puts it in that folder:
+
+```
+Goblin-Market/
+  Models/SM_OakBarrel/   SM_OakBarrel.glb, _LOD1.glb, _LOD2.glb, UCX_SM_OakBarrel.glb (collision), SM_OakBarrel.fbx, T_OakBarrel_BaseColor.png...
+  Images/  Audio/  Materials/MAT_MossyStone/  Thumbnails/
+  manifest.json          every asset: files, sizes, checksums, faces, prompt, seed, licence
+  LICENCES.txt           what each model used allows, and what to check yourself
+```
+
+- Each level of detail has half the faces of the one before and uses the same textures. In the `.fbx` the names are the ones
+  Unity (`_LOD0`, `_LOD1`…) and Unreal (`UCX_…`) look for.
+- The dialog shows what may be sold before you export; *Only what may be sold* leaves the rest out. An asset counts as every model behind it:
+  the picture, the shape and the texture. This is a summary of the licences, not legal advice.
+- The `.fbx` carries colour and normal maps; roughness and metal are in the `.glb` and the separate textures.
+
+**Add bones…** on a model (texture it first) makes a new `.glb` with a skeleton and four clips. It fits the bones to the shape on the CPU,
+without an AI model, so it has rules: one character, standing on two legs, facing forward, arms held away from the body. It refuses what it can't
+read, and very bulky or shaggy characters may stretch at the joints: **Joints…** shows how it came out and lets you correct a joint. Models with
+bones are exported as `.glb` only, without levels of detail.
+
+## When something goes wrong
+
+- **A step fails**: it is tried once more, then the job fails. Settings → Limits and retries → *Attempts* (`system.max_attempts`, 2) changes that;
+  each failed try keeps its log as `….try1.log`. Steps that worked aren't repeated.
+- **The disk fills up**: the queue waits while less than 2 GB is free (`system.min_free_disk_gb`) and goes on by itself. Settings → Models and disk
+  shows what takes the space and can delete working folders that nothing uses any more.
+- **Monitoring**: `GET /api/health` answers 503 if the queue has stopped for good, and lists passing problems under `warnings`.
+
 ## Accounts
 
 Out of the box there is one user, `studio` (Admin, no password), auto-logged-in from this computer and
@@ -125,7 +179,7 @@ asset-studio/
   inbox/      drop files here and they join the queue: images/, models/, textures/
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
-              (kinds: images, models, textures, materials, audio, rips, updates)
+              (kinds: images, models, textures, materials, audio, rips, rigs, packs, updates)
   system/     the queue, the list of folders, and caches (leave alone)
 ```
 
@@ -149,6 +203,7 @@ stage, each a set of named profiles that appear as tick boxes in the UI:
 
 - `t2i`: text → image models (stable-diffusion.cpp). To test a new model next to an old one, copy a
   profile under a new name (e.g. `qwen` → `qwen3`), point its `files` at the new model and tick both.
+- `styles`: the style presets, each a `prompt` with `{prompt}` where yours goes (Settings → Styles).
 - `i2m`: image → 3D models. `input` is `single` or `views`; `code` is `hy3dshape` (Hunyuan3D-2.1) or
   `hy3dgen` (2.0/2mv); `model`/`load_args` say which weights. Tick several to get one model each.
 - `m2t`: texturing. `method` is `project`, `hunyuan-paint` (with `paint_model`: the turbo or full Paint
@@ -162,7 +217,7 @@ Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:
 ## Tuning for your GPU
 
 **Settings** is split in two. *Pipeline* (Text → image, Turnaround, Image → 3D, Texture, Finishing, Materials, Audio)
-holds what gets made and how it looks; *Hardware* (Graphics card, Memory limits) holds how the work fits your computer.
+holds what gets made and how it looks; *Hardware* (Graphics card, Limits and retries) holds how the work fits your computer.
 They are the studio's defaults: any one job can change them on the studio page, under **Choose steps… → Advanced**
 (agents and scripts: `tune`, with every setting and its range listed at `GET /api/tuning`). A job's own value wins over
 the model's profile, which wins over the graphics card settings. Memory settings on a job need the System administrator role.
@@ -216,10 +271,19 @@ Other things to tune:
 | Model | Licence | Selling assets made with it |
 |---|---|---|
 | FLUX.2 klein 4B | Apache-2.0 | Yes, anywhere |
-| TripoSG | MIT | Yes, anywhere |
-| Project texturing, finishing, materials | this repo (MIT) | Yes, anywhere |
-| Hunyuan3D-2.1, 2mv, 2.0 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
+| FLUX.2 klein 9B | FLUX Non-Commercial | **No** |
+| FLUX 3 Image Klein | FLUX Kommunity | Yes, if you make under US$5M a year |
 | Qwen-Image-2.1 | Qwen Research | **No**: research and evaluation only |
+| TripoSG | MIT | Yes, anywhere |
+| Hunyuan3D-2.1, 2mv, 2.0 Paint, 2.1 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
+| Project texturing, finishing, materials, bones | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
+| RealESRGAN x4 (upscaling) | BSD-3-Clause | Yes, anywhere |
+| ACE-Step 1.5, Chatterbox | MIT | Yes, anywhere |
+| Kokoro | Apache-2.0 | Yes, anywhere |
+| Stable Audio 3 Small SFX | Stability AI Community | Yes, if you make under US$1M a year |
+
+The studio works from the same list (`scripts/models.json`) and shows it under Settings → Models and disk and in every pack.
+From 16 GB of VRAM up, klein 9B is ticked instead of 4B: untick it for anything you want to sell.
 
 For a game sold worldwide, the clear route is klein → TripoSG (or a turnaround with the Hunyuan
 view-set model, if you'll never sell in those regions) → Project texturing.

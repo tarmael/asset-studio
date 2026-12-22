@@ -1,0 +1,15 @@
+# What the tests need: the app's own packages, without torch and the model code
+fastapi
+uvicorn
+python-multipart
+httpx
+httpx2
+mcp==2.4.0
+numpy
+scipy
+pillow
+trimesh
+networkx
+pymeshlab
+pygltflib
+opencv-python-headless

@@ -85,8 +85,8 @@ async def post(ctx, path, body=None): return (await call(ctx, "POST", path, json
 def summary(j, log_lines=0):
     """The parts of a job an agent needs."""
     out = {k: j.get(k) for k in ("id", "kind", "name", "status", "stage", "overall", "error", "user",
-                                 "parent", "source", "created", "started", "finished") if j.get(k) not in (None, "")}
-    out["outputs"] = [{k: o[k] for k in ("type", "path", "model", "method", "seed", "seconds") if o.get(k) is not None}
+                                 "parent", "source", "created", "started", "finished", "retries") if j.get(k) not in (None, "")}
+    out["outputs"] = [{k: o[k] for k in ("type", "path", "model", "method", "seed", "seconds", "rigged", "preview", "clips", "notes", "assets", "licence", "left_out") if o.get(k) is not None}
                       for o in j.get("outputs", [])]
     if log_lines and j.get("log"): out["log_tail"] = j["log"][-log_lines:]
     return out
@@ -102,12 +102,12 @@ async def whoami(ctx: Context) -> dict:
 async def list_models(ctx: Context) -> dict:
     """The models this user may use, with descriptions and defaults: text-to-image models, single-image
     and view-set 3D shape models, texture methods (repaint ones can repaint areas), audio profiles,
-    and the studio's GPU and queue length."""
+    style presets, models that aren't downloaded, and the studio's GPU and queue length."""
     s = await get(ctx, "/api/state")
     return {"text_to_image": s["profiles"], "default_text_to_image": s["default_models"],
             "image_editing": s["edit_models"], "image_to_3d": s["shapes"], "default_image_to_3d": s["default_shapes"],
             "texture_methods": s["tex_methods"], "repaint_methods": s["repaint_methods"],
-            "audio": s["audio"], "finishing_defaults": s.get("finish"), "gpu": (s.get("gpu") or {}).get("name"),
+            "audio": s["audio"], "styles": s.get("styles", {}), "not_downloaded": s.get("not_downloaded", {}), "finishing_defaults": s.get("finish"), "gpu": (s.get("gpu") or {}).get("name"),
             "queued_or_running": sum(j["status"] in ("queued", "running") for j in s["jobs"]),
             "config_error": s.get("config_error")}
 
@@ -128,20 +128,60 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
                          then_3d: bool = False, shapes: list[str] | None = None, steps_3d: int | None = None,
                          texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False,
                          faces: int | None = None, height_m: float | None = None,
-                         tune: dict | None = None) -> dict:
+                         tune: dict | None = None, style: str = "", folder: str = "") -> dict:
     """Queue text -> image, one image per model per count. models: names from list_models (empty = defaults).
     then_3d: also turn every image into a 3D model (shapes: single-image 3D models; texture: texture methods,
     e.g. ["project"]). turnaround: draw front, side and back views of one character and build one view-set
     model from them. faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
-    tune: any other setting, see list_settings.
+    tune: any other setting, see list_settings. style: a preset from list_models, for one look across assets.
+    folder: the id of a library folder for the results (list_folders).
     Returns the job; use wait_for_job with follow_pipeline=true to wait for the 3D/texture follow-ups too."""
     body = {"prompt": prompt, "models": models or [], "count": count, "seed": seed, "width": width,
             "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "shape": shapes or [],
             "texture": texture or [], "tex_prompt": texture_prompt,
-            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}}
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}, "style": style, "folder": folder}
     if steps: body["steps"] = steps
     if steps_3d: body["steps3d"] = steps_3d
     return summary(await post(ctx, "/api/t2i", body))
+
+
+@mcp.tool()
+async def generate_batch(ctx: Context, prompts: list[str], names: list[str] | None = None, style: str = "",
+                         models: list[str] | None = None, count: int = 1, seed: int = -1, width: int = 1024, height: int = 1024,
+                         then_3d: bool = False, shapes: list[str] | None = None, texture: list[str] | None = None,
+                         faces: int | None = None, height_m: float | None = None, folder: str = "") -> list[dict]:
+    """Queue up to 100 prompts at once, one job each, all with the same settings and style: for a set of matching assets.
+    names: one per prompt, in the same order (optional). The other settings are those of generate_image. Returns the jobs."""
+    if names and len(names) != len(prompts): raise StudioError("names needs one entry per prompt")
+    body = {"prompts": [{"prompt": p, "name": (names or [""] * len(prompts))[i]} for i, p in enumerate(prompts)], "style": style, "models": models or [],
+            "count": count, "seed": seed, "width": width, "height": height, "then3d": then_3d, "shape": shapes or [], "texture": texture or [],
+            "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "folder": folder}
+    return [summary(j) for j in (await post(ctx, "/api/batch", body))["jobs"]]
+
+
+@mcp.tool()
+async def list_folders(ctx: Context) -> list[dict]:
+    """The projects and folders of the library: id, name and path. "unsorted" stands for what is in no folder."""
+    return [{k: f.get(k) for k in ("id", "name", "path")} for f in await get(ctx, "/api/folders")]
+
+
+@mcp.tool()
+async def rig_model(ctx: Context, model_path: str, joints: dict[str, list[float]] | None = None) -> dict:
+    """Queue bones and basic animation (idle, walk, run, wave) for one character standing on two legs, facing +Z, arms
+    away from the body. Texture it first. The result is a new .glb; look at its preview with view_image: joints that are
+    in the wrong place can be corrected by rigging the result again with joints={"LeftLowerArm": [x, y, z]}."""
+    return summary(await post(ctx, "/api/rig", {"path": model_path, "joints": joints or {}}))
+
+
+@mcp.tool()
+async def export_pack(ctx: Context, name: str = "", folder: str = "", paths: list[str] | None = None, lods: int = 2,
+                      collision: int = 1, fbx: bool = True, textures: bool = True, sellable_only: bool = False, check_only: bool = False) -> dict:
+    """Queue an asset pack: one .zip with named models (.glb, .fbx, levels of detail, collision shapes), pictures, material
+    maps, audio, thumbnails, manifest.json and LICENCES.txt. Give a folder (id from list_folders, everything in it) or paths.
+    lods: 0-4 extra levels, collision: 0-16 shapes per model. sellable_only: leave out what may not be sold.
+    check_only: don't make it, only tell what would be in it and what its licences allow. Get the .zip with download_output."""
+    body = {"name": name, "folder": folder, "paths": paths or [], "lods": lods, "collision": collision, "fbx": fbx, "textures": textures, "sellable_only": sellable_only}
+    return await post(ctx, "/api/export/check", body) if check_only else summary(await post(ctx, "/api/export", body))
 
 
 @mcp.tool()
@@ -334,15 +374,13 @@ async def view_image(ctx: Context, path: str) -> Image:
 
 @mcp.tool()
 async def download_output(ctx: Context, path: str, dest_dir: str = "") -> dict:
-    """Get a finished file (image, .glb model, map, audio) from the studio.
+    """Get a finished file (image, .glb model, map, audio, .zip pack) from the studio.
     Local server: saves it on this computer (dest_dir, default ASSET_STUDIO_DOWNLOADS or ~/asset-studio-downloads)
-    and returns local_path. Remote (/mcp) server: returns a url to fetch with your API key in an
-    Authorization: Bearer header (e.g. curl -H "Authorization: Bearer $KEY" -o file "<url>")."""
+    and returns local_path. Remote (/mcp) server: returns a url that works for an hour without signing in
+    (e.g. curl -o file "<url>")."""
     if EMBEDDED:
-        await call(ctx, "HEAD", "/file", params={"path": path})          # exists, and this user may read it
-        from urllib.parse import quote
-        return {"url": f"{EMBEDDED['url'](_request(ctx))}/file?path={quote(path)}",
-                "filename": os.path.basename(path), "needs": "Authorization: Bearer <your API key>"}
+        l = await post(ctx, "/api/link", {"path": path})                 # (only if this user may read it)
+        return {"url": EMBEDDED["url"](_request(ctx)) + l["url"], "filename": os.path.basename(path), "valid_seconds": l["seconds"]}
     r = await call(ctx, "GET", "/file", params={"path": path})
     d = os.path.expanduser(dest_dir or DOWNLOADS); os.makedirs(d, exist_ok=True)
     local = os.path.join(d, os.path.basename(path))

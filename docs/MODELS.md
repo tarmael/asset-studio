@@ -9,13 +9,15 @@ Three sections, one per stage. Each has named `profiles`; tick several to get on
 ## Will it fit my GPU?
 
 `bash scripts/download-models.sh --plan` lists the image models with the files, download size and estimated VRAM for your card
-(the table is `scripts/image_models.py`). Rough guide for the model weights on the GPU at once:
+(the table is in `scripts/models.json`). Rough guide for the model weights on the GPU at once:
 
 | VRAM | Text → image | Image → 3D | Texture |
 |---|---|---|---|
 | 8 GB | klein Q6_K, FLUX 3 UD-Q4_K_XL, Qwen Q4_K_S, text encoder on CPU | 2.1 with `shape_resident_gb` 3.5, 2mv turbo | Paint turbo (5 GB peak) |
 | 12–16 GB | klein 4B Q8_0 with its text encoder on GPU; at 16 GB klein 9B Q8_0 with its encoder on CPU | 2.1 fully resident | Paint turbo or full (6.3 GB peak) |
 | 24 GB+ / Strix Halo | anything here, F16 if you like | everything resident | everything |
+
+Settings → Models and disk shows this for every size of each image model, and downloads it. The text encoder goes on the card when there is room for it.
 
 Rules of thumb:
 - A GGUF quant uses about its file size in VRAM, plus 1–2 GB to work in at 1024×1024.
@@ -87,6 +89,15 @@ Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder`
 
 All are optional in `config.json`; missing keys use the built-in defaults.
 
+## styles: one look for many assets
+
+```json
+"styles": {"profiles": {"toon": {"description": "Cartoon, bold and clean", "prompt": "{prompt} Cartoon game asset, rounded shapes...", "negative": ""}}}
+```
+
+Your prompt goes where it says `{prompt}`. Pick one next to the prompt, with `style: toon` in a prompt file, or as `style` over the API.
+Without this section the five built-in ones are used.
+
 ## m2t: texturing
 
 | `method` | Extra keys | What it does |
@@ -124,3 +135,17 @@ own environment (`/audio/<env>/bin/python`, built by `docker/Dockerfile.audio`) 
 
 The audio engines need library versions that clash with the 3D ones, so `docker/Dockerfile.audio` builds them
 into separate venvs on top of a finished image, reusing its PyTorch, and builds torchaudio from source to match.
+
+## scripts/models.json: what can be downloaded
+
+The list behind `download-models.sh`, Settings → Models and disk, and the licences in asset packs. To add a model:
+
+1. Under `models`, add an entry: `title`, `kind` (`t2i`, `i2m`, `m2t` or `audio`), `licence` and its `files` (paths under the models folder).
+   An image model has `sizes` (name → file) and `tiers` (card size in GB → model file, text encoder, and `cpu` or `gpu` for the encoder: the choice for that card)
+   instead of `files`; add a card size to `tested` once someone has really run it. Other kinds have `profiles`: what goes into `config.json` with the model.
+2. Under `files`, add each file with only its Hugging Face `repo` and `file`.
+3. `python3 scripts/get_models.py lock <name>` fills in the version, size and checksum. Run it again to move to a newer version.
+4. `bash scripts/download-models.sh <name>`, which also adds its profile to `config.json`.
+
+`licence.sell` is `yes`, `limited` or `no`; `note` is shown next to it. A model of your own that isn't in the list works too, but its licence counts as
+unknown in a pack. Say what it is in its profile: `"licence": {"name": "MIT", "sell": "yes"}`.

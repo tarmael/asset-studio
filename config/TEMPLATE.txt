@@ -4,6 +4,7 @@
 # A file with no --- line is treated as all prompt, with every setting at its default.
 #
 # models:   klein, qwen, or both separated by commas. "all" = every profile.
+# style:    a style preset, e.g. low-poly (Settings -> Styles). Its words are added to your prompt.
 # count:    how many images per model (each gets the next seed up).
 # seed:     -1 = random. Set a number to reproduce an image exactly.
 # size:     WIDTHxHEIGHT, multiples of 16. Bigger = slower and more VRAM.

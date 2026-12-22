@@ -74,6 +74,8 @@ def moved(old, new):
     fix = lambda p: new + p[len(old):] if p and (p == old or p.startswith(old + "/")) else p
     for j in S.state["jobs"]:
         for o in j["outputs"]: o["path"] = fix(o["path"])
+        if j["kind"] == "export": j["params"]["items"] = [fix(p) for p in j["params"].get("items", [])]
+        if j["kind"] == "rig": j["params"]["from"] = fix(j["params"].get("from"))
     for f in folders():
         if f.get("cover"): f["cover"] = fix(f["cover"])
 

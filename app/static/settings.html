@@ -67,6 +67,10 @@ input[type=checkbox]{accent-color:var(--acc);margin-top:8px}
 .key{font:13px ui-monospace,monospace;background:var(--bg);border:1px solid var(--acc);border-radius:7px;padding:8px;word-break:break-all;margin:6px 0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
 .ok{color:var(--ok)} .err{color:var(--bad)}
+.mdl{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0}
+.mdl .hd{display:flex;gap:4px 10px;align-items:baseline;flex-wrap:wrap} .mdl .hd span{font-size:12px}
+.mdl select{width:auto;max-width:100%}
+.mdl progress{width:100%;height:8px;accent-color:var(--acc)}
 details summary{cursor:pointer;color:var(--dim);font-size:12px;margin:6px 0}
 input[type=password]{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px}
 </style>
@@ -92,8 +96,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 // Pipeline = what gets made and how it looks. Hardware = how the work fits this computer. Nothing is in both.
 const GROUPS = [
-  ["Pipeline", "What gets made, and how it looks", {t2i: "Text → image", turnaround: "Turnaround", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", audio: "Audio"}],
-  ["Hardware", "How the work fits this computer", {gpu: "Graphics card", system: "Memory limits"}],
+  ["Pipeline", "What gets made, and how it looks", {_models: "Models and disk", t2i: "Text → image", styles: "Styles", turnaround: "Turnaround", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", audio: "Audio"}],
+  ["Hardware", "How the work fits this computer", {gpu: "Graphics card", system: "Limits and retries"}],
   ["Accounts", "Who can use the studio", {_me: "My account", _users: "Users", _access: "Auto-login"}],
   ["Studio", "The program itself", {_update: "Updates"}],
   ["Expert", "", {_raw: "Raw config.json"}]];
@@ -114,7 +118,7 @@ let cfg = null, tab = null, dirty = false, ME = null, D = null;      // D: the w
 
 function setMsg(t, cls = "") { $("#msg").textContent = t; $("#msg").className = cls; }
 function markDirty() { dirty = true; setMsg("Unsaved changes", "dirty"); }
-const isAccount = t => ["_me", "_users", "_access", "_update"].includes(t);     // pages that save by themselves
+const isAccount = t => ["_me", "_users", "_access", "_update", "_models"].includes(t);     // pages that save by themselves
 // a section with the built-in values filled in where config.json leaves them out
 const sect = s => ({...(D?.defaults?.[s] || {}), ...(cfg[s] || {})});
 const inDefaults = sec => (D.in_defaults || []).includes(sec);
@@ -126,7 +130,7 @@ async function load(keepMsg) {
     D = await (await fetch("/api/config")).json(); cfg = D.config; 
   } else { cfg = {}; D = null; }
   dirty = false; if (!keepMsg) setMsg("");
-  const shown = t => t === "_me" ? true : isAccount(t) && t !== "_update" ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
+  const shown = t => t === "_me" ? true : isAccount(t) && !["_update", "_models"].includes(t) ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
   tab ||= new URLSearchParams(location.search).get("tab");
   const all = GROUPS.map(([g, sub, items]) => [g, sub, Object.entries(items).filter(([t]) => shown(t))]).filter(g => g[2].length);
   if (!all.some(g => g[2].some(([t]) => t === tab))) tab = all[0][2][0][0];
@@ -184,7 +188,7 @@ function profileCard(sec, name, p) {
     ${row("Description", `<textarea rows="2" class="plain" aria-label="Description" ${at([...base, "description"], "str")}>${esc(p.description)}</textarea>`)}
     ${restD.map(k => raw(sec, k, vals[k], [...own, k])).join("")}
     ${main.length ? main.map(f => tuned(f, [...own, f.key], vals[f.key])).join("") : `<p class="help">Save to see this model's settings.</p>`}
-    ${hw.length ? `<p class="help">How much memory it uses is set under Hardware. <button class="btn s" data-go="system">Memory limits</button></p>` : ""}
+    ${hw.length ? `<p class="help">How much memory it uses is set under Hardware. <button class="btn s" data-go="system">Limits and retries</button></p>` : ""}
     <details class="files"><summary>Files and engine</summary>${rest.map(k => raw(sec, k, p[k], [...base, k])).join("")}
       <button class="btn s" data-addkey="${esc(name)}">+ Field</button></details>
     <div class="row"><button class="btn s" data-dup="${esc(name)}">Duplicate</button><button class="btn s bad" data-del="${esc(name)}">Delete</button></div></div></details>`;
@@ -232,23 +236,121 @@ function gpuPage() {
 }
 function memoryPage() {
   const list = Object.entries(cfg.m2t.profiles).map(([n, p]) => [n, p, (D.fields.m2t[n] || []).filter(f => f.hw)]).filter(x => x[2].length);
-  return `<section>${sectionHead("System RAM")}${num("RAM freed on demand (GB)", ["system", "free_ram_extra_gb"], (cfg.system || {}).free_ram_extra_gb,
+  const sys = cfg.system || {}, d = D.defaults.system;
+  return `<section>${sectionHead("Failed steps")}${row("Attempts", `<input type="number" step="1" min="1" max="10" aria-label="Attempts" ${at(["system", "max_attempts"], "num", true)} value="${esc(sys.max_attempts)}" placeholder="${d.max_attempts}">`,
+      "How often each step of a job is tried before the job counts as failed. 2 = one retry, 1 = none. Steps that worked aren't repeated.")}</section>
+    <section>${sectionHead("Disk")}${num("Keep free (GB)", ["system", "min_free_disk_gb"], sys.min_free_disk_gb, "The queue waits while less than this is free, and goes on by itself once there is room. 0 = don't check.", d.min_free_disk_gb)}</section>
+    <section>${sectionHead("System RAM")}${num("RAM freed on demand (GB)", ["system", "free_ram_extra_gb"], (cfg.system || {}).free_ram_extra_gb,
       "Some systems (ZFS, for one) keep a large file cache that Linux doesn't count as free. Enter how much it gives back, so models aren't refused for lack of RAM. 0 = believe Linux.", 0)}</section>
     <section>${sectionHead("Limits per model")}<p class="help">Exceptions for the models that need the most memory. Leave the first two alone to follow Graphics card.</p>
       ${list.map(([n, p, fs]) => `<h3 class="stage">${esc(n)}</h3>${fs.map(f => tuned(f, ["m2t", "profiles", n, f.key], p[f.key])).join("")}`).join("") || `<p class="help">No Paint models set up.</p>`}</section>`;
 }
+function stylesPage() {
+  cfg.styles ??= structuredClone(D.defaults.styles); const P = cfg.styles.profiles ??= {};
+  const area = (n, k, label, v, help, rows) => row(label, `<textarea rows="${rows}" class="plain" aria-label="${label}" ${at(["styles", "profiles", n, k], "str", k === "negative")}>${esc(v)}</textarea>`, help);
+  return `<section>${sectionHead("Styles", `<button class="btn s" data-add>+ New</button>`)}<p class="help">One look for a whole set of assets: picked next to the prompt, and in batches.</p>
+    ${Object.entries(P).map(([n, p]) => `<details class="prof" data-prof="${esc(n)}"${openProfs.has("styles" + n) ? " open" : ""}><summary><b>${esc(n)}</b><span>${esc(p.description)}</span></summary><div class="in">
+      ${area(n, "description", "Description", p.description, "", 1)}${area(n, "prompt", "Prompt", p.prompt, "Your own words go where it says {prompt}.", 5)}${area(n, "negative", "Negative prompt", p.negative, "Does nothing on models whose prompt strength is 1.", 1)}
+      <div class="row"><button class="btn s" data-dup="${esc(n)}">Duplicate</button><button class="btn s bad" data-del="${esc(n)}">Delete</button></div></div></details>`).join("") || `<p class="help">No styles.</p>`}</section>`;
+}
+const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
+const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "not known", no: "not for commercial use"};
+let mdlTimer = null, mdlError = {}; const mdlPick = {};                    // the size chosen per model, until it is downloaded
+const mdlBusy = d => d.status === "queued" || d.status === "downloading";
+const mdlLeft = s => s === undefined ? "" : s > 5400 ? `, about ${Math.round(s / 3600)} hours left` : s > 90 ? `, about ${Math.round(s / 60)} minutes left` : ", nearly there";
+const mdlSays = d => d.status === "queued" ? "Waiting for the download before it…" : d.done >= d.bytes ? "Checking the files…"
+  : `${gb(d.done)} of ${gb(d.bytes)}${d.per_second ? ` · ${gb(d.per_second)}/s${mdlLeft(d.seconds_left)}` : ""}`;
+const mdlState = m => JSON.stringify(m.downloads.map(d => [d.model, d.size, d.status, d.error]));
+// what a size needs on this card, in words
+function sizeNotes(z, c) {
+  const card = `${[8, 11, 18].includes(Math.round(c.gb)) ? "an" : "a"} ${Math.round(c.gb)} GB`;
+  return `${z.recommended ? (z.tested ? `<b class="ok">Suits your card.</b> Tested on ${card} card.` : `<b>Our pick for ${card} card.</b> An estimate, not tested yet.`) : z.fits ? "Should fit your card. An estimate, not tested." : `<b class="err">Probably too big for ${card} card.</b> It may run out of memory.`}
+    Needs about ${z.vram_gb} GB on the card${z.ram_gb ? ` and ${z.ram_gb} GB of ordinary memory, where the text encoder runs` : ", with the text encoder on it too, which is faster"}.${c.amd && z.over_4gib ? ` <span class="err">It is one file over 4 GB, which some AMD drivers can't load.</span>` : ""}`;
+}
+function modelCard(x, m) {
+  const d = m.downloads.find(q => q.model === x.name), Z = m.sizes[x.name], busy = d && mdlBusy(d), why = m.problems[x.name], c = m.card;
+  const using = Z && Z.find(z => z.in_use), pick = Z && (Z.find(z => z.size === (busy ? d.size : mdlPick[x.name])) || (using && using.here && using) || Z.find(z => z.recommended));
+  const have = Z ? pick.here : x.state === "here", ready = Z ? using && using.here : have && (x.profiles.length || x.kind === "tool"), toGet = Z ? pick.to_get : x.size;
+  const part = x.state === "incomplete" && !ready, prof = x.profiles[0], set = Z ? have && pick.in_use : ready;
+  const button = busy ? `<button class="btn s" data-stop="${esc(x.name)}">Stop</button>`
+    : set ? "" : have ? `<button class="btn" data-get="${esc(x.name)}">${Z && using ? `Use ${esc(pick.size)}` : "Add to the studio"}</button>`
+    : why ? "" : `<button class="btn" data-get="${esc(x.name)}">${part && !Z ? "Finish download" : "Download"}${Z || !part ? ` (${gb(toGet)})` : ""}</button>`;
+  return `<div class="mdl" data-mdl="${esc(x.name)}"><div class="hd"><b>${esc(x.title)}</b>
+      <span class="${ready ? "ok" : part ? "err" : "dim"}">${!m.checked ? "not checked" : ready ? `ready${using ? ` (${esc(using.size)})` : ""}` : busy ? "downloading" : have ? "downloaded, not set up" : part ? "not complete" : "not downloaded"}</span>
+      <span class="dim">${esc(x.licence.name)}: ${SELL[x.licence.sell]}</span></div>
+    ${x.licence.note ? `<div class="note">${esc(x.licence.note)}</div>` : ""}
+    ${Z ? `<div class="row"><label>Size <select data-size="${esc(x.name)}" aria-label="Size of ${esc(x.title)}"${busy ? " disabled" : ""}>${Z.map(z => `<option value="${esc(z.size)}"${z === pick ? " selected" : ""}>${esc(z.size)}${z.recommended ? " (suits your card)" : z.fits ? "" : " (too big?)"}${z.here ? " · downloaded" : ""}</option>`).join("")}</select></label>${button}</div>
+      <div class="note">${sizeNotes(pick, c)}</div>` : ""}
+    ${busy ? `<progress max="${d.bytes}" value="${d.done}" aria-label="Download of ${esc(x.title)}"></progress><div class="note" data-says>${esc(mdlSays(d))}</div>` : ""}
+    ${mdlError[x.name] ? `<p class="err" role="alert">${esc(mdlError[x.name])}</p>` : ""}${d && d.status === "failed" ? `<p class="err">${esc(d.error)}</p>` : d && d.status === "done" && d.note ? `<div class="note">${esc(d.note)}</div>` : ""}
+    ${!Z && button ? `<div class="row">${button}</div>` : ""}
+    ${m.terms[x.name] && !have ? `<div class="note">This one asks you to accept its terms: <a href="${esc(m.terms[x.name])}" target="_blank" rel="noopener" style="color:var(--acc)">open its page</a>, accept them, and create a read token in your Hugging Face settings.</div>
+      <div class="row"><input type="password" data-token aria-label="Hugging Face token" autocomplete="off" placeholder="${m.token ? "a token is saved" : "hf_…"}" style="width:auto;flex:1;max-width:340px"><button class="btn s" data-savetoken>Save token</button><span data-tokenmsg></span></div>` : ""}
+    ${ready ? `<div class="row">${prof ? x.profiles.map(p => `<button class="btn s" data-tweak="${esc(p)}">${x.kind === "t2i" && p.startsWith("m2t.") ? "Settings for repainting" : "Settings"}${x.profiles.filter(q => q.split(".")[0] === p.split(".")[0]).length > 1 ? `: ${esc(p.split(".").slice(1).join("."))}` : ""}</button>`).join("") : ""}
+      <a class="btn s" target="_blank" rel="noopener" href="${esc(report(x, using, m))}">Tell us how it runs</a></div>` : ""}</div>`;
+}
+// opens a GitHub issue to fill in and send; nothing is sent from here
+const report = (x, z, m) => `https://github.com/${m.repo}/issues/new?` + new URLSearchParams({title: `${x.title}${z ? " " + z.size : ""} on a ${Math.round(m.card.gb)} GB card`,
+  body: `Card: ${m.card.name}, ${m.card.gb} GB\nCard profile: ${m.card.profile}\nModel: ${x.title}${z ? `, ${z.size}, text encoder on the ${z.encoder.toUpperCase()}, estimated ${z.vram_gb} GB` : ""}\n\nDid it work?\nHow long did a job take?\nPeak VRAM (in the job's log):\nWhat did you change in the settings?\n`});
+async function renderModels() {
+  clearTimeout(mdlTimer); let m, st;
+  if (!$("[data-mdl]")) $("#body").innerHTML = `<section><h2>Models</h2><p class="help">Looking…</p></section>`;
+  try { [m, st] = await Promise.all([call("GET", "/api/models"), call("GET", "/api/storage")]) } catch (e) { if (tab === "_models") $("#body").innerHTML = `<section><h2>Models</h2><p class="err">${esc(e.message)}</p></section>`; return }
+  if (tab === "_models") drawModels(m, st);
+}
+function drawModels(m, st) {
+  const kinds = {t2i: "Pictures", i2m: "3D shapes", m2t: "Textures", audio: "Audio"}, by = {}, c = m.card; m.models.forEach(x => (by[kinds[x.kind] || "Other"] ??= []).push(x));
+  const D_ = st.folders, blocked = m.checked && !m.writable;
+  $("#body").innerHTML = `<section>${sectionHead("Models")}
+      <p>${c.found ? `Your card: <b>${esc(c.name)}, ${+c.gb.toFixed(1)} GB</b>.` : `Your card couldn't be read, so this assumes <b>${c.gb} GB</b>.`} ${c.chosen ? `Sizes are chosen for the card profile you picked, ${esc(c.profile)}.` : ""} <button class="btn s" data-goto="gpu">Graphics card</button></p>
+      <p class="help">The size that suits your card is chosen already, with settings to match. Except where it says tested, that is our estimate: <b>Tell us how it runs</b> helps us correct it. Bigger sizes are more exact and need more memory.
+Downloads run next to the job queue, are checked, and go on where they stopped.</p>
+      ${m.checked ? "" : `<p class="err">The models folder isn't there, so what is downloaded can't be checked.</p>`}
+      ${blocked ? `<p class="err">${esc(Object.values(m.problems)[0] || "")}</p>` : ""}
+      ${Object.entries(by).map(([k, l]) => `<h3 class="stage">${k}</h3>${k === "3D shapes" || k === "Textures" ? `<p class="help">One download for every card. How much of it sits on the card comes from the card profile, ${esc(c.profile)} (${c.profile_tested ? "tested" : "an estimate"}).</p>` : ""}${l.map(x => modelCard(x, m)).join("")}`).join("")}</section>
+    <section>${sectionHead("Disk")}<div class="f"><span>Free</span><div>${st.disk_free_gb ?? "?"} of ${st.disk_total_gb ?? "?"} GB</div></div>
+      ${Object.entries({library: "Library", jobs: "Working files of jobs", boards: "Ripping boards", inbox: "Inbox"}).map(([k, t]) => `<div class="f"><span>${t}</span><div>${gb(D_[k])}</div></div>`).join("")}
+      <div class="f"><span>Left over</span><div>${gb(st.leftover_bytes)} in ${st.leftovers.length} folders
+        <div class="note">Working folders of jobs that are off the list and have nothing in the library any more.</div>
+        ${st.leftovers.length ? `<details class="files"><summary>Show them</summary>${st.leftovers.map(x => `<div><code>${esc(x)}</code></div>`).join("")}</details><div class="row"><button class="btn s bad" id="clean">Delete them</button><span id="cleanmsg"></span></div>` : ""}</div></div></section>`;
+  const on = (sel, ev, fn) => $("#body").querySelectorAll(sel).forEach(b => b[ev] = () => fn(b));
+  const send = async (n, what, body) => { mdlError = {}; try { await call("POST", `/api/models/${n}/${what}`, body) } catch (e) { mdlError[n] = e.message } await reloadCfg(); renderModels() };
+  on("[data-size]", "onchange", b => { mdlPick[b.dataset.size] = b.value; drawModels(m, st); $(`[data-size="${b.dataset.size}"]`).focus() });
+  on("[data-get]", "onclick", b => { b.disabled = true; const n = b.dataset.get, s = $(`[data-size="${n}"]`); send(n, "download", {size: s ? s.value : null}) });
+  on("[data-stop]", "onclick", b => send(b.dataset.stop, "stop", {}));
+  on("[data-goto]", "onclick", b => go(b.dataset.goto));
+  on("[data-tweak]", "onclick", async b => {                  // that model's own settings, opened
+    const [sec, ...n] = b.dataset.tweak.split("."), name = n.join("."); await reloadCfg(); openProfs.add(sec + name); go(sec);
+    const el = [...document.querySelectorAll("[data-prof]")].find(e => e.dataset.prof === name); if (el) { el.scrollIntoView({block: "start"}); el.querySelector("summary").focus({preventScroll: true}) } });
+  on("[data-savetoken]", "onclick", async b => { const i = $("[data-token]"); try { await call("POST", "/api/models/token", {token: i.value}); renderModels() } catch (e) { flash($("[data-tokenmsg]"), e.message, false) } });
+  if ($("#clean")) $("#clean").onclick = async () => {
+    if (!confirm(`Delete ${st.leftovers.length} leftover working folders (${gb(st.leftover_bytes)})? This can't be undone. The library and the job list aren't touched.`)) return;
+    try { await call("POST", "/api/storage/clean", {}); renderModels() } catch (e) { flash($("#cleanmsg"), e.message, false) } };
+  // while something downloads only the bars move; the page is drawn again when one starts or ends
+  clearTimeout(mdlTimer); if (!m.downloads.some(mdlBusy)) return;
+  const was = mdlState(m), poll = async () => {
+    if (tab !== "_models") return; let n;
+    try { n = await call("GET", "/api/models") } catch { mdlTimer = setTimeout(poll, 3000); return }
+    if (tab !== "_models") return;
+    if (mdlState(n) !== was) { await reloadCfg(); return renderModels() }
+    n.downloads.filter(mdlBusy).forEach(d => { const el = $(`[data-mdl="${d.model}"]`); el.querySelector("progress").value = d.done; el.querySelector("[data-says]").textContent = mdlSays(d) });
+    mdlTimer = setTimeout(poll, 1500); };
+  mdlTimer = setTimeout(poll, 1500);
+}
+// a finished download changes config.json: fetch it again, unless there are edits here that aren't saved
+async function reloadCfg() { if (!dirty && ME.can.system) try { D = await call("GET", "/api/config"); cfg = D.config } catch {} }
 function render() {
   document.querySelectorAll("#nav button").forEach(b => { b.classList.toggle("on", b.dataset.t === tab); b.toggleAttribute("aria-current", b.dataset.t === tab) });
   $("#navsel").value = tab;
   $("#save").style.display = $("#reload").style.display = isAccount(tab) ? "none" : "";
-  if (isAccount(tab)) return ({_me: renderMe, _users: renderUsers, _access: renderAccess, _update: renderUpdate})[tab]();
+  if (isAccount(tab)) return ({_me: renderMe, _users: renderUsers, _access: renderAccess, _update: renderUpdate, _models: renderModels})[tab]();
   if (tab === "_raw") {
     $("#body").innerHTML = `<section>${sectionHead("config.json")}<p class="help"><code>${esc(D.path)}</code>\nThe whole file. Edits here replace everything when you save.</p>
       <textarea class="raw" id="raw" aria-label="config.json">${esc(JSON.stringify(cfg, null, 2))}</textarea></section>`;
     $("#raw").oninput = markDirty;
     return;
   }
-  $("#body").innerHTML = tab === "gpu" ? gpuPage() : tab === "system" ? memoryPage() : pipelinePage();
+  $("#body").innerHTML = tab === "gpu" ? gpuPage() : tab === "system" ? memoryPage() : tab === "styles" ? stylesPage() : pipelinePage();
 }
 
 function setAt(path, val) {                       // undefined removes it; missing sections are made on the way
@@ -315,7 +417,7 @@ $("#body").addEventListener("click", e => {
 $("#save").onclick = async () => {
   if (tab === "_raw" && !syncRaw()) return;
   if (document.querySelector("#body .bad-in")) return setMsg("Fix the fields marked red first", "err");
-  const r = await fetch("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({config: cfg})});
+  const r = await fetch("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({config: cfg, rev: D.rev})});
   if (r.ok) { setMsg("Saved. The next job uses it.", "ok"); const y = scrollY; await load(true); window.scrollTo(0, y) }
   else { const d = await r.json().catch(() => ({})); setMsg("Not saved: " + (d.detail || r.statusText), "err"); }
 };

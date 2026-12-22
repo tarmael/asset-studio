@@ -32,11 +32,12 @@ def load_mesh(path):
 # ---------------------------------------------------------------- reduce
 def reduce(path, faces):
     import pymeshlab
+    high = os.path.splitext(path)[0] + "_high.glb"
+    if not os.path.exists(path) and os.path.exists(high): os.replace(high, path)      # an earlier try was cut off here
     m = load_mesh(path)
     if len(m.faces) <= faces:
         print(f"{len(m.faces)} faces, already at or under {faces}: left as is")
         return
-    high = os.path.splitext(path)[0] + "_high.glb"
     os.replace(path, high)
     ms = pymeshlab.MeshSet()
     ms.add_mesh(pymeshlab.Mesh(vertex_matrix=m.vertices.astype(np.float64), face_matrix=m.faces.astype(np.int32)))

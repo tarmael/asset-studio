@@ -27,7 +27,7 @@ services:
       - ./asset-studio:/studio            # library/, inbox/, boards/, jobs/ (see README, Folders)
       - ./config:/studio/config           # config.json, TEMPLATE.txt, GUIDE.md, IDEAS.md
       - ./asset-studio/system:/data       # queue state and caches
-      - ./models:/models:ro
+      - ./models:/models             # Settings -> Models and scripts/download-models.sh save here
       - ./app:/opt/asset-studio/app:ro       # the studio's code: update with stop, git pull, start
       - ./scripts:/opt/asset-studio/scripts:ro
       # Discrete Radeon only, for fan control: mount the card's sysfs folder writable.

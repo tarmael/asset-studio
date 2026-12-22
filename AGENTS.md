@@ -23,7 +23,7 @@ Pick the build:
 | RX 5000/6000 (gfx101x/gfx103x) | `compose.rocm.yaml` | `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030`/`gfx1031`/`gfx1032`: AMD's dev builds, nightly, tell the user |
 | Older AMD, Intel, no GPU | none here | tell the user: not supported by these builds |
 
-Needs: about 60 GB free disk for models (SSD preferred), 32 GB RAM recommended, 8 GB+ VRAM (or 32 GB+
+Needs: about 100 GB free disk for the usual models (about 60 GB with `SKIP_AUDIO=1 SKIP_PAINT_FULL=1`; `--plan` gives the exact number) (SSD preferred), 32 GB RAM recommended, 8 GB+ VRAM (or 32 GB+
 unified memory on Strix Halo). If short on any of these, tell the user before downloading.
 
 ## 2. Tell the user about licences, and ask
@@ -43,22 +43,29 @@ Before downloading, tell the user:
 
 ```bash
 bash scripts/download-models.sh --plan          # show the user: files, sizes and VRAM estimates for this card
-SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./models, ~50 GB; resumable
+SKIP_PAINT_FULL=1 bash scripts/download-models.sh     # into ./models; resumable, every file is checked. SKIP_AUDIO=1 saves 28 GB
 docker compose -f compose.nvidia.yaml up -d --build               # or: GFX=... docker compose -f compose.rocm.yaml up -d --build
 ```
+
+The script exits with an error and names the models that aren't complete: run it again, it goes on where it stopped. It refuses to start when
+the disk is too small. One model by name: `bash scripts/download-models.sh triposg`. All models, files, versions, checksums and licences are in
+`scripts/models.json`; don't download model files any other way. An image model in another size: `bash scripts/download-models.sh klein --size Q4_K_M`.
+
+The user can also do all of this in the browser once the studio runs: Settings → Models and disk. Ask which they prefer; if they choose the browser, skip the
+download here and go on with the build. Sizes other than the 8 GB choices for klein and Qwen are untested estimates: say so.
 
 The studio's code (`app/`, `scripts/`) is mounted, not built in: later updates are Settings → Updates, or `stop`, `git pull`, `start`,
 with a rebuild only when `docker/` changed. The first build compiles stable-diffusion.cpp and two GPU extensions: 15–40 minutes. Run it in the
 background and read the log; don't assume success. If a pip or compile step fails, the likely cause is a
 version mismatch with the CUDA/ROCm base image: fix the Dockerfile, don't skip the step.
 
-If you remove the Qwen download, also delete the `qwen` profiles from `config/config.json` (sections `t2i`
-and `m2t`) so they don't show as broken options.
+Models that aren't downloaded are left out of the studio by themselves; `GET /api/state` lists them under `not_downloaded`.
 
 ## 4. Check it really works
 
 ```bash
 curl -s localhost:29995/api/state | python3 -m json.tool | head -40   # gpu.family, gpu.name, config_error must be null
+curl -s localhost:29995/api/health      # {"ok": true, "stopped": [], "warnings": []}
 ```
 
 `python3 scripts/smoke-test.py` does the steps below in one go and waits for the queue; still read its output.
@@ -67,6 +74,8 @@ Then run one job of each kind and **read each log**, not just the status:
 1. Text → image with `klein`: an image in `asset-studio/library/Unsorted/` in about 1 minute (longer on first load).
 2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `asset-studio/library/Unsorted/`.
 3. Texture it with `project` and `hunyuan`: two more `.glb` files.
+
+A failed step is tried a second time by itself (`system.max_attempts`), so also look for `retries` on a finished job and read its `.try1.log`.
 
 In the 3D and Paint logs, check "peak VRAM" against the card. If one runs out of memory, lower
 settings in `config.json` → `gpu.overrides` (e.g. `{"shape_resident_gb": 3, "paint21_attn_mb": 128}`); it applies from the

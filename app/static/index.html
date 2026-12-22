@@ -236,6 +236,9 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 @media(max-width:1100px){.ws-rip,.ws-home,.ws-home.wide{grid-column:auto}}
 @media(max-width:700px){.tabs.ws{width:100%}.tabs.ws button{padding:7px 2px;font-size:13px}.grid,.grid.folders,.grid.boards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
 @media(max-width:700px){.areawrap canvas{flex-basis:100%;height:50vh}.ripside{flex-basis:100%}}
+.trouble{margin:10px 16px 0;padding:9px 13px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);font-size:14px}
+.clips{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:2}
+.lic{max-height:210px;overflow:auto;margin-top:8px;font-size:13px}.lic div{margin:3px 0}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--acc);padding:9px 16px;border-radius:8px;display:none;z-index:10}
 </style>
 </head>
@@ -255,6 +258,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
   <span class="stat" id="fannowbox">Fan <b id="fannow">–</b></span>
   <span class="stat">CPU <b id="cpu">–</b></span>
   <span class="stat">RAM <b id="ram">–</b></span>
+  <span class="stat" title="Free disk space where the studio keeps its files">Disk free <b id="disk">–</b></span>
   <div class="fan" id="fanbox">
     <span class="stat">Fan during jobs</span>
     <input type="range" id="fan" min="30" max="100" step="5">
@@ -263,6 +267,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
   </div>
 </header>
 
+<div id="trouble" class="trouble" role="status" hidden></div>
 <nav id="place" class="trail" aria-label="Folder" hidden></nav>
 <main>
 <section class="ws-home" id="home"></section>
@@ -274,8 +279,13 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
   <div id="tab-t2i">
     <label for="prompt">Prompt</label>
     <textarea id="prompt" placeholder="A full-body fantasy game character: a stocky kobold scout with a short spear, three-quarter view, plain white background, soft even lighting."></textarea>
+    <label class="inline"><input type="checkbox" id="perline"> One job per line</label>
+    <div class="hint" id="perlinehint" hidden>Each line becomes its own job with the settings below. Put a name in front if you like: <i>Oak barrel | an oak barrel with iron hoops</i></div>
+    <label for="style">Style</label>
+    <select id="style"><option value="">None: the prompt as written</option></select>
     <label>Models</label>
     <div class="checks" id="models"></div>
+    <div class="hint" id="notdl" hidden></div>
     <div class="row">
       <div><label for="name">Name (optional)</label><input type="text" id="name" placeholder="from the prompt"></div>
       <div><label for="count">Images per model</label><input type="number" id="count" value="1" min="1" max="16"></div>
@@ -515,6 +525,7 @@ function showTab(t) { $(`[data-tab="${t}"]`).click() }
 let routed = false;           // the first state is in: show the page the address asks for
 let build = null;             // the version this page came from
 let S = {jobs: [], profiles: {}}, modelsBuilt = false, dragId = null;
+let stylesBuilt = "";
 async function refresh() {
   try { S = await api("api/state") } catch { return }
   build ??= S.build; $("#newbuild").hidden = S.build === build;
@@ -525,6 +536,12 @@ async function refresh() {
   const H = S.host || {};
   $("#cpu").textContent = H.cpu != null ? `${H.cpu}% of ${H.cpus}` : "–";
   $("#ram").textContent = H.ram_total_gb ? `${H.ram_used_gb} / ${H.ram_total_gb} GB` : "–";
+  $("#disk").textContent = H.disk_free_gb != null ? `${H.disk_free_gb} GB` : "–";
+  const bad = (S.trouble || []).join(" · "), tb = $("#trouble"); tb.hidden = !bad; if (tb.textContent !== bad) tb.textContent = bad;
+  const gone = Object.keys(S.not_downloaded || {}), nd = $("#notdl"), nt = gone.length ? `Not downloaded, so not offered: ${[...new Set(gone.map(k => esc(k.split(".").slice(1).join("."))))].join(", ")}.${S.me?.can?.system ? ` <a href="/settings?tab=_models" target="_blank" rel="noopener" style="color:var(--acc)">Get them in Settings</a>` : ""}` : "";
+  nd.hidden = !nt; if (nd.dataset.t !== nt) { nd.dataset.t = nt; nd.innerHTML = nt }
+  const sk = JSON.stringify(S.styles || {}); if (sk !== stylesBuilt) { stylesBuilt = sk; const el = $("#style"), v = el.value;
+    el.innerHTML = `<option value="">None: the prompt as written</option>` + Object.entries(S.styles || {}).map(([k, d]) => `<option value="${esc(k)}">${esc(k)}${d ? ": " + esc(d) : ""}</option>`).join(""); el.value = (S.styles || {})[v] !== undefined ? v : "" }
   const me = S.me || {can: {}};
   $("#whoami").innerHTML = `<b>${esc(me.name || "?")}</b>`; $("#whoami").title = `signed in by ${me.how || "?"} from ${me.ip || "?"}`;
   $("#fanbox").hidden = !g.fan_control || !me.can.system;
@@ -556,7 +573,7 @@ async function refresh() {
 }
 
 // ---------- queue
-const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip", update: "update"};
+const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip", rig: "bones", export: "pack", update: "update"};
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -571,8 +588,10 @@ function buildTex() {
 }
 const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map(c => c.value);
 function describe(j) {
-  if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + esc(j.params.prompt);
+  if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + (j.params.style ? `[${esc(j.params.style)}] ` : "") + esc(j.params.prompt);
   if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
+  if (j.kind === "export") return `${count(j.params.items.length, "asset")} into ${esc(j.params.pack)}.zip`;
+  if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split("/").pop());
   if (j.kind === "rip") return `${RIPMODE[j.params.mode || "clean"]} with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
   if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split("/").pop()) + " with " + esc(j.params.texture.join(", "));
@@ -645,8 +664,8 @@ const openLogs = new Set();
 let lastQueueSig = "";
 function statusText(j) {
   const st = j.status === "running" ? (j.stage || "running") + (j.steps_total > 1 ? ` · step ${Math.min(j.step_i || 1, j.steps_total)} of ${j.steps_total}` : "") + (j.overall != null ? ` · ${j.overall}% overall` : "") :
-    j.status === "done" ? `done${j.outputs.length ? " · " + j.outputs.map(o => o.seconds + "s").join(", ") : ""}` : j.status;
-  return `${esc(st)} · ${j.error ? esc(j.error) : describe(j)}`;
+    j.status === "done" ? `done${j.outputs.some(o => o.seconds != null) ? " · " + j.outputs.filter(o => o.seconds != null).map(o => o.seconds + "s").join(", ") : ""}` : j.status;
+  return `${j.retries ? `<span class="warn" title="Steps that failed and were tried again (Settings → Limits and retries)">tried again ${j.retries}×</span> · ` : ""}${esc(st)} · ${j.error ? esc(j.error) : describe(j)}`;
 }
 function patchQueue(shown) {
   shown.forEach(j => {
@@ -678,13 +697,43 @@ const imageCard = o => `<div class="card">
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
       </div></div>`;
 const modelCard = o => `<div class="card">
-      <model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
-      <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
+      <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? 'autoplay animation-name="idle"' : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
+      <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop().replace(/\.glb$/, ""))}</b>${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
+        ${o.rigged ? `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
+        ${S.me?.can?.["gen.3d.rig"] && !o.material && o.job.status !== "running" ? `<button class="btn s" data-rig="${esc(o.path)}" title="Give a two-legged character a skeleton and basic animation (new file, this one is kept)">Add bones…</button>` : ""}`}
         ${o.method ? `<button class="btn s" data-area="${esc(o.path)}" title="Brush over part of this model and repaint just that part with klein/qwen, guided by the reference images (new file, this one is kept)">Repaint area…</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>${fileBtns(o)}</div>
     </div>`;
+const packCard = o => `<div class="card">
+      <div class="noimg fico" aria-hidden="true">🗜</div>
+      <div class="meta"><b title="${esc(o.path.split("/").pop())}">${esc(o.path.split("/").pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}</div>
+      <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .zip</a>${fileBtns(o)}</div></div>`;
+const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "licence not known", no: "not for commercial use"};
+// a model in the big viewer, with a button per animation
+function view3d(path) {
+  const clips = S.jobs.flatMap(j => j.outputs).find(o => o.path === path)?.clips || [];
+  modal(`<model-viewer src="${fileUrl(path)}" ${clips.length ? `autoplay animation-name="${esc(clips[0])}"` : "auto-rotate"} camera-controls shadow-intensity="1"></model-viewer>
+    ${clips.length ? `<div class="clips">${clips.map(c => `<button class="btn s" data-clip="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}`);
+  $$("#modal [data-clip]").forEach(b => b.onclick = e => { e.stopPropagation(); $("#modal model-viewer").animationName = b.dataset.clip });
+}
+function rigDialog(path) {
+  ask("Add bones", `<div class="hint">For one character standing on two legs, facing forward, with the arms held away from the body. It gets a skeleton and the clips idle, walk, run and wave, in a new .glb. Texture it first: a model with bones can't be textured any more.</div>`, "Add to queue",
+    async () => { try { const j = await api("api/rig", {path}); toast(`Queued: ${j.name}`); refresh(); return true } catch (e) { toast(e.message); return false } });
+}
+function jointsDialog(path) {
+  const o = S.jobs.flatMap(j => j.outputs).find(o => o.path === path); if (!o) return;
+  const names = Object.keys(o.joints || {});
+  ask("Joints", `<img src="${fileUrl(o.preview)}" alt="The joints on the model, then a step of walking and running, and a wave" style="width:100%;height:auto;max-height:none;border-radius:8px">
+    ${(o.notes || []).map(n => `<div class="hint warn">${esc(n)}</div>`).join("")}
+    <div class="hint">If a joint is in the wrong place, correct it here (metres: right to left, up, front) and it is rigged again as a new file.</div>
+    <div class="row"><div><label for="jname">Joint</label><select id="jname">${names.map(n => `<option>${esc(n)}</option>`).join("")}</select></div>
+    ${["x", "y", "z"].map(a => `<div><label for="j${a}">${a}</label><input type="number" step="any" id="j${a}" required></div>`).join("")}</div>`, "Rig again",
+    async () => { try { const j = await api("api/rig", {path, joints: {[$("#jname").value]: ["x", "y", "z"].map(a => +$("#j" + a).value)}}); toast(`Queued: ${j.name}`); refresh(); return true } catch (e) { toast(e.message); return false } });
+  $("#modal form").style.maxWidth = "min(1100px,94vw)"; $("#modal form").style.width = "100%";
+  const fill = () => ["x", "y", "z"].forEach((a, i) => $("#j" + a).value = o.joints[$("#jname").value]?.[i] ?? ""); $("#jname").onchange = fill; fill();
+}
 function renderResults() {
   if (WS === "audio") renderAudio();
   if (WS !== "visual") return;
@@ -698,7 +747,9 @@ function renderResults() {
 function bindCards() {
   bindDelete();
   $$("[data-zoom]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.zoom)}">`));
-  $$("button[data-zoom3d]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.zoom3d)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
+  $$("button[data-zoom3d]").forEach(b => b.onclick = () => view3d(b.dataset.zoom3d));
+  $$("[data-rig]").forEach(b => b.onclick = () => rigDialog(b.dataset.rig));
+  $$("[data-joints]").forEach(b => b.onclick = () => jointsDialog(b.dataset.joints));
   $$("[data-send]").forEach(b => b.onclick = () => send3d(b.dataset.send));
   $$("[data-tex]").forEach(b => b.onclick = () => openPipe("tex", b.dataset.tex));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
@@ -721,7 +772,7 @@ function bindCards() {
     if (!adjustSaved) adjustSaved = {prompt: $("#prompt").value, name: $("#name").value, seed: $("#seed").value,
       size: $("#size").value, models: $$("#models input").map(c => c.checked)};
     $("#adjcancel").hidden = false;
-    $("#prompt").value = m.prompt || ""; $("#name").value = m.name || "";
+    $("#prompt").value = m.prompt || ""; $("#name").value = m.name || ""; $("#style").value = ""; if ($("#perline").checked) $("#perline").click();     // (the style's words are in the prompt already)
     $("#seed").value = m.seed ?? -1; $("#size").value = `${m.width}x${m.height}`;
     $$("#models input").forEach(c => c.checked = c.value === m.model);
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
@@ -895,23 +946,24 @@ $("#t2iclear").onclick = () => {
     el.closest("#models") ? S.default_models.includes(el.value) :
     el.type === "checkbox" ? el.defaultChecked :
     el.tagName === "SELECT" ? (el.querySelector("option[selected]") || el.options[0]).value : el.defaultValue));
-  PIPE.t2i = newPipe(); savePipe();
+  PIPE.t2i = newPipe(); savePipe(); $("#perline").onchange();
   toast("Text → image cleared", {label: "Undo", fn: () => {
     saved.forEach(([el, v]) => el.isConnected && setField(el, v));
     if (adj) { adjustSaved = adj; $("#adjcancel").hidden = false }
-    PIPE.t2i = pipe; savePipe(); toast("Restored") }});
+    PIPE.t2i = pipe; savePipe(); $("#perline").onchange(); toast("Restored") }});
 };
 $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form restored") };
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
-  const what = n => n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
+  const what = n => ["rig", "export"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
     n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split("/").pop()) :
     n.kind === "rip" ? (n.params.mode === "upscale" ? "upscaled with " : "ripped out and cleaned up with ") + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
     "from " + esc((n.inputs.image || "").split("/").pop()) + (n.params.texture?.length ? " → texture: " + esc(n.params.texture.join(", ")) : "");
   const outs = n => n.outputs.map(o => o.type === "image" || /\.(png|jpe?g|webp)$/i.test(o.path)
     ? `<img src="${fileUrl(o.path)}" title="${esc(o.path.split("/").pop())}" data-hz="${esc(o.path)}">`
+    : o.type === "pack" ? `<a class="btn s" href="${fileUrl(o.path)}" download>${esc(o.path.split("/").pop())}</a>`
     : `<button class="btn s" data-h3="${esc(o.path)}" title="Open in the 3D viewer">${esc(o.path.split("/").pop())}${o.method ? " · " + esc(o.method) : o.shape ? " · " + esc(o.shape) : ""}</button>`).join("");
   const draw = n => `<li><div class="hn ${n.current ? "cur" : ""} ${n.status}">
       <span class="k ${n.kind}">${kindLabel[n.kind]}</span> <b>${esc(n.name)}</b>
@@ -924,7 +976,7 @@ async function showHistory(id) {
   const m = $("#modal");
   m.querySelector("[data-close]").onclick = closeModal;
   m.querySelectorAll("[data-hz]").forEach(i => i.onclick = () => modal(`<img src="${fileUrl(i.dataset.hz)}">`));
-  m.querySelectorAll("[data-h3]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.h3)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
+  m.querySelectorAll("[data-h3]").forEach(b => b.onclick = () => view3d(b.dataset.h3));
 }
 function bindDelete() {
   $$("[data-del]").forEach(b => b.onclick = () => {
@@ -1186,18 +1238,21 @@ $("#matgo").onclick = async () => {
     toast(`Queued material: ${j.name}`); refresh();
   } catch (e) { toast(e.message) }
 };
+$("#perline").onchange = () => { $("#perlinehint").hidden = !$("#perline").checked; $("#name").disabled = $("#perline").checked };
 $("#t2igo").onclick = async () => {
   const P = PIPE.t2i, made = P.goal !== "images";
   const [w, h] = $("#size").value.split("x").map(Number);
   const models = $$("#models input:checked").map(c => c.value);
   if (!models.length) return toast("Pick at least one model");
   try {
-    const j = await api("api/t2i", {folder: target(), prompt: $("#prompt").value, name: $("#name").value, models,
+    const lines = $("#perline").checked ? $("#prompt").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^([^|]{1,60})\|(.+)$/); return m ? {name: m[1].trim(), prompt: m[2].trim()} : {prompt: l} }) : null;
+    if (lines && !lines.length) return toast("Write one prompt per line");
+    const r = await api(lines ? "api/batch" : "api/t2i", {folder: target(), ...(lines ? {prompts: lines} : {prompt: $("#prompt").value, name: $("#name").value}), style: $("#style").value, models,
       count: +$("#count").value || 1, seed: +$("#seed").value, width: w, height: h, front: $("#t2ifront").checked,
       turnaround: P.goal === "turnaround", then3d: P.goal === "model", texture: made ? texOf(P) : [],
       shape: made ? shapesOf(P, P.goal === "turnaround" ? "views" : "single") : [], tex_prompt: made ? notesOf(P) : "",
       faces3d: made ? facesOf(P) : "", height3d: made ? heightOf(P) : "", tune: tuneOf(P, "t2i")});
-    endAdjust(false);
+    endAdjust(false); const j = lines ? {name: count(r.jobs.length, "job")} : r;
     toast(`Queued: ${j.name}` + (P.goal === "turnaround" ? " (turnaround → 3D)" : made ? " → 3D" + (texOf(P).length ? " → texture" : "") : "")); refresh();
   } catch (e) { toast(e.message) }
 };

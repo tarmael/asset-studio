@@ -102,8 +102,8 @@ studio on your LAN (and their remote connectors expect OAuth, not a key), so use
 The same goes for any client that only runs local (stdio) servers.
 
 Over remote MCP the studio can't see files on the agent's computer: `image_to_3d` takes your own pictures
-as `image_base64` / `views_base64`, and `download_output` returns a URL to fetch with the same
-`Authorization` header (`view_image` shows an image directly).
+as `image_base64` / `views_base64`, and `download_output` returns a URL that works for an hour without a key
+(`view_image` shows an image directly). Treat that URL like the file itself: anyone who has it and can reach the studio can fetch it.
 
 ## 3. Local MCP: run the server on the agent's computer
 
@@ -173,6 +173,10 @@ Jobs are slow and run one at a time on one GPU (an image about a minute, a 3D mo
 texturing up to half an hour or more), so an agent should queue work, then `wait_for_job`, rather than
 poll. `wait_for_job` waits up to 10 minutes by default (most clients stop a tool call after about that) and
 returns `timed_out: true` while jobs keep running; calling it again keeps waiting.
+
+A set of matching assets, start to finish: `generate_batch` (a list of prompts, one `style`, a `folder` from `list_folders`, `then_3d`) →
+`wait_for_job` on each → `export_pack` with `check_only` to see what the licences allow, then without it → `wait_for_job` → `download_output`.
+`rig_model` gives a character bones; it needs the role *Bones and animation for characters*. A 409 naming a command means the model isn't downloaded: pass it on to the user.
 
 ## Without MCP
 

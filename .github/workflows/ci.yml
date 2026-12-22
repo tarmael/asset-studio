@@ -1,6 +1,6 @@
 name: CI
 on:
-  push: {branches: [main], tags: ["v*"]}
+  push: {branches: ["**"], tags: ["v*"]}
   pull_request:
   workflow_dispatch:
 
@@ -32,10 +32,25 @@ jobs:
           docker compose -f compose.nvidia.yaml config -q
           docker compose -f compose.rocm.yaml config -q
 
+  test:
+    # The studio's own tests, in temporary folders: no GPU, models or network needed.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {test: [areamask, downloads, edit_update, get_models, image_models, library, packs, queue, rip]}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: tests/requirements.txt}
+      - run: sudo apt-get update -q && sudo apt-get install -yq libgl1 libopengl0 libegl1       # pymeshlab
+      - run: pip install -q -r tests/requirements.txt
+      - run: python -B tests/test_${{ matrix.test }}.py
+        timeout-minutes: 10
+
   build:
     # Builds both images without models or a GPU (compile only). Slow: runs on tags and by hand.
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    needs: check
+    needs: [check, test]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -50,7 +65,7 @@ jobs:
     # A pushed v* tag becomes a GitHub Release (what the studio's Stable updates install), once everything above passed.
     # The tag's message is the release notes: git tag -a v0.2.0
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, build]
+    needs: [check, test, build]
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:

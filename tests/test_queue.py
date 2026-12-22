@@ -1,0 +1,97 @@
+"""The queue under bad luck: failing steps, a full disk, missing models, crashes. In a temporary studio, no GPU needed.
+Run: python tests/test_queue.py   (needs the app's Python packages and httpx)"""
+import errno, json, os, shutil, sys, tempfile, threading, time
+HERE = os.path.dirname(os.path.abspath(__file__)); T = tempfile.mkdtemp(); CFG = T + "/config.json"
+shutil.copy(os.path.join(HERE, "..", "config", "config.json"), CFG)
+os.environ.update(STUDIO=T, DATA=T + "/system", CONFIG=CFG, GPU_SYSFS="/nonexistent", RETRY_WAIT_SECONDS="0", MODELS_ROOT=T + "/no-models",
+                  PATH=os.path.dirname(sys.executable) + ":" + os.environ["PATH"])
+os.makedirs(T + "/system"); sys.path.insert(0, os.path.join(HERE, "..", "app"))
+from fastapi.testclient import TestClient
+import server as S, catalog, auth
+auth.store(); c = TestClient(S.app, base_url="http://127.0.0.1:8190", client=("127.0.0.1", 5)); fails = []
+def check(ok, what): print("ok  " if ok else "FAIL", what); fails.extend([] if ok else [what])
+def setting(**kw):
+    cfg = json.load(open(CFG)); cfg["system"].update(kw); json.dump(cfg, open(CFG, "w"))
+def until(fn, secs=15):
+    end = time.time() + secs
+    while time.time() < end and not fn(): time.sleep(0.05)
+    return fn()
+ended = lambda j: j["status"] not in ("queued", "running")
+script = {}                                      # job name -> the python its one step runs
+def step(job):
+    S.set_stage(job, "step")
+    rc = S.run_logged(job, [sys.executable, "-c", script[job["name"]]], os.path.join(job["dir"], "step.log"))
+    if rc and not job.get("cancel"): raise RuntimeError(f"exit {rc}")
+S.run_t2i = step; S.needs = lambda job, real=S.needs: [] if job["name"] in script else real(job)
+def job(name, code): script[name] = code; return S.add_job("t2i", name, {"prompt": "x"})
+def flaky(name, good_on): return f"import os,sys;p={T + '/' + name!r};n=len(open(p).read()) if os.path.exists(p) else 0;open(p,'a').write('x');print('try',n+1);sys.exit(0 if n+1>={good_on} else 1)"
+tries = lambda name: len(open(f"{T}/{name}").read())
+for k in S.STAGE:
+    for sub in S.SUBS: os.makedirs(S.sdir(k, sub), exist_ok=True)
+th = threading.Thread(target=S.worker, daemon=True); S.threads["worker"] = th; th.start()
+try:
+    # retries
+    check(S.DEFAULT_SYSTEM["max_attempts"] == 2 and S.max_attempts() == 2, "2 attempts unless set otherwise")
+    j = job("second-time", flaky("second-time", 2)); until(lambda: ended(j))
+    check(j["status"] == "done" and tries("second-time") == 2 and j["retries"] == 1, "a step that fails once is tried again")
+    check(sorted(f for f in os.listdir(j["dir"]) if f.startswith("step")) == ["step.log", "step.try1.log"], "both logs are kept")
+    j = job("never", flaky("never", 99)); until(lambda: ended(j)); check(j["status"] == "failed" and tries("never") == 2, "and fails after the second")
+    setting(max_attempts=1); j = job("once", flaky("once", 2)); until(lambda: ended(j)); check(j["status"] == "failed" and tries("once") == 1, "max_attempts 1: no retry")
+    setting(max_attempts=4); j = job("four", flaky("four", 4)); until(lambda: ended(j)); check(j["status"] == "done" and tries("four") == 4, "max_attempts 4")
+    j = job("refused", f"import sys;open({T + '/refused'!r},'a').write('x');sys.exit({S.REFUSED})"); until(lambda: ended(j)); check(j["status"] == "failed" and tries("refused") == 1, "an input that can't work isn't tried again")
+    S.RETRY_WAIT = 30; j = job("stopped", flaky("stopped", 99)); until(lambda: j.get("retries")); c.post(f"/api/jobs/{j['id']}/cancel"); until(lambda: ended(j), 5)
+    check(j["status"] == "cancelled" and tries("stopped") == 1, "Stop works while it waits to try again"); S.RETRY_WAIT = 0
+    for bad in (0, 11, 1.5, "2", True):
+        cfg = json.load(open(CFG)); cfg["system"]["max_attempts"] = bad
+        if not any("max_attempts" in e for e in S.check_config(cfg)): check(False, f"max_attempts {bad!r} is refused")
+    setting(max_attempts=2); check(S.check_config(json.load(open(CFG))) == [], "the shipped config is valid")
+
+    # a full disk
+    real, full = os.replace, {"on": False}
+    def replace(a, b):
+        if full["on"] and str(b).endswith("queue.json"): raise OSError(errno.ENOSPC, "No space left on device")
+        return real(a, b)
+    S.os.replace = replace; full["on"] = True
+    a, b = job("disk-1", "pass"), job("disk-2", "pass"); until(lambda: ended(b))
+    check((a["status"], b["status"]) == ("done", "done") and th.is_alive(), "jobs go on while the queue can't be saved")
+    r = c.get("/api/health"); check(r.status_code == 200 and r.json()["warnings"] == ["save"], "health warns about it")
+    check(any("can't be saved" in t for t in c.get("/api/state").json()["trouble"]), "and the page can say so")
+    full["on"] = False; S.save(); check(c.get("/api/health").json()["warnings"] == [] and any(x["name"] == "disk-2" for x in json.load(open(T + "/system/queue.json"))["jobs"]), "saved again once there is room")
+    S.save, keep = (lambda: (_ for _ in ()).throw(RuntimeError("anything"))), S.save; time.sleep(0.2)
+    try: job("worse", "pass")
+    except RuntimeError: pass
+    S.wake.set(); time.sleep(1.5); S.save = keep; j = job("after", "pass"); until(lambda: ended(j)); check(th.is_alive() and j["status"] == "done", "the worker outlives any other error in saving")
+    stats = S.disk_stats; S.disk_stats = lambda: {"disk_free_gb": 1.0, "disk_total_gb": 100.0}; time.sleep(0.1)
+    j = job("waits", "pass"); time.sleep(1); check(j["status"] == "queued" and "disk" in c.get("/api/health").json()["warnings"], "too little disk: the queue waits")
+    setting(min_free_disk_gb=0); S.wake.set(); until(lambda: ended(j)); check(j["status"] == "done" and S.disk_low() is None, "min_free_disk_gb 0: it doesn't"); S.disk_stats = stats
+
+    # models that aren't there
+    check(S.absent("t2i", "klein") == [], "no models folder at all: nothing is checked")
+    os.makedirs(T + "/models"); catalog.ROOT = T + "/models"; catalog._seen.clear(); s = c.get("/api/state").json()
+    check(not s["profiles"] and "klein" in s["not_downloaded"].get("t2i.klein", ""), "a model that isn't downloaded isn't offered")
+    r = c.post("/api/t2i", json={"prompt": "x", "models": ["klein"]}); check(r.status_code == 409 and "download-models.sh klein" in r.json()["detail"], f"and asking for it says how to get it: {r.json()['detail']}")
+    j = S.add_job("t2i", "inbox-job", {"prompt": "x", "models": ["klein"]}); until(lambda: ended(j)); check(j["status"] == "failed" and "download-models.sh klein" in j["error"], "also for a job from the inbox")
+    m = c.get("/api/models").json()["models"]; check(all(x["state"] == "not here" for x in m) and len(m) == len(catalog.MODELS), "Settings lists them all as not here")
+    f = json.load(open(CFG))["t2i"]["profiles"]["klein"]["files"]
+    for x in f.values():
+        q = catalog.ROOT + "/" + catalog.inside(x); os.makedirs(os.path.dirname(q), exist_ok=True); open(q, "wb").truncate(catalog.FILES[catalog.inside(x)]["size"])     # (empty files of the right size)
+    catalog._seen.clear(); check("klein" in c.get("/api/state").json()["profiles"], "with its files in place it is offered")
+    r = c.post("/api/t2i", json={"prompt": "x"}); check(r.status_code == 200 and S.t2i_models({})[1] == ["klein"] and S.needs(r.json()) == [], f"without a choice, the default models that are here are used: {r.text[:120]}")
+    check(c.post("/api/t2i", json={"prompt": "x", "models": ["klein", "qwen"]}).status_code == 409, "a missing one asked for by name is still refused")
+    open(q, "wb").truncate(2**20); catalog._seen.clear(); check("klein" not in c.get("/api/state").json()["profiles"], "but not with a cut-off file")
+    catalog.ROOT = T + "/no-models"; catalog._seen.clear()
+
+    # crashes
+    with S.lock: S.state["jobs"].clear()
+    os.makedirs(T + "/jobs/images/processing/crash"); q = {"id": "c1", "kind": "t2i", "name": "crash", "params": {"prompt": "x"}, "inputs": {}, "status": "running", "created": S.now(), "outputs": [], "log": [], "dir": T + "/jobs/images/processing/crash", "interrupted": 0}
+    states = []
+    S.current["job"] = None; wk, S.work = S.work, lambda: time.sleep(0.05); time.sleep(6)          # (the worker sits this one out)
+    for i in range(3):
+        json.dump({**S.state, "jobs": [q]}, open(T + "/system/queue.json", "w")); S.load(); q = S.state["jobs"][0]; states.append(q["status"]); q = dict(q, status="running")
+    check(states == ["queued", "queued", "failed"], f"a job that takes the studio down three times is given up: {states}"); S.work = wk
+
+    def boom(): raise SystemExit
+    dead = threading.Thread(target=lambda: None); dead.start(); dead.join(); S.threads["watcher"] = dead
+    r = c.get("/api/health"); check(r.status_code == 503 and r.json()["stopped"] == ["watcher"], "health is 503 when a thread has died")
+finally: shutil.rmtree(T, ignore_errors=True)
+print("\nFAILED: " + "; ".join(fails) if fails else "\nall good", flush=True); os._exit(bool(fails))
