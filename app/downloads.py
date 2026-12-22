@@ -73,7 +73,7 @@ def save():
 def set_up(x):
     """Add the model to config.json, or change its size there."""
     with S.lock:
-        c = plat.read_json(S.CONFIG)
+        c = S.config()
         before = json.dumps(c); note = im.set_up(c, x["model"], card()["gb"], x["size"], catalog.ROOT)
         if json.dumps(c) != before:
             if errs := S.check_config(c): raise ValueError("; ".join(errs))

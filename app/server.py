@@ -234,6 +234,8 @@ DEFAULT_M2T = {
                  "method": "repaint", "t2i": "qwen"}}}
 
 
+config_file = threading.Lock()           # Windows can't replace a file that is being read: reading and saving take turns
+
 def config():
     """The whole config. Made once from the old profiles.json plus built-in 3D/texture profiles."""
     if not os.path.exists(CONFIG):
@@ -242,7 +244,7 @@ def config():
                "t2i": t2i, "i2m": DEFAULT_I2M, "m2t": DEFAULT_M2T}
         json.dump(cfg, open(CONFIG, "w"), indent=2)
         log(f"wrote {CONFIG}")
-    return plat.read_json(CONFIG)
+    with config_file: return plat.read_json(CONFIG)
 
 
 def profiles():
@@ -1574,16 +1576,18 @@ class ConfigBody(BaseModel):
 
 def config_rev():
     try:
-        with open(CONFIG, "rb") as f: return hashlib.sha256(f.read()).hexdigest()[:16]
+        with config_file, open(CONFIG, "rb") as f: return hashlib.sha256(f.read()).hexdigest()[:16]
     except OSError: return ""
 
 def write_config(cfg, why):
     """Replace config.json, keeping the previous one as config.json.bak. Call with the lock held."""
-    if os.path.exists(CONFIG): shutil.copy2(CONFIG, CONFIG + ".bak")
     tmp = CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False); f.write("\n")
-    os.replace(tmp, CONFIG); log(f"config.json saved: {why} (previous copy: config.json.bak)")
+    with config_file:
+        if os.path.exists(CONFIG): shutil.copy2(CONFIG, CONFIG + ".bak")
+        os.replace(tmp, CONFIG)
+    log(f"config.json saved: {why} (previous copy: config.json.bak)")
 
 @app.put("/api/config")
 def api_config_put(body: ConfigBody):
