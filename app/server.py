@@ -802,9 +802,9 @@ def move_project(job, sub):
     if not src or not os.path.isdir(src): return
     dst_root = sdir(job["kind"], sub); os.makedirs(dst_root, exist_ok=True)
     dst, i = os.path.join(dst_root, job["name"]), 2
-    while os.path.exists(dst): dst, i = os.path.join(dst_root, f"{job['name']}-{i}"), i + 1
-    transfer(src, dst, "move", f"project folder → {sub}/")
-    with lock:
+    with lock:                                   # in one go: in between, the folder would look like nobody's to storage.py
+        while os.path.exists(dst): dst, i = os.path.join(dst_root, f"{job['name']}-{i}"), i + 1
+        transfer(src, dst, "move", f"project folder → {sub}/")
         for j in state["jobs"]:                  # (a duplicate in the library shares the folder of the job it came from)
             if j is job or j.get("dir") == src: _repath(j, src, dst)
 

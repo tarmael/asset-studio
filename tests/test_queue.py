@@ -46,6 +46,12 @@ try:
         if not any("max_attempts" in e for e in S.check_config(cfg)): check(False, f"max_attempts {bad!r} is refused")
     setting(max_attempts=2); check(S.check_config(json.load(open(CFG))) == [], "the shipped config is valid")
 
+    # cleaning up at the very moment a job ends
+    real_transfer = S.transfer; S.transfer = lambda *a, **k: (real_transfer(*a, **k), time.sleep(0.4) if a[2] == "move" else None)[0]
+    j = job("just-done", "pass"); left = []
+    while not ended(j): left += c.get("/api/storage").json()["leftovers"]; c.post("/api/storage/clean", json={}); time.sleep(0.02)
+    S.transfer = real_transfer; check(j["status"] == "done" and os.path.isdir(j["dir"]) and not [x for x in left if "just-done" in x], "the clean-up leaves a job that is just finishing alone")
+
     # a full disk
     real, full = os.replace, {"on": False}
     def replace(a, b):

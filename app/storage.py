@@ -27,15 +27,15 @@ def used_paths():
 
 def leftovers():
     """Working folders in done/ and failed/ that nothing in the job list points into."""
-    with S.lock: used = used_paths()
-    out = []
-    for kind in dict.fromkeys(S.STAGE):
-        for sub in ("done", "failed"):
-            top = S.sdir(kind, sub)
-            for n in sorted(os.listdir(top)) if os.path.isdir(top) else []:
-                d = os.path.join(top, n); r = os.path.realpath(d)
-                if os.path.islink(d) or not os.path.isdir(d) or any(u == r or u.startswith(r + "/") for u in used): continue
-                out.append(d)
+    with S.lock:                                           # (a job that ends meanwhile moves its folder)
+        used = used_paths(); out = []
+        for kind in dict.fromkeys(S.STAGE):
+            for sub in ("done", "failed"):
+                top = S.sdir(kind, sub)
+                for n in sorted(os.listdir(top)) if os.path.isdir(top) else []:
+                    d = os.path.join(top, n); r = os.path.realpath(d)
+                    if os.path.islink(d) or not os.path.isdir(d) or any(u == r or u.startswith(r + "/") for u in used): continue
+                    out.append(d)
     return list(dict.fromkeys(out))
 
 def mount(app, server):
