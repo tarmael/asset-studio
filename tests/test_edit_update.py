@@ -75,7 +75,7 @@ check("noedit" not in c.get("/api/state").json()["edit_models"], "the page is to
 
 # ---- updates in the queue
 new = {"channel": "stable", "sha": "a" * 40, "name": "v9.0.0", "notes": "", "date": "2026-01-01", "content": {"app": "x", "scripts": "y"}}
-updater.find_latest = lambda ch: dict(new); installed = []
+real_find = updater.find_latest; updater.find_latest = lambda ch, br="": dict(new); installed = []
 def install(v, stopped=lambda: False):
     time.sleep(0.4)
     if stopped(): return False
@@ -98,9 +98,36 @@ check(wait(r.json()["job"])["status"] == "cancelled" and len(installed) == 1, "a
 r = c.post("/api/update/now"); jid = r.json()["job"]
 while updater.status["phase"] != "downloading": time.sleep(0.02)
 c.post(f"/api/jobs/{jid}/cancel"); check(wait(jid)["status"] == "cancelled" and len(installed) == 1 and len(restarts) == 1, "stopping a running update installs nothing")
-def broken(ch): raise updater.UpdateError("can't reach GitHub")
+def broken(ch, br=""): raise updater.UpdateError("can't reach GitHub")
 updater.find_latest = broken; jid = c.post("/api/update/now").json()["job"]; j = wait(jid)
 check(j["status"] == "failed" and "GitHub" in j["error"] and c.get("/api/update").json()["error"], "a failed update says why, in the list and in Settings")
+
+# ---- where updates come from
+updater.find_latest = real_find; asked = []; tip = {"main": "b" * 40, "feature/x": "c" * 40, "v9": "d" * 40}
+def api(path):
+    asked.append(path)
+    if path.startswith("branches"): return [{"name": n} for n in ("v9", "feature/x", "main")]
+    if path == "releases/latest": return {"tag_name": "v9", "body": "", "published_at": "2026-01-01"}
+    if path.startswith("git/trees/"): return {"tree": [{"path": p, "sha": path[-1] + p} for p in updater.PARTS]}
+    ref = path[len("commits/"):].replace("%2F", "/"); name = ref.removeprefix("heads/")
+    if name not in tip: raise updater.urllib.error.HTTPError(path, 422, "", {}, None)
+    sha = tip[name] if ref != name else "e" * 40            # a tag may have a branch's name
+    return {"sha": sha, "commit": {"message": "m", "tree": {"sha": sha}, "committer": {"date": "2026-01-01"}}}
+updater._api = api
+put = lambda **kw: c.put("/api/update", json={"auto": False, **kw})
+look = lambda: (wait(c.post("/api/update/check").json()["job"]), c.get("/api/update").json())
+check(c.get("/api/update/branches").json()["branches"] == ["main", "feature/x", "v9"], "the branches are listed, main first")
+check(put(channel="branch", branch="nope").status_code == 400 and put(channel="branch").status_code == 400 and put(channel="x").status_code == 400, "a branch that isn't there is refused")
+u = put(channel="branch", branch="feature/x").json(); check((u["channel"], u["branch"], u["latest"]) == ("branch", "feature/x", None), "a branch can be followed")
+j, u = look(); check(j["result"] == "feature/x ccccccc is available." and u["compare"] == "newer" and u["latest"]["sha"] == "c" * 40, f"its newest commit is offered: {j['result']}")
+u = put(channel="branch", branch="v9").json(); check(u["latest"] is None, "another branch forgets what the last one offered")
+j, u = look(); check(u["latest"]["sha"] == "d" * 40, "a branch named like a tag is the branch")
+put(channel="stable"); j, u = look(); check(u["latest"]["sha"] == "e" * 40 and u["latest"]["name"] == "v9", "releases: the tag")
+put(channel="nightly"); j, u = look(); check(u["latest"]["sha"] == "b" * 40 and "main" in u["latest"]["name"], "nightly: main")
+n = len(installed); r = put(auto=True, channel="branch", branch="feature/x"); up = next(j for j in server.state["jobs"] if j["kind"] == "update"); wait(up["id"])
+check(installed[n:] == ["feature/x ccccccc"], "with automatic updates on, choosing a branch queues its install")
+put(channel="branch", branch="feature/x"); del tip["feature/x"]; j = wait(c.post("/api/update/now").json()["job"])
+check(j["status"] == "failed" and "choose another" in j["error"], "a deleted branch says so"); jid = j["id"]
 can = server.auth.can; server.auth.can = lambda p: p != "system" and can(p)
-check(c.post(f"/api/jobs/{jid}/retry").status_code == 403 and c.post("/api/update/now").status_code == 403, "only a System administrator can start or retry one")
+check(c.post(f"/api/jobs/{jid}/retry").status_code == 403 and c.post("/api/update/now").status_code == c.get("/api/update/branches").status_code == put(channel="stable").status_code == 403, "only a System administrator can start or retry one")
 print("FAILED" if fails else "all good", flush=True); os._exit(bool(fails))

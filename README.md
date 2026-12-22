@@ -84,7 +84,7 @@ The first build takes a while (it compiles stable-diffusion.cpp and two small CU
 
 **Updating.** Settings → Updates has **Update now** and an automatic option (checks at start and every 24 hours).
 Each check or update is a job in the queue: it waits its turn, never overlaps another job, and can be moved or cancelled there.
-*Stable* follows published releases, *Nightly* the latest commit on `main`. The studio downloads the new version
+*Stable* follows published releases, *Nightly* the latest commit on `main`, and *Another branch* the latest commit on any other branch of the repository. The studio downloads the new version
 into its data folder (`asset-studio/system/updates/`), checks that it starts, then replaces its own process; the container isn't restarted. A version that fails to start three times is dropped for the
 one before it. Your `config.json` is left alone, so models added to the shipped one don't appear by themselves.
 

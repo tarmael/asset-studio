@@ -481,6 +481,7 @@ Signing out from a browser stops auto-login there until someone signs in on it a
 }
 
 // ---------------------------------------------------------------- updates
+let upBranches = null, upPick = false;       // the repository's branches (or why there are none); upPick: "Another branch" ticked, none chosen yet
 let upTimer = null, upFrom = null;           // upFrom: the version running when an update was started from this page
 async function renderUpdate() {
   clearTimeout(upTimer);
@@ -501,6 +502,8 @@ async function renderUpdate() {
     waiting: "Installed. Restarting the studio; waiting jobs carry on afterwards."}[u.phase]
     || {same: "You're up to date.", newer: L && `${L.name} is available.`, older: L && `You're ahead of the latest release (${L.name}). Stable will update you when a newer one comes out.`,
         none: "No release has been published yet. Nothing to update to on Stable."}[u.compare] || "Not checked yet.";
+  const branchOn = upPick || u.channel === "branch";
+  const names = [...new Set([...(upBranches && upBranches.list || []), ...(u.channel === "branch" ? [u.branch] : [])])];
   const done = sessionStorage.upDone; delete sessionStorage.upDone;
   $("#body").innerHTML = `<section><h2>Updates</h2>
       ${done ? `<p class="ok">${esc(done)}</p>` : ""}
@@ -516,7 +519,12 @@ async function renderUpdate() {
       <label class="row"><input type="checkbox" id="upauto"${u.auto ? " checked" : ""} style="margin:0"> Update automatically</label>
       <p class="help">Checks when the studio starts and every 24 hours, and installs what it finds. Checks and updates take their turn in the job queue like any other job.</p>
       <label class="row"><input type="radio" name="upch" value="stable"${u.channel === "stable" ? " checked" : ""}> <b>Stable</b> <span class="dim">Published releases only.</span></label>
-      <label class="row"><input type="radio" name="upch" value="nightly"${u.channel === "nightly" ? " checked" : ""}> <b>Nightly</b> <span class="dim">The latest code on main, as soon as it's there. Newer, and more likely to have bugs.</span></label></section>
+      <label class="row"><input type="radio" name="upch" value="nightly"${u.channel === "nightly" ? " checked" : ""}> <b>Nightly</b> <span class="dim">The latest code on main, as soon as it's there. Newer, and more likely to have bugs.</span></label>
+      <label class="row"><input type="radio" name="upch" value="branch"${branchOn ? " checked" : ""}> <b>Another branch</b> <span class="dim">Work in progress in ${esc(u.repo)}. It may be unfinished or broken.</span></label>
+      ${branchOn ? `<div class="row"><select id="upbranch" aria-label="Branch to follow" style="width:auto">${names.length ? "" : `<option value="">Loading…</option>`}${!u.branch || u.channel !== "branch" ? `<option value="">Choose a branch…</option>` : ""}
+        ${names.map(b => `<option value="${esc(b)}"${u.channel === "branch" && b === u.branch ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        <button class="btn s" id="uprefresh">Refresh list</button></div>${upBranches && upBranches.error ? `<p class="err">${esc(upBranches.error)}</p>` : ""}` : ""}
+      <p class="help">Choosing here changes what the next check looks at. With automatic updates on, it's installed straight away, in the queue.</p></section>
     ${L && L.notes && u.compare === "newer" ? `<section><h2>What's new in ${esc(L.name)}</h2><p class="help" style="white-space:pre-wrap;color:var(--text)">${esc(L.notes)}</p></section>` : ""}`;
   const start = kind => async () => {
     if (kind !== "check") upFrom = name;
@@ -524,9 +532,17 @@ async function renderUpdate() {
     renderUpdate(); };
   $("#upnow").onclick = start("now"); $("#upcheck").onclick = start("check");
   if ($("#upswitch")) $("#upswitch").onclick = () => { if (confirm(`Replace the running version with the older ${L.name}?`)) start("switch")(); };
-  const put = async () => { try { await call("PUT", "/api/update", {auto: $("#upauto").checked, channel: $("[name=upch]:checked").value});
+  const put = async () => {
+    const pick = $("[name=upch]:checked").value, channel = pick === "branch" && !($("#upbranch") && $("#upbranch").value) ? null : pick;
+    upPick = !channel;                       // no branch chosen yet: nothing to save but the tick box
+    try { await call("PUT", "/api/update", {auto: $("#upauto").checked, channel: channel || u.channel, branch: channel === "branch" ? $("#upbranch").value : u.branch});
       if ($("#upauto").checked) upFrom = name; } catch (e) { setMsg(e.message, "err"); } renderUpdate(); };
   $("#upauto").onchange = put; document.querySelectorAll("[name=upch]").forEach(r => r.onchange = put);
+  if (branchOn) { $("#upbranch").onchange = put; $("#uprefresh").onclick = () => { upBranches = null; renderUpdate(); }; }
+  if (branchOn && !upBranches) {
+    upBranches = {list: []};
+    call("GET", "/api/update/branches").then(r => upBranches = {list: r.branches}, e => upBranches = {list: [], error: e.message}).then(renderUpdate);
+  }
   if (busy) upTimer = setTimeout(renderUpdate, 1500);
 }
 

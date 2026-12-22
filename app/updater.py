@@ -6,6 +6,7 @@ that version. After a container restart the mounted server.py runs first and han
 
   stable   the newest published GitHub Release, when its version is higher than the running one
   nightly  the newest commit on main
+  branch   the newest commit on another branch of the same repository, picked in Settings
 
 What counts as "different" is the content of app/ and scripts/ (compared by git's own hashes), so a commit that
 only changes the docs is not an update. Safety: the download must match those hashes, the new code must import in
@@ -40,7 +41,7 @@ ready = threading.Event()                                       # an update is i
 
 # ---------------------------------------------------------------- state
 def read():
-    s = {"auto": False, "channel": "stable", "current": None, "previous": None, "bad": [], "latest": None, "checked": None}
+    s = {"auto": False, "channel": "stable", "branch": "", "current": None, "previous": None, "bad": [], "latest": None, "checked": None}
     try:
         with open(STATE) as f: s.update(json.load(f))
     except (OSError, ValueError): pass
@@ -104,7 +105,7 @@ def _get(url, limit=MAX_BYTES):
     try:
         with urllib.request.urlopen(req, timeout=30) as r: data = r.read(limit + 1)
     except urllib.error.HTTPError as e:
-        if e.code == 404: raise
+        if e.code in (404, 422): raise                            # 422: no such branch or tag
         if e.code in (403, 429): raise UpdateError("GitHub is limiting requests from this network: try again in an hour")
         raise UpdateError(f"GitHub answered {e.code}")
     except (OSError, ValueError) as e:
@@ -114,19 +115,30 @@ def _get(url, limit=MAX_BYTES):
 
 def _api(path): return json.loads(_get(f"{API}/repos/{REPO}/{path}", 20 * 2**20))
 
-def find_latest(channel):
+def branches():
+    """The names of the repository's branches, main first."""
+    names = []
+    try:
+        for page in range(1, 6):
+            got = [b["name"] for b in _api(f"branches?per_page=100&page={page}")]; names += got
+            if len(got) < 100: break
+    except urllib.error.HTTPError: raise UpdateError(f"{REPO} not found on GitHub")
+    return sorted(names, key=lambda n: (n != "main", n.lower()))
+
+def find_latest(channel, branch=""):
     """The version this channel offers, or None (no release published yet)."""
+    if channel == "branch" and not branch: raise UpdateError("no branch is chosen")
     rel = None
     if channel == "stable":
         try: rel = _api("releases/latest")
         except urllib.error.HTTPError: return None
-    ref = rel["tag_name"] if rel else "main"
+    ref = rel["tag_name"] if rel else branch if channel == "branch" else "main"
     try:
-        c = _api("commits/" + urllib.request.quote(ref, safe=""))
+        c = _api("commits/" + urllib.request.quote(ref if rel else "heads/" + ref, safe=""))
         entries = {e["path"]: e["sha"] for e in _api("git/trees/" + c["commit"]["tree"]["sha"])["tree"]}
-    except urllib.error.HTTPError: raise UpdateError(f"{ref} not found in {REPO} on GitHub")
+    except urllib.error.HTTPError: raise UpdateError(f"the branch {ref} is not in {REPO} on GitHub any more: choose another" if channel == "branch" else f"{ref} not found in {REPO} on GitHub")
     if not re.fullmatch(r"[0-9a-f]{40}", c["sha"]): raise UpdateError("GitHub's answer made no sense")
-    return {"channel": channel, "sha": c["sha"], "name": ref if rel else f"main {c['sha'][:7]}",
+    return {"channel": channel, "branch": branch if channel == "branch" else "", "sha": c["sha"], "name": ref if rel else f"{ref} {c['sha'][:7]}",
             "notes": ((rel.get("body") or "") if rel else c["commit"]["message"])[:4000],
             "date": rel["published_at"] if rel else c["commit"]["committer"]["date"],
             "content": {p: entries.get(p) for p in PARTS}}
@@ -135,13 +147,13 @@ def compare(latest):
     """none (nothing published), same, newer, or older (stable only: the running code is ahead of the release)."""
     if not latest: return "none"
     if latest["content"] == RUNNING: return "same"
-    if latest["channel"] == "nightly": return "newer"
+    if latest["channel"] != "stable": return "newer"
     cur = read()["current"]
     mine = cur["name"] if cur and cur["channel"] == "stable" and HERE == os.path.join(folder(cur["sha"]), "app") else file_version()
     return "newer" if number(latest["name"]) > number(mine) else "older"
 
 def check():
-    ch = read()["channel"]; latest = find_latest(ch)
+    s = read(); latest = find_latest(s["channel"], s["branch"])
     write(latest=latest, checked=datetime.now().isoformat(timespec="seconds"))
     return latest
 
@@ -223,8 +235,8 @@ def schedule(queue):
 
 def info():
     s = read(); cur = s["current"]; mine = cur and HERE == os.path.join(folder(cur["sha"]), "app")
-    latest = s["latest"] if s["latest"] and s["latest"]["channel"] == s["channel"] else None
-    return {"auto": s["auto"], "channel": s["channel"], "repo": REPO, "checked": s["checked"], **status,
+    latest = s["latest"] if s["latest"] and s["latest"]["channel"] == s["channel"] and (s["channel"] != "branch" or s["latest"].get("branch") == s["branch"]) else None
+    return {"auto": s["auto"], "channel": s["channel"], "branch": s["branch"], "repo": REPO, "checked": s["checked"], **status,
             "running": {"version": file_version(), "name": cur["name"], "installed": cur["installed"]} if mine else
                        {"version": file_version(), "name": None, "installed": None},
             "latest": latest and {k: latest[k] for k in ("name", "notes", "date", "sha")},

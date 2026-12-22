@@ -1470,20 +1470,33 @@ def update_info():
 
 class UpdateSettings(BaseModel):
     auto: bool
-    channel: str
+    channel: str                      # stable | nightly | branch
+    branch: str = ""                  # branch: which one
 
 @app.get("/api/update")
 def api_update():
     require("system")
     return update_info()
 
+@app.get("/api/update/branches")
+def api_update_branches():
+    """What Settings offers to follow. Only reads the names; checks and installs are jobs."""
+    require("system")
+    try: return {"branches": updater.branches()}
+    except updater.UpdateError as e: raise HTTPException(502, str(e))
+
 @app.put("/api/update")
 def api_update_settings(r: UpdateSettings):
     require("system")
-    if r.channel not in ("stable", "nightly"): raise HTTPException(400, "channel must be stable or nightly")
-    was = updater.read()
-    updater.write(auto=r.auto, channel=r.channel, **({"latest": None, "checked": None} if r.channel != was["channel"] else {}))
-    if r.auto and (not was["auto"] or r.channel != was["channel"]): queue_update("now", auto=True)
+    if r.channel not in ("stable", "nightly", "branch"): raise HTTPException(400, "channel must be stable, nightly or branch")
+    was = updater.read(); branch = r.branch if r.channel == "branch" else was["branch"]
+    moved = r.channel != was["channel"] or branch != was["branch"]
+    if r.channel == "branch" and moved:
+        try: known = updater.branches()
+        except updater.UpdateError as e: raise HTTPException(502, str(e))
+        if branch not in known: raise HTTPException(400, f"no branch named {branch[:100]!r} in {updater.REPO}")
+    updater.write(auto=r.auto, channel=r.channel, branch=branch, **({"latest": None, "checked": None} if moved else {}))
+    if r.auto and (not was["auto"] or moved): queue_update("now", auto=True)
     return update_info()
 
 @app.post("/api/update/{what}")
