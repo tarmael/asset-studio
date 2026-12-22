@@ -8,11 +8,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
+      - name: The tag is the version in app/VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(cat app/VERSION)"
       - name: Python compiles
-        run: python -m compileall -q app scripts
+        run: python -m compileall -q app scripts docker
       - name: config.json is valid and complete
         run: |
           python - <<'PY'
@@ -38,7 +41,20 @@ jobs:
       fail-fast: false
       matrix: {flavour: [nvidia, rocm]}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - run: docker build -f docker/Dockerfile.${{ matrix.flavour }} -t asset-studio:${{ matrix.flavour }} .
+
+  release:
+    # A pushed v* tag becomes a GitHub Release (what the studio's Stable updates install), once everything above passed.
+    # The tag's message is the release notes: git tag -a v0.2.0
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v5
+      - run: git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"      # checkout drops the tag's message
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Asset Studio ${GITHUB_REF_NAME#v}" --notes-from-tag
+        env: {GH_TOKEN: "${{ github.token }}"}

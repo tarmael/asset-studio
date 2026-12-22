@@ -23,7 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
 RUN python3 -m venv /venv
 ENV PATH=/venv/bin:$PATH
 COPY --from=sd /src/build/bin/ /usr/local/bin/
-RUN pip install --no-cache-dir --index-url https://rocm.nightlies.amd.com/v2/${GFX}/ "rocm[libraries,devel]" torch torchvision
+# one matching set: asked for the newest of each, pip can find no answer and downloads every torch there is
+COPY docker/pick-rocm-build.py /tmp/
+RUN python /tmp/pick-rocm-build.py https://rocm.nightlies.amd.com/v2/${GFX}/ > /tmp/rocm.txt && cat /tmp/rocm.txt \
+ && pip install --no-cache-dir --index-url https://rocm.nightlies.amd.com/v2/${GFX}/ -r /tmp/rocm.txt
 RUN pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.46.0" accelerate einops omegaconf trimesh pymeshlab pygltflib \
       opencv-python-headless scikit-image timm peft torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
       fastapi "uvicorn[standard]" python-multipart
@@ -51,5 +54,7 @@ RUN pip install --no-cache-dir "mcp==2.4.0"
 # Strix Halo shares system RAM with the GPU (up to ~96 GB): keep the whole shape model resident
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 RESIDENT_GB=64 \
     MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen
+# read by the updater: raise docker/IMAGE_VERSION when app/ starts to need something new in the image
+COPY docker/IMAGE_VERSION /etc/asset-studio-image
 WORKDIR /opt/asset-studio/app
 CMD ["python", "/opt/asset-studio/app/server.py"]
