@@ -42,7 +42,7 @@ computer without a usable graphics card, not that a model has run.
 | AMD Strix Halo (Radeon 8050S / 8060S) | shared, 32 GB and up | Linux, Windows 10 / 11 | `install.sh`, `install.bat` | not run |
 | AMD RX 6000 (RDNA 2) | 8 – 16 GB | Linux | Container, `Dockerfile.rocm-dev`, `GFX=gfx1030` and up | not run |
 | AMD RX 5000 / 6000, Intel, others: pictures only | 6 GB and up | Linux | `install.sh` (Vulkan) | installs; no picture made yet |
-| AMD RX 5000 / 6000, Intel, others: pictures only | 6 GB and up | Windows 10 / 11 | `install.bat` (Vulkan) | not run |
+| AMD RX 5000 / 6000, Intel, others: pictures only | 6 GB and up | Windows 10 / 11 | `install.bat` (Vulkan) | installs; no picture made yet |
 
 ## Adding yours
 

@@ -109,7 +109,7 @@ try:
 
     # bones
     j = wait(post("/api/rig", {"path": mdl["outputs"][1]["path"]})["id"]); check(j["status"] == "done", f"a character gets bones {j['error'] or ''}"); o = j["outputs"][0]
-    check(o["rigged"] and o["clips"] == ["idle", "walk", "run", "wave"] and os.path.isfile(o["preview"]) and "/done/" in o["preview"], "with clips and a preview")
+    check(o["rigged"] and o["clips"] == ["idle", "walk", "run", "wave"] and os.path.isfile(o["preview"]) and "done" in o["preview"].split(os.sep), "with clips and a preview")
     G = rig.Glb(o["path"]); at = G.j["meshes"][0]["primitives"][0]["attributes"]; W = G.read(at["WEIGHTS_0"]); check(np.allclose(W.sum(1), 1, atol=1e-5) and G.read(at["JOINTS_0"]).max() < len(rig.NAMES) and len(G.j["skins"][0]["joints"]) == 21, "every point is fully weighted")
     P = G.read(at["POSITION"]); J, notes, H = rig.fit(np.asarray(M.vertices), np.asarray(M.faces)); C = rig.clips(J, H); k = G.read(at["JOINTS_0"]); d = lambda i, name="walk": rig.posed(P, k, W, J, C[name], i) - P
     foot = (P[:, 1] < 0.1) & (P[:, 0] > 0.03); check(d(6)[foot, 2].mean() * d(18)[foot, 2].mean() < 0 and np.abs(d(6)[foot, 2]).mean() > 0.1, "walking swings the legs forward and back")

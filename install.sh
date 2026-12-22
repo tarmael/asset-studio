@@ -11,5 +11,5 @@ if [ ! -x native/bin/uv ]; then
   echo "$SHA  native/bin/uv.tar.gz" | sha256sum -c --quiet || { rm native/bin/uv.tar.gz; echo "The download of uv is damaged: try again."; exit 1; }
   tar xzf native/bin/uv.tar.gz -C native/bin --strip-components=1; rm native/bin/uv.tar.gz
 fi
-export UV_CACHE_DIR=$PWD/native/cache UV_PYTHON_INSTALL_DIR=$PWD/native/python
+export UV_CACHE_DIR=$PWD/native/cache UV_PYTHON_INSTALL_DIR=$PWD/native/python UV_PYTHON_PREFERENCE=only-managed
 exec native/bin/uv run --no-project --python 3.12 scripts/native.py install "$@"

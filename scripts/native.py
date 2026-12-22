@@ -88,7 +88,7 @@ def fetch(url, sha=None):
     raise Problem(f"couldn't download {url}: {why}")
 
 def uv(*a, env=None):
-    run(UV, *a, env={**os.environ, "UV_CACHE_DIR": at("cache"), "UV_PYTHON_INSTALL_DIR": at("python"), "UV_HTTP_TIMEOUT": "120"} | (env or {}))
+    run(UV, *a, env={**os.environ, "UV_CACHE_DIR": at("cache"), "UV_PYTHON_INSTALL_DIR": at("python"), "UV_PYTHON_PREFERENCE": "only-managed", "UV_HTTP_TIMEOUT": "120"} | (env or {}))
 
 # ---------------------------------------------------------------- install
 def card():

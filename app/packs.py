@@ -137,6 +137,7 @@ def run_export(job):
         taken.add(n.lower()); return n
     def put(*parts):
         f = os.path.join(top, *parts); os.makedirs(os.path.dirname(f), exist_ok=True); return f
+    inzip = lambda f: os.path.relpath(f, top).replace(os.sep, "/")            # as the zip names it, on Windows too
     def thumb(src, n):
         with Image.open(src) as im: im = ImageOps.exif_transpose(im).convert("RGBA"); im.thumbnail((512, 512)); im.save(put("Thumbnails", n + ".png"))
     for i, path in enumerate(p["items"]):
@@ -163,7 +164,7 @@ def run_export(job):
                 if kind == "image": thumb(path, sys_name)
             meta = o.get("meta") or {}; t = os.path.join(top, "Thumbnails", sys_name + ".png")
             assets.append({"name": sys_name, "type": kind, **extra, "prompt": meta.get("prompt") or j["params"].get("prompt"), "seed": o.get("seed"), "source_file": os.path.basename(path), "licence": lic,
-                           "thumbnail": os.path.relpath(t, top) if os.path.exists(t) else None, "files": [{"path": os.path.relpath(f, top), "bytes": os.path.getsize(f), "sha256": digest(f)} for f in files]})
+                           "thumbnail": inzip(t) if os.path.exists(t) else None, "files": [{"path": inzip(f), "bytes": os.path.getsize(f), "sha256": digest(f)} for f in files]})
         except (HTTPException, RuntimeError, OSError, ValueError) as e: failed.append(f"{os.path.basename(path)}: {getattr(e, 'detail', None) or e}")
     if not assets: raise RuntimeError("nothing could be exported: " + "; ".join(failed))
     S.set_stage(job, "zipping")

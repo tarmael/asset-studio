@@ -18,6 +18,7 @@ if (-not (Test-Path $uv)) {
 }
 $env:UV_CACHE_DIR = Join-Path (Join-Path $root "native") "cache"
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Join-Path $root "native") "python"
+$env:UV_PYTHON_PREFERENCE = "only-managed"        # its own Python, so removing another one breaks nothing
 $env:PYTHONUTF8 = "1"
 & $uv run --no-project --python 3.12 (Join-Path $PSScriptRoot "native.py") install @args
 exit $LASTEXITCODE
