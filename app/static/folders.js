@@ -103,6 +103,7 @@ function folderHtml() {
   const empty = !subs.length && !all.length && !boards.length && !shared.length, kind = f?.parent ? "folder" : "project";
   return `<div class="fhead"><h1>${esc(f?.name || "Unsorted")}</h1>
       ${packable().length ? `<button class="btn s" id="fpack" title="Everything here as one .zip for a game project">Export pack…</button>` : ""}
+      ${canMesh() ? `<button class="btn s" id="fup" title="Your own .glb, .obj, .stl… to texture, clean up, rig or export">⇧ Upload a model</button>` : ""}
       ${f ? `<button class="btn s" id="fnew">+ New folder</button>${edit ? `<button class="btn s" id="fren">Rename</button><button class="btn s" id="fmove">Move…</button><button class="btn s del" id="fdel">Delete ${kind}</button>` : ""}` : ""}</div>
     ${f ? "" : `<div class="hint">Everything that isn't in a project yet, such as jobs from the inbox folders or an agent. Use Move on anything here to file it.</div>`}
     ${empty ? `<div class="starters">${CAN.filter(([w]) => w !== "rip" || canRip()).map(([w, t, d]) => `<button data-start="${w}"><b>${t}</b>${d}</button>`).join("")}</div>` : ""}
@@ -119,10 +120,11 @@ const packable = () => { const ids = F === "unsorted" ? null : folderTree(F); re
 function packDialog() {
   const sel = (id, label, list, on) => `<div><label for="${id}">${label}</label><select id="${id}">${list.map(([v, t]) => `<option value="${v}" ${v === on ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
   const tick = (id, label, on) => `<label class="inline"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}</label>`;
-  const body = () => ({folder: F, name: $("#pkname").value, fbx: $("#pkfbx").checked, textures: $("#pktex").checked, lods: +$("#pklod").value, collision: +$("#pkcol").value, subfolders: $("#pksub").checked, sellable_only: $("#pksell").checked});
+  const body = () => ({folder: F, name: $("#pkname").value, engine: $("#pkeng").value, fbx: $("#pkfbx").checked, textures: $("#pktex").checked, lods: +$("#pklod").value, collision: +$("#pkcol").value, subfolders: $("#pksub").checked, sellable_only: $("#pksell").checked});
   ask("Export pack", `<label for="pkname">Name</label><input type="text" id="pkname" maxlength="60" value="${esc(folderOf(F)?.name || "Assets")}">
-    <div class="row">${sel("pklod", "Levels of detail", [[0, "none"], [1, "1 extra"], [2, "2 extra"], [3, "3 extra"], [4, "4 extra"]], 2)}${sel("pkcol", "Collision shapes", [[0, "none"], [1, "1, simplest"], [4, "up to 4"], [8, "up to 8"], [16, "up to 16"]], 1)}</div>
-    ${tick("pkfbx", ".fbx as well as .glb", true)}${tick("pktex", "Textures as separate files", true)}${tick("pksub", "Folders inside this one too", true)}${tick("pksell", "Only what may be sold", false)}
+    ${sel("pkeng", "Models for", [["", "any engine: .glb, .fbx and everything else"], ...Object.entries(S.exports || {}).filter(([k]) => k !== "glb").map(([k, x]) => [k, `${esc(x.name)}: ${esc(x.description)}`])], exportDefault() === "glb" ? "" : exportDefault())}
+    <div class="row">${sel("pklod", "Levels of detail", [[0, "none"], [1, "1 extra"], [2, "2 extra"], [3, "3 extra"], [4, "4 extra"]], S.me.prefs?.lods ?? 2)}${sel("pkcol", "Collision shapes", [[0, "none"], [1, "1, simplest"], [4, "up to 4"], [8, "up to 8"], [16, "up to 16"]], S.me.prefs?.collision ?? 1)}</div>
+    <span id="pkany">${tick("pkfbx", ".fbx as well as .glb", true)}${tick("pktex", "Textures as separate files", true)}</span>${tick("pksub", "Folders inside this one too", true)}${tick("pksell", "Only what may be sold", false)}
     <div class="lic" id="pklic" aria-live="polite">Checking licences…</div>`, "Add to queue",
     async () => { try { const j = await api("api/export", body()); toast(`Queued: ${j.name}`); refresh(); return true } catch (e) { toast(e.message); return false } });
   let n = 0; const look = async () => {
@@ -130,8 +132,9 @@ function packDialog() {
     if (my !== n || !el.isConnected) return;
     const why = {}; r.assets.concat(r.left_out).filter(a => a.sell !== "yes").forEach(a => (why[a.sell] ??= []).push(a));
     el.innerHTML = `<div><b>${count(r.assets.length, "asset")}</b>${r.sell ? `, the pack as a whole: ${SELL[r.sell]}` : ""}${r.left_out.length ? ` · ${r.left_out.length} left out` : ""}</div>` + ["no", "unknown", "limited"].filter(k => why[k]).map(k =>
-      `<div class="${k === "limited" ? "" : "warn"}">${esc(SELL[k])}: ${count(why[k].length, "asset")} (${esc([...new Set(why[k].flatMap(a => a.models))].join(", "))})</div>`).join("") +
+      `<div class="${k === "limited" ? "" : "warn"}">${esc(SELL[k])}: ${count(why[k].length, "asset")}${why[k].some(a => a.models.length) ? ` (${esc([...new Set(why[k].flatMap(a => a.models))].join(", "))})` : ""}</div>`).join("") +
       [...new Set(r.assets.flatMap(a => a.why))].map(w => `<div class="hint">${esc(w)}</div>`).join("") };
+  $("#pkeng").onchange = () => $("#pkany").hidden = !!$("#pkeng").value; $("#pkeng").onchange();
   $("#pksub").onchange = $("#pksell").onchange = look; look();
 }
 function bindHome() {
@@ -139,7 +142,7 @@ function bindHome() {
   const pf = $("#projform");
   if (pf) { $("#projname").focus({preventScroll: true});
     pf.onsubmit = async e => { e.preventDefault(); const b = pf.querySelector("button"); b.disabled = true; if (!await makeFolder($("#projname").value, "", true)) b.disabled = false } }
-  on("fpack", packDialog);
+  on("fpack", packDialog); on("fup", () => uploadDialog());
   on("fnew", () => ask("New folder", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required>`, "Create", () => makeFolder($("#fname").value, F, true)));
   on("fren", () => ask("Rename", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required value="${esc(f.name)}">`, "Save", () => folderDo(() => api(`api/folders/${f.id}`, {name: $("#fname").value}))));
   on("fmove", () => pickFolder(`Move ${f.name}`, {yes: "Move", none: "Top level (its own project)", hide: folderTree(f.id), at: f.parent || ""}, to => folderDo(() => api(`api/folders/${f.id}`, {parent: to}))));

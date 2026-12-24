@@ -34,6 +34,8 @@ RUN python /tmp/pick-rocm-build.py https://rocm.nightlies.amd.com/v2/${GFX}/ > /
 RUN pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.46.0" accelerate einops omegaconf trimesh pymeshlab pygltflib \
       opencv-python-headless scikit-image timm peft torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
       fastapi "uvicorn[standard]" python-multipart
+# Instant Meshes (BSD-3) lays the quads of Clean topology. No ready-made package for this Python: the rest works without it
+RUN pip install --no-cache-dir --only-binary :all: "pyinstantmeshes==1.0.0" || echo "Clean topology will be off"
 RUN git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1 /src/h21 && git -C /src/h21 checkout 82920d6 \
  && git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2 /src/h20 && git -C /src/h20 checkout f8db630 \
  && mkdir -p /opt/vendor/hy3d2 && cp -r /src/h21/hy3dshape /opt/vendor/hy3dshape && cp -r /src/h20/hy3dgen /opt/vendor/hy3d2/hy3dgen \

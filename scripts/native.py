@@ -34,7 +34,7 @@ CODE = [("Tencent-Hunyuan/Hunyuan3D-2.1", "82920d6", {"hy3dshape": "hy3dshape", 
         ("Tencent-Hunyuan/Hunyuan3D-2", "f8db63096c8282cb27354314d896feba5ba6ff8a", {"hy3dgen": "hy3d2/hy3dgen"}),
         ("VAST-AI-Research/TripoSG", "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c", {"triposg": "triposg/triposg"})]
 PACKAGES = ["diffusers==0.31.0", "transformers==4.46.0", "accelerate", "einops", "omegaconf", "trimesh", "pymeshlab", "pygltflib", "networkx", "scipy",
-            "opencv-python-headless", "scikit-image", "timm", "peft", "torchdiffeq", "matplotlib", "tqdm", "rembg[cpu]", "onnxruntime", "xatlas",
+            "opencv-python-headless", "scikit-image", "timm", "peft", "torchdiffeq", "matplotlib", "tqdm", "rembg[cpu]", "onnxruntime", "xatlas", "pyinstantmeshes==1.0.0",
             "fastapi", "uvicorn[standard]", "python-multipart", "httpx", "mcp==2.4.0", "jaxtyping", "typeguard", "setuptools<81"]
 TORCH = {"nvidia": ["--index-url", "https://download.pytorch.org/whl/cu128", "torch==2.7.1", "torchvision==0.22.1"],
          "none": ["--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.7.1", "torchvision==0.22.1"]}

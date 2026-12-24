@@ -131,7 +131,7 @@ async function load(keepMsg) {
   } else { cfg = {}; D = null; }
   dirty = false; if (!keepMsg) setMsg("");
   const shown = t => t === "_me" ? true : isAccount(t) && !["_update", "_models"].includes(t) ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
-  tab ||= new URLSearchParams(location.search).get("tab");
+  tab ||= new URLSearchParams(location.search).get("tab") || (location.hash === "#_me" ? "_me" : null);
   const all = GROUPS.map(([g, sub, items]) => [g, sub, Object.entries(items).filter(([t]) => shown(t))]).filter(g => g[2].length);
   if (!all.some(g => g[2].some(([t]) => t === tab))) tab = all[0][2][0][0];
   $("#nav").innerHTML = all.map(([g, sub, items]) => `<div class="ng"><h2>${g}</h2>${sub ? `<p>${sub}</p>` : ""}${items.map(([t, n]) =>
@@ -440,6 +440,13 @@ function renderMe() {
   const m = ME;
   $("#body").innerHTML = `<section><h2>Signed in as ${esc(m.name)}</h2>
     <p class="help">How: ${esc(m.how)} from ${esc(m.ip)}. Roles: ${esc(m.roles.join(", ") || "none")}.</p></section>
+    <section><h2>Exporting models</h2>
+      <label class="f"><span>Export as</span><select id="exto"></select></label><p class="help" id="exwhat"></p>
+      <label class="f"><span>Extra levels of detail</span><select id="exlod">${[0, 1, 2, 3, 4].map(n => `<option${n === m.prefs.lods ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="f"><span>Collision shapes, at most</span><select id="excol">${[...new Set([0, 1, 4, 8, 16, m.prefs.collision])].sort((a, b) => a - b).map(n => `<option${n === m.prefs.collision ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <div class="row"><span id="exmsg"></span></div>
+      <p class="help">What the Export button on a model gives you. The arrow next to it has the other types. Each extra level has half the faces of the one before.
+Unity and Unreal use both; Godot makes its own levels of detail; plain .glb and FBX exports have neither.</p></section>
     <section><h2>Password</h2>
       ${m.has_password ? `<label class="f"><span>Current</span><input type="password" id="pwcur" autocomplete="current-password"></label>` :
         `<p class="help">No password set: this account can only be used through auto-login or the API. Set one to be able to sign in from anywhere else.</p>`}
@@ -455,6 +462,10 @@ Without a key, send the header <code>X-User: ${esc(m.name)}</code>; that only wo
       <div class="row"><button class="btn s" id="keynew">${m.has_key ? "Replace key" : "Generate key"}</button>
         ${m.has_key ? `<button class="btn s bad" id="keyclr">Remove key</button>` : ""}<span id="apimsg"></span></div>
       <div id="keybox"></div></section>`;
+  $("#exto").innerHTML = Object.entries(m.exports).map(([k, x]) => `<option value="${esc(k)}"${k === m.prefs.export ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+  const what = () => $("#exwhat").textContent = m.exports[$("#exto").value].description; what();
+  ["#exto", "#exlod", "#excol"].forEach(id => $(id).onchange = async () => { what();
+    try { ME.prefs = await call("PUT", "/api/me/prefs", {export: $("#exto").value, lods: +$("#exlod").value, collision: +$("#excol").value}); flash($("#exmsg"), "Saved"); } catch (e) { flash($("#exmsg"), e.message, false); } });
   $("#pwsave").onclick = async () => {
     if ($("#pwnew").value !== $("#pwnew2").value) return flash($("#pwmsg"), "the two new passwords differ", false);
     try { await call("POST", "/api/me/password", {current: $("#pwcur")?.value || "", new: $("#pwnew").value});

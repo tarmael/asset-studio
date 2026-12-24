@@ -26,6 +26,7 @@ everything, including roles added in later versions.
 | System administrator | the model settings (`config.json`), fan control, folder texturing |
 | Queue manager | reorder, put first, cancel, retry, remove and delete anyone's jobs and files |
 | Generation → 3D models → Text → image / Image → 3D / Texturing / Materials | each model by name, or all of a kind |
+| Generation → 3D models → Uploading models and clean topology | bring in models of your own, and lay a model again in quads |
 | Generation → 3D models → Asset ripping | make boards and rip pieces out of photos; Clean up also needs its image model |
 | Generation → Audio | each audio model by name, or all |
 
@@ -80,6 +81,11 @@ Useful endpoints for scripts and agents (the full list is at `/docs`, machine-re
 | `GET /api/boards`, `GET`/`POST /api/boards/{id}`, `POST /api/boards/{id}/rip` | asset ripping boards (`app/boards.py`) |
 | `POST /api/batch` | like `/api/t2i`, with `prompts`: a list, one job each |
 | `POST /api/export`, `/api/export/check` | an asset pack of a `folder` or `paths`; what would be in it and what its licences allow |
+| `POST /api/import` | your own model, as a form: `file`, and optional `refs` with `views`, `name`, `up`, `front`, `height`, `folder` |
+| `POST /api/import/refs` | pictures to texture an uploaded model from (`path`, `refs`, `views`) |
+| `POST /api/remesh` | clean topology (`path`, `quads`) |
+| `POST /api/export/model` | one model for an engine (`path`, `to`, `lods`, `collision`); the answer's `url` is the download |
+| `PUT /api/me/prefs` | your default `export` type, `lods` and `collision` |
 | `POST /api/rig` | bones and animation for a character (`path`, optional `joints`) |
 | `GET /file?path=...` | download an output |
 | `POST /api/link` | a download address for one file (`path`) that works for an hour without signing in |
@@ -97,7 +103,7 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 
 `scripts/mcp_server.py` gives an agent the studio as tools: `whoami`, `list_models`, `list_settings`, `generate_image`
 (optionally the whole image → 3D → texture pipeline), `image_to_3d` (a generated image, or local files to
-upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `generate_batch`, `rig_model`, `export_pack`, `list_folders`, `list_jobs`,
+upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `generate_batch`, `upload_model`, `clean_topology`, `rig_model`, `export_model`, `export_pack`, `list_folders`, `list_jobs`,
 `get_job`, `wait_for_job` (also waits for the 3D and texture jobs a job spawns), `cancel_job`, `view_image`
 (the agent sees the picture) and `download_output`. The studio serves them itself at `/mcp` (an agent's
 client needs only the URL and an `Authorization: Bearer` key), and the same file also runs on the agent's

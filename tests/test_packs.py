@@ -119,7 +119,7 @@ try:
     r = post("/api/export/check", {"paths": [o["path"]]})["assets"][0]; check(r["sell"] == "limited" and len(r["models"]) == 3, "a rigged model keeps its licences")
     old = o["path"]; post("/api/assets/place", {"items": [{"path": mdl["outputs"][1]["path"]}], "action": "move", "folder": other["id"], "source": f["id"]}); check(j["params"]["from"] == mdl["outputs"][1]["path"], "moving the original doesn't break the link")
     e = wait(post("/api/export", {"paths": [o["path"]]})["id"]); en = zipfile.ZipFile(e["outputs"][0]["path"]).namelist() if e["outputs"] else []
-    check(any(n.endswith("SK_TinMan/SK_TinMan.glb") for n in en) and not any(".fbx" in n or "LOD" in n for n in en), "in a pack it is SK_, as .glb only")
+    check(any(n.endswith("SK_TinMan/SK_TinMan.glb") for n in en) and any(n.endswith("SK_TinMan.fbx") for n in en) and any(n.endswith("SK_TinMan_LOD1.glb") for n in en), "in a pack it is SK_, with its .fbx and LODs")
     fix = wait(post("/api/rig", {"path": o["path"], "joints": {"LeftHand": [0.5, 0.92, 0.0]}})["id"]); check(fix["status"] == "done" and fix["outputs"][0]["joints"]["LeftHand"] == [0.5, 0.92, 0.0], f"a joint can be corrected {fix['error'] or ''}")
     egg = finished("3d", "egg", [("egg.glb", lambda p: shutil.copy(os.path.join(HERE, "models", "test_egg.glb"), p), {"type": "model", "shape": "triposg"})], f["id"])
     j = wait(post("/api/rig", {"path": egg["outputs"][0]["path"]})["id"]); check(j["status"] == "failed" and not j.get("retries") and "Traceback" not in j["error"], f"an egg is refused in words, once: {j['error']}")

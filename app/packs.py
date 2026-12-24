@@ -14,6 +14,7 @@ import hashlib, json, os, re, shutil, zipfile
 from fastapi import HTTPException
 from pydantic import BaseModel
 import auth, catalog, library
+from engines import ENGINES
 
 S = None                       # server.py
 RANK = {"yes": 0, "limited": 1, "unknown": 2, "no": 3}
@@ -44,9 +45,9 @@ def origins(job, out, jobs, seen=()):
         if pid: notes.add("the job it was made from is gone: its licence can't be checked"); use.add(("?", "a removed job"))
         else: notes.add("made from a picture or model someone supplied: make sure you may use it")
         return use, notes
-    want = "model" if k in ("texture", "rig") else "image"
+    want = "model" if k in ("texture", "rig", "remesh") else "image"
     outs = [o for o in parent["outputs"] if o.get("type") == want]
-    if k == "rig" and job["params"].get("from"): outs = [o for o in outs if o.get("path") == job["params"]["from"] or o.get("work") == job["params"]["from"]] or outs
+    if k in ("rig", "remesh") and job["params"].get("from"): outs = [o for o in outs if o.get("path") == job["params"]["from"] or o.get("work") == job["params"]["from"]] or outs
     stem = job["name"]; same = [o for o in outs if stem.startswith(S.safe_name(os.path.splitext(os.path.basename(o["path"]))[0]))]
     if not outs: notes.add("the file it was made from is gone: its licence can't be checked"); use.add(("?", "a removed file"))
     for o in same or outs:                                           # not sure which one: count them all
@@ -73,6 +74,7 @@ class ExportReq(BaseModel):
     subfolders: bool = True              # ...and in the folders inside it
     paths: list[str] = []                # or these files
     fbx: bool = True
+    engine: str = ""                     # unity | unreal | godot | fbx: only what that engine takes in, instead of everything
     lods: int = 2                        # extra levels of detail per model, 0-4
     collision: int = 1                   # collision shapes per model, 0-16
     textures: bool = True                # model textures as .png files too
@@ -151,6 +153,7 @@ def run_export(job):
                 cmd = ["python", S.here("package3d.py"), path, d, "--name", sys_name, "--thumb", put("Thumbnails", sys_name + ".png")]
                 if p["lods"]: cmd += ["--lods", str(p["lods"])]
                 if p["collision"]: cmd += ["--hulls", str(p["collision"])]
+                if p.get("engine"): cmd += ["--engine", p["engine"]]
                 cmd += [f for f, on in (("--fbx", p["fbx"]), ("--textures", p["textures"])) if on]
                 rc = S.run_logged(job, cmd, os.path.join(job["dir"], sys_name + ".log"))
                 if job.get("cancel"): return
@@ -212,11 +215,12 @@ def mount(app, server):
     @app.post("/api/export")
     def export(r: ExportReq):
         if not 0 <= r.lods <= 4 or not 0 <= r.collision <= 16: raise HTTPException(400, "lods goes from 0 to 4, collision from 0 to 16")
+        if r.engine and (r.engine not in ENGINES or r.engine == "glb"): raise HTTPException(400, f"no engine named {r.engine} (have: {', '.join(e for e in ENGINES if e != 'glb')})")
         ok, out = checked(r)
         if not ok: raise HTTPException(400, "nothing left to export: none of it may be sold, or the licences aren't known")
         src = library.check(r.folder) if r.folder else None; place = library.check(r.place) if r.place else src
         name = S.safe_name(r.name or (library.get(src)["name"] if src else "Assets"), "Assets"); jn, d = S.new_project("export", name)
-        return S.add_job("export", jn, {"pack": name, "items": [o["path"] for _, o, _ in ok], "left_out": [os.path.basename(o["path"]) for _, o, _ in out], "lods": r.lods, "collision": r.collision, "fbx": r.fbx, "textures": r.textures},
+        return S.add_job("export", jn, {"pack": name, "items": [o["path"] for _, o, _ in ok], "left_out": [os.path.basename(o["path"]) for _, o, _ in out], "engine": r.engine, "lods": r.lods, "collision": r.collision, "fbx": r.fbx, "textures": r.textures},
                          front=r.front and auth.can("queue"), folder=d, place=place)
 
     @app.post("/api/rig")

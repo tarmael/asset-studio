@@ -76,7 +76,7 @@ def moved(old, new):
     for j in S.state["jobs"]:
         for o in j["outputs"]: o["path"] = fix(o["path"])
         if j["kind"] == "export": j["params"]["items"] = [fix(p) for p in j["params"].get("items", [])]
-        if j["kind"] == "rig": j["params"]["from"] = fix(j["params"].get("from"))
+        if j["kind"] in ("rig", "remesh"): j["params"]["from"] = fix(j["params"].get("from"))
     for f in folders():
         if f.get("cover"): f["cover"] = fix(f["cover"])
 

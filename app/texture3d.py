@@ -52,6 +52,7 @@ ap.add_argument("--strength", type=float, default=0.6, help="repaint-area: 1 = r
 ap.add_argument("--views", type=int, default=0, help="repaint-area: most camera angles to paint (0 = 3 for an area, 6 for the whole model)")
 ap.add_argument("--sd-args", default="[]", help="JSON list: sd-cli model flags for klein/qwen")
 ap.add_argument("--faces", type=int, default=int(os.environ.get("PAINT_FACES", "40000")))
+ap.add_argument("--keep-mesh", action="store_true", help="don't clean or reduce the mesh: it was laid in quads (remesh.py), and that would break them")
 ap.add_argument("--size", type=int, default=int(os.environ.get("PAINT_SIZE", "2048")))
 ap.add_argument("--seed", type=int, default=1234)
 ap.add_argument("--steps", type=int, default=0,
@@ -173,7 +174,7 @@ progress("preparing mesh")
 if a.method != "repaint-area":         # area repaint keeps the textured model exactly as it is
     mesh = trimesh.load(a.mesh, force="mesh")
     n0 = len(mesh.faces)
-    mesh = FaceReducer()(DegenerateFaceRemover()(FloaterRemover()(mesh)), max_facenum=a.faces)
+    if not (a.keep_mesh and n0 <= a.faces): mesh = FaceReducer()(DegenerateFaceRemover()(FloaterRemover()(mesh)), max_facenum=a.faces)
     print(f"mesh {n0} -> {len(mesh.faces)} faces", flush=True)
 
 def clean_uv_wrap(m):

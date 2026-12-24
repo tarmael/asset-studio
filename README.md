@@ -20,6 +20,9 @@ A local web app with one GPU queue for game assets:
   *Redraw*, *Regenerate*, *Focus* (one outlined detail) and *Upscale* (2× or 4×, up to 4096 px) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
+- **Your own models**: upload a `.glb`, `.obj`, `.stl`, `.ply`… and texture it, clean it up, give it bones or export it
+- **Clean topology**: any model without bones laid again as an even grid of quads, with its texture carried over
+- **Export for an engine**: any model as `.glb`, FBX, or ready for Unity, Unreal or Godot, with levels of detail, collision and packed maps
 - **Asset packs**: a folder, or a whole project, as one `.zip` for a game project: named models as `.glb` and `.fbx` with levels
   of detail, collision shapes and textures, plus thumbnails, a manifest and the licence of every model that was used
 - **Bones and animation**: gives a standing two-legged character a skeleton and the clips idle, walk, run and wave
@@ -165,6 +168,33 @@ Models, library and settings are in the same folders either way (`models/`, `ass
 no container; just don't run both at once. **Settings → Updates** works too. When it says a version needs newer parts, get the code again and run the
 installer once more. `python scripts/native.py check` (with the Python in `native/venv`) shows whether every part loads.
 
+## Exporting one model
+
+The export button on a model makes your default type; the arrow next to it has the others. Set the default, the levels of detail and the
+collision shapes under Settings → My account (each user has their own). The `.glb` is the master copy: every other type is made from it when you ask.
+
+| Type | You get |
+|---|---|
+| glTF | the `.glb` itself |
+| FBX | one `.fbx`, plus the maps as files |
+| Unity | `.fbx` with an LOD group, a second `.fbx` with collision shapes, `MetallicSmoothness` (URP, Built-in) and `MaskMap` (HDRP) |
+| Unreal | `.fbx` with `UCX_` collision, one `.fbx` per extra LOD, an `ORM` map and a DirectX normal map |
+| Godot | one `.glb` with `-convcolonly` collision; Godot makes its own LODs |
+
+A `README.txt` in the `.zip` says what to do in the engine. Characters keep their bones and clips in every type, and get no collision shapes.
+The `.fbx` files have been checked in Blender, **not yet in Unity, Unreal or Godot themselves**.
+
+## Your own models and clean topology
+
+**Upload a model** (on a folder's page, in the results, or drop the file on the page) takes `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.off`, `.3mf`, or a
+`.zip` with one of them and its textures. `.fbx` can't be read: export it as `.glb` from Blender first. Say which way is up and where its front is, and it
+is turned to match the studio's own models. To texture it, add a picture of it (at least the front). Files over 500 MB are refused (`UPLOAD_MB`).
+
+**Clean topology…** lays a model again in quads (with [Instant Meshes](https://github.com/wjakob/instant-meshes), BSD-3), then carries colour, roughness, metal and
+the normal map over. It bends better than the triangles a generated model has. Do it before *Add bones*. It follows the shape, not the anatomy: no
+hand-placed loops round eyes or joints, and thin parts such as cloth edges and fingers can come out rough: compare it with the original, and try more quads. Quads are kept in `.fbx`; a `.glb` can only hold triangles. It needs a package that
+images built before December 2026 don't have: rebuild the image, or run the installer again.
+
 ## Asset packs
 
 **Export pack…** on any folder makes a job that builds the `.zip` and puts it in that folder:
@@ -181,12 +211,13 @@ Goblin-Market/
   Unity (`_LOD0`, `_LOD1`…) and Unreal (`UCX_…`) look for.
 - The dialog shows what may be sold before you export; *Only what may be sold* leaves the rest out. An asset counts as every model behind it:
   the picture, the shape and the texture. This is a summary of the licences, not legal advice.
+- *Models for* makes the pack for one engine, with only the files it takes in (see above).
 - The `.fbx` carries colour and normal maps; roughness and metal are in the `.glb` and the separate textures.
 
 **Add bones…** on a model (texture it first) makes a new `.glb` with a skeleton and four clips. It fits the bones to the shape on the CPU,
 without an AI model, so it has rules: one character, standing on two legs, facing forward, arms held away from the body. It refuses what it can't
 read, and very bulky or shaggy characters may stretch at the joints: **Joints…** shows how it came out and lets you correct a joint. Models with
-bones are exported as `.glb` only, without levels of detail.
+bones keep them in the `.fbx` and in every level of detail.
 
 ## When something goes wrong
 
@@ -316,7 +347,7 @@ Other things to tune:
 | Qwen-Image-2.1 | Qwen Research | **No**: research and evaluation only |
 | TripoSG | MIT | Yes, anywhere |
 | Hunyuan3D-2.1, 2mv, 2.0 Paint, 2.1 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
-| Project texturing, finishing, materials, bones | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
+| Project texturing, finishing, materials, bones, clean topology | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
 | RealESRGAN x4 (upscaling) | BSD-3-Clause | Yes, anywhere |
 | ACE-Step 1.5, Chatterbox | MIT | Yes, anywhere |
 | Kokoro | Apache-2.0 | Yes, anywhere |

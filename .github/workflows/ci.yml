@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: {test: [areamask, characters, downloads, edit_update, get_models, image_models, library, native, packs, queue, rip]}
+      matrix: {test: [areamask, characters, downloads, edit_update, get_models, image_models, library, meshes, native, packs, queue, rip]}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

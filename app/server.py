@@ -22,7 +22,7 @@ CONFIG_DIR = os.path.dirname(CONFIG)
 OLD_T2I_CFG = os.path.join(CONFIG_DIR, "profiles.json")
 # On disk every kind of work has one name: inbox/<kind>/ is watched for files, jobs/<kind>/<state>/<job>/ holds a job's
 # working files, and finished files go to library/<project>/<folder>/ (library.py)
-STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "rig": "rigs", "export": "packs", "update": "updates"}
+STAGE = {"t2i": "images", "3d": "models", "3dmv": "models", "texture": "textures", "material": "materials", "audio": "audio", "rip": "rips", "rig": "rigs", "import": "uploads", "remesh": "topology", "export": "packs", "update": "updates"}
 SUBS = ("processing", "done", "failed")
 def sdir(kind, sub): return os.path.join(ROOT, "jobs", STAGE[kind], sub)
 def inbox(kind): return os.path.join(ROOT, "inbox", STAGE[kind])
@@ -696,7 +696,7 @@ def run_3d(job):
 def refs_for(job):
     """Reference images for texturing: the view set, or the single image as the front."""
     if job["kind"] == "3dmv": return dict(job["inputs"])
-    if job["kind"] == "texture": return {k: v for k, v in job["inputs"].items() if k in VIEWS}
+    if job["kind"] in ("texture", "import", "remesh"): return {k: v for k, v in job["inputs"].items() if k in VIEWS}
     return {"front": job["inputs"]["image"]}
 
 def sd_edit_args(model, tuned={}):
@@ -728,7 +728,7 @@ def run_texturing(job, mesh, refs, methods, prompt):
             if method != "repaint": failures.append(f"{m}: area repaint needs a repaint (klein/qwen) profile"); continue
             method = "repaint-area"
         tuned = job_tune(job, "m2t", m); prof = {**prof, **tuned}
-        cmd = ["python", here("texture3d.py"), mesh, out, "--method", method,
+        cmd = ["python", here("texture3d.py"), mesh, out, *(["--keep-mesh"] if job["params"].get("keep_mesh") else []), "--method", method,
                "--seed", str(prof["seed"] if prof.get("seed") not in (None, "") else random.randrange(2**31))]
         if method == "repaint-area":
             cmd += ["--start", mesh, "--strength", str(jp.get("strength", 0.6))]
@@ -798,7 +798,8 @@ def _repath(job, old, new):
     """Point every path in a job that lives under `old` at `new` instead."""
     def fix(p): return plat.rebase(p, old, new)
     job["inputs"] = {k: fix(v) for k, v in job["inputs"].items()}
-    if "mesh" in job["params"]: job["params"]["mesh"] = fix(job["params"]["mesh"])
+    for k in ("mesh", "source"):
+        if k in job["params"]: job["params"][k] = fix(job["params"][k])
     for o in job["outputs"]:
         for k in ("path", "work", "final", "high", "preview"):
             if k in o: o[k] = fix(o[k])
@@ -844,7 +845,7 @@ def plan_steps(job):
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
         if k == "rip": return 1 if p.get("mode") == "upscale" else 3 if p.get("left") else 2          # (Focus: repaint, join)
-        if k == "rig": return 1
+        if k in ("rig", "remesh"): return 1
         if k == "export": return len(p["items"]) + 1
         if k == "update": return 1 if p.get("what") == "check" else 2
         if k == "audio": return max(1, int(p.get("count") or 1))
@@ -1078,7 +1079,7 @@ def work():
     try:
         gone = needs(job)
         if gone: raise RuntimeError("; ".join(gone))
-        {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip, "rig": packs.run_rig, "export": packs.run_export, "update": run_update}.get(job["kind"], run_3d)(job)
+        {"t2i": run_t2i, "texture": run_texture_job, "material": run_material, "audio": run_audio, "rip": boards.run_rip, "rig": packs.run_rig, "remesh": meshes.run_remesh, "export": packs.run_export, "update": run_update}.get(job["kind"], run_3d)(job)
         status, err = ("cancelled", None) if job.get("cancel") else ("done", None)
     except Exception as e:
         import traceback
@@ -1444,6 +1445,8 @@ def script(name): return FileResponse(here("static", name), media_type="text/jav
 def boards_js(): return script("boards.js")
 @app.get("/folders.js")
 def folders_js(): return script("folders.js")
+@app.get("/export.js")
+def export_js(): return script("export.js")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -1704,7 +1707,7 @@ def api_state():
                 "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
-                "me": me()}
+                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
@@ -1933,12 +1936,14 @@ def api_texture(r: TexReq):
     if not src: raise HTTPException(400, "can't find the job that made this model (its reference images are needed)")
     if any(hit(o) and o.get("rigged") for o in src["outputs"]): raise HTTPException(400, "texture the model first, then rig it: texturing would lose the bones")
     refs = refs_for(src)
+    if "front" not in refs: raise HTTPException(400, "add a picture of this model first: texturing copies its colours from one")
     if not all(os.path.exists(f) for f in refs.values()): raise HTTPException(400, "the reference images are gone")
     entry = next(o for o in src["outputs"] if hit(o))
     mesh = entry.get("work") or entry["path"]     # the unfinished working copy (finishing moves and scales it)
-    if entry.get("method"):                      # textured: go back to the bare mesh it was made from
+    if entry.get("method") or src["kind"] == "remesh":     # textured: go back to the bare mesh it was made from
         mesh = bare_mesh(src, entry)
         if not mesh or not os.path.isfile(mesh): raise HTTPException(400, "the untextured base model is gone")
+    if src["kind"] == "remesh" or src["params"].get("keep_mesh"): params["keep_mesh"] = True
     name, d = new_project("texture", os.path.splitext(os.path.basename(mesh))[0])
     params["mesh"] = transfer(mesh, os.path.join(d, name + ".glb"), why=f"untextured model from job {src['id']}")
     high = os.path.splitext(mesh)[0] + "_high.glb"
@@ -2211,7 +2216,7 @@ def me():
     name, info = auth.current.get(), auth.request_info.get()
     u = auth.store()["users"].get(name or "", {})
     return {"name": name, "roles": u.get("roles", []), "how": info.get("how"), "ip": info.get("ip"),
-            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material", "gen.3d.rip", "gen.3d.rig")},
+            "can": {p: auth.can(p) for p in ("admin", "users", "system", "queue", "gen.3d.material", "gen.3d.rip", "gen.3d.rig", "gen.3d.mesh")}, "prefs": meshes.prefs(name), "exports": meshes.exports(),
             "has_password": bool(u.get("password")), "api_enabled": bool(u.get("api", {}).get("enabled")),
             "has_key": bool(u.get("api", {}).get("key")), "key_hint": u.get("api", {}).get("hint", "")}
 
@@ -2408,8 +2413,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, library, packs, storage, styles
-for m in (boards, characters, library, packs, storage, downloads, styles): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, library, meshes, packs, storage, styles
+for m in (boards, characters, library, packs, meshes, storage, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():

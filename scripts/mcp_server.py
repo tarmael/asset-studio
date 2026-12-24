@@ -180,13 +180,45 @@ async def rig_model(ctx: Context, model_path: str, joints: dict[str, list[float]
 
 @mcp.tool()
 async def export_pack(ctx: Context, name: str = "", folder: str = "", paths: list[str] | None = None, lods: int = 2,
-                      collision: int = 1, fbx: bool = True, textures: bool = True, sellable_only: bool = False, check_only: bool = False) -> dict:
+                      collision: int = 1, engine: str = "", fbx: bool = True, textures: bool = True, sellable_only: bool = False, check_only: bool = False) -> dict:
     """Queue an asset pack: one .zip with named models (.glb, .fbx, levels of detail, collision shapes), pictures, material
     maps, audio, thumbnails, manifest.json and LICENCES.txt. Give a folder (id from list_folders, everything in it) or paths.
+    engine: unity, unreal, godot or fbx for only what that engine takes in; empty = everything.
     lods: 0-4 extra levels, collision: 0-16 shapes per model. sellable_only: leave out what may not be sold.
     check_only: don't make it, only tell what would be in it and what its licences allow. Get the .zip with download_output."""
-    body = {"name": name, "folder": folder, "paths": paths or [], "lods": lods, "collision": collision, "fbx": fbx, "textures": textures, "sellable_only": sellable_only}
+    body = {"name": name, "folder": folder, "paths": paths or [], "lods": lods, "collision": collision, "engine": engine, "fbx": fbx, "textures": textures, "sellable_only": sellable_only}
     return await post(ctx, "/api/export/check", body) if check_only else summary(await post(ctx, "/api/export", body))
+
+
+@mcp.tool()
+async def export_model(ctx: Context, model_path: str, to: str = "", lods: int | None = None, collision: int | None = None) -> dict:
+    """One finished model, ready for an engine: a .zip, or one .glb. to: glb, fbx, unity, unreal or godot; empty = this user's
+    default. lods: 0-4 extra levels of detail, collision: 0-16 shapes (Unity, Unreal; collision also Godot). Returns url (relative to the
+    studio, same sign-in), name, notes and whether it may be sold."""
+    return await post(ctx, "/api/export/model", {"path": model_path, "to": to, "lods": lods, "collision": collision})
+
+
+@mcp.tool()
+async def clean_topology(ctx: Context, model_path: str, quads: int = 10000) -> dict:
+    """Queue clean topology: the model laid again as an even grid of quads, with its texture carried over, as a new model. Do it
+    before rig_model, and look at the result: thin cloth and fingers can come out rough. It bends better than generated triangles. quads: 200-50000. A 409 means the install needs rebuilding: tell the user."""
+    return summary(await post(ctx, "/api/remesh", {"path": model_path, "quads": quads}))
+
+
+@mcp.tool()
+async def upload_model(ctx: Context, file: str = "", file_base64: str = "", filename: str = "model.glb", views_base64: dict[str, str] | None = None,
+                       name: str = "", up: str = "y", front: str = "+z", height_m: float | None = None, folder: str = "") -> dict:
+    """Bring your own 3D model into the studio: .glb, .gltf, .obj, .stl, .ply, .off, .3mf, or a .zip with one and its textures. Give file (local
+    server only: a file on this computer) or file_base64 with filename (for its type). views_base64: pictures of it {"front": ..., "back"?,
+    "left"?, "right"?}, needed to texture it. up: y or z; front: +z, -z, +x or -x (which way it faces now). height_m: scale it to that."""
+    if file_base64: data = (os.path.basename(filename), _decode("file_base64", file_base64))
+    elif EMBEDDED: raise StudioError("the studio can't read files on your computer: send it as file_base64 with filename")
+    elif not os.path.isfile(file): raise StudioError(f"no such local file: {file}")
+    else:
+        with open(file, "rb") as f: data = (os.path.basename(file), f.read())
+    files = [("file", data)] + [("refs", (f"{v}.png", _decode(v, d))) for v, d in (views_base64 or {}).items()]
+    form = {"views": ",".join(views_base64 or {}), "name": name, "up": up, "front": front, "height": "" if height_m is None else str(height_m), "folder": folder}
+    return summary((await call(ctx, "POST", "/api/import", data=form, files=files)).json())
 
 
 @mcp.tool()

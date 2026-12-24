@@ -18,6 +18,7 @@ current and future image, 3D and texture model, and 'admin' covers everything:
         gen.3d.m2t[.<profile>]      texturing
         gen.3d.material             tiling materials (also needs the image model it uses)
         gen.3d.rig                  bones and animation for characters
+        gen.3d.mesh                 upload models, clean topology
         gen.3d.rip                  asset ripping boards (Clean up also needs the image model it uses)
       gen.audio[.<profile>]         audio
 
@@ -121,6 +122,7 @@ def role_tree(cfg):
                 {"id": "gen.3d.m2t", "label": "Texturing (all)", "children": leaves("gen.3d.m2t", prof("m2t"))},
                 {"id": "gen.3d.material", "label": "Materials (also needs the image model it uses)"},
                 {"id": "gen.3d.rig", "label": "Bones and animation for characters"},
+                {"id": "gen.3d.mesh", "label": "Uploading models and clean topology"},
                 {"id": "gen.3d.rip", "label": "Asset ripping (Clean up also needs the image model it uses)"}]},
             {"id": "gen.audio", "label": "Audio (all)", "children": leaves("gen.audio", prof("audio"))}]}]
 

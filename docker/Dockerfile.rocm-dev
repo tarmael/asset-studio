@@ -105,6 +105,8 @@ COPY --from=src /src/tsg/triposg /opt/vendor/triposg/triposg
 # TripoSG's fast decoder needs a CUDA-only extension (diso); the app uses the marching-cubes one.
 RUN sed -i "s/enable_math=False/enable_math=True/" /opt/vendor/hy3dshape/hy3dshape/models/denoisers/hunyuandit.py /opt/vendor/hy3d2/hy3dgen/shapegen/models/denoisers/*.py \
  && sed -i "s/^from diso import DiffDMC/try:\\n    from diso import DiffDMC\\nexcept ImportError:\\n    DiffDMC = None/" /opt/vendor/triposg/triposg/inference_utils.py
+# Instant Meshes (BSD-3) lays the quads of Clean topology. No ready-made package for this Python: the rest works without it
+RUN pip install --no-cache-dir --only-binary :all: "pyinstantmeshes==1.0.0" || echo "Clean topology will be off"
 # spandrel (MIT) runs RealESRGAN on Paint's views; --no-deps keeps this torch
 RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2" && pip install --no-cache-dir "mcp==2.4.0"
 # The studio's own code is not in the image: compose mounts the repo's app/ and scripts/ at /opt/asset-studio,

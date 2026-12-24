@@ -13,3 +13,5 @@ networkx
 pymeshlab
 pygltflib
 opencv-python-headless
+xatlas
+pyinstantmeshes==1.0.0

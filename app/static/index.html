@@ -112,6 +112,12 @@ button.go{width:100%;margin-top:14px}
 .btn.s.del{background:#b3261e;border-color:#b3261e;color:#fff;margin-left:auto;font-weight:700}
 .btn.s.del:hover{background:#d63a30;border-color:#d63a30}
 .btn.danger{background:#b3261e;color:#fff}
+.split{display:inline-flex}.split .btn:first-child{border-radius:7px 0 0 7px}.split .btn:last-child{border-radius:0 7px 7px 0;border-left:0;padding:5px 7px}
+.exmenu{position:fixed;z-index:20;width:min(300px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0008;padding:4px;display:grid}
+.exmenu>*{text-align:left;background:none;border:0;border-radius:6px;padding:7px 9px;font:12px system-ui;color:var(--dim);cursor:pointer;text-decoration:none}
+.exmenu b{display:block;color:var(--text);font-size:13px}.exmenu i{font-weight:400;font-style:normal;color:var(--acc);font-size:11px;margin-left:4px}
+.exmenu>*:hover,.exmenu>*:focus-visible{background:var(--panel2);outline:1px solid var(--acc)}.exmenu a{border-top:1px solid var(--line);border-radius:0 0 6px 6px}
+.dialog details{margin-top:10px}.dialog details summary{cursor:pointer;font-size:13px}
 /* wheel and vertical swipes over a model scroll the page; dragging sideways turns it (zoom is in Enlarge) */
 .card model-viewer{width:100%;aspect-ratio:1;background:#0003;touch-action:pan-y}
 details.log{grid-column:1/-1;font-size:11px;color:var(--dim)}
@@ -436,7 +442,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 </section>
 
 <section class="ws-visual" hidden>
-  <h2>Results <span class="sp"></span></h2>
+  <h2>Results <span class="sp"></span><button class="btn s" id="upmodel" hidden>⇧ Upload a model</button></h2>
   <div class="tabs"><button data-res="images" class="on">Images</button><button data-res="models">3D models</button></div>
   <div id="res-images" class="grid"></div>
   <div id="res-models" class="grid" hidden></div>
@@ -454,6 +460,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 
 <script src="boards.js"></script>
 <script src="folders.js"></script>
+<script src="export.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -573,6 +580,7 @@ async function refresh() {
   $("#folderbox").hidden = !me.can.system;
   ["#t2ifront", "#editfront", "#matfront", "#i3dfront", "#afront"].forEach(id => { const c = $(id); if (c) c.closest("label").hidden = !me.can.queue });
   $('[data-tab="mat"]').hidden = !me.can["gen.3d.material"];
+  $("#upmodel").hidden = !canMesh();
   $("#fannowbox").hidden = g.fan_pwm_percent == null;
   $("#vram").textContent = g.vram_gb != null ? `${g.vram_gb} / ${g.vram_total_gb} GB` : "–";
   $("#clock").textContent = g.clock_mhz ? g.clock_mhz + " MHz" : "–";
@@ -598,7 +606,7 @@ async function refresh() {
 }
 
 // ---------- queue
-const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip", rig: "bones", export: "pack", update: "update"};
+const kindLabel = {t2i: "image", "3d": "3D", "3dmv": "3D views", texture: "texture", material: "material", audio: "audio", rip: "rip", rig: "bones", import: "upload", remesh: "topology", export: "pack", update: "update"};
 // texture (m2t) and 3D (i2m) choices come from config.json; rebuilt when its profile names change
 const texBoxes = (group, checked = []) => Object.entries(S.tex_methods || {}).map(([k, d]) =>
   `<label title="${esc(d)}"><input type="checkbox" value="${k}" ${checked.includes(k) ? "checked" : ""}> ${k}</label>`).join("");
@@ -617,6 +625,8 @@ function describe(j) {
   if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
   if (j.kind === "export") return `${count(j.params.items.length, "asset")} into ${esc(j.params.pack)}.zip`;
   if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split(/[\\/]/).pop());
+  if (j.kind === "import") return "uploaded " + esc(j.params.file || "model");
+  if (j.kind === "remesh") return `clean topology for ${esc(j.params.from.split(/[\\/]/).pop())}, about ${(+j.params.quads).toLocaleString()} quads`;
   if (j.kind === "rip") return `${RIPMODE[j.params.mode || "clean"]} with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
   if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split(/[\\/]/).pop()) + " with " + esc(j.params.texture.join(", "));
@@ -705,7 +715,7 @@ function patchQueue(shown) {
 
 // ---------- results
 let lastResKey = "";
-const keyOf = list => JSON.stringify([list.map(o => [o.path, o.job.status, placesOf(o)]), S.folders]);
+const keyOf = list => JSON.stringify([list.map(o => [o.path, o.job.status, placesOf(o)]), S.folders, exportDefault()]);
 const myFile = o => S.me?.can?.queue || (o.job.user && o.job.user === S.me?.name);
 // Move, Share, Duplicate and Delete; a running job still files its own results
 const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}, placesOf(o), o.path.split(/[\\/]/).pop(), myFile(o) ? null : ["duplicate"]) +
@@ -723,14 +733,15 @@ const imageCard = o => `<div class="card">
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
       </div></div>`;
 const modelCard = o => `<div class="card">
-      <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? 'autoplay animation-name="idle"' : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
-      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : "untextured" + (o.shape ? " · " + esc(o.shape) : "")}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
+      <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
-        ${o.rigged ? `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
+        ${o.rigged ? !o.joints ? "" : `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
-        ${S.me?.can?.["gen.3d.rig"] && !o.material && o.job.status !== "running" ? `<button class="btn s" data-rig="${esc(o.path)}" title="Give a two-legged character a skeleton and basic animation (new file, this one is kept)">Add bones…</button>` : ""}`}
+        ${S.me?.can?.["gen.3d.rig"] && !o.material && o.job.status !== "running" ? `<button class="btn s" data-rig="${esc(o.path)}" title="Give a two-legged character a skeleton and basic animation (new file, this one is kept)">Add bones…</button>` : ""}
+        ${canMesh() && !o.material && o.job.status !== "running" ? `<button class="btn s" data-remesh="${esc(o.path)}" title="Lay it again as an even grid of quads: bends better, easier to edit (new file, this one is kept)">Clean topology…</button>` : ""}`}
         ${o.method ? `<button class="btn s" data-area="${esc(o.path)}" title="Brush over part of this model and repaint just that part with klein/qwen, guided by the reference images (new file, this one is kept)">Repaint area…</button>` : ""}
-        <a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>${fileBtns(o)}</div>
+        ${o.material || o.job.status === "running" ? `<a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>` : exportBtn(o.path)}${fileBtns(o)}</div>
     </div>`;
 const packCard = o => `<div class="card">
       <div class="noimg fico" aria-hidden="true">🗜</div>
@@ -777,7 +788,8 @@ function bindCards() {
   $$("[data-rig]").forEach(b => b.onclick = () => rigDialog(b.dataset.rig));
   $$("[data-joints]").forEach(b => b.onclick = () => jointsDialog(b.dataset.joints));
   $$("[data-send]").forEach(b => b.onclick = () => send3d(b.dataset.send));
-  $$("[data-tex]").forEach(b => b.onclick = () => openPipe("tex", b.dataset.tex));
+  $$("[data-tex]").forEach(b => b.onclick = () => textureModel(b.dataset.tex));
+  $$("[data-remesh]").forEach(b => b.onclick = () => remeshDialog(b.dataset.remesh));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
   $$("[data-cover]").forEach(b => b.onclick = () => folderDo(() => api(`api/folders/${F}`, {cover: b.dataset.cover})));
   $$("[data-board]").forEach(b => b.onclick = async () => { b.disabled = true;
@@ -986,7 +998,7 @@ $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
   const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
-  const what = n => ["rig", "export"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
+  const what = n => ["rig", "export", "import", "remesh"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
     n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split(/[\\/]/).pop()) :
     n.kind === "rip" ? (n.params.mode === "upscale" ? "upscaled with " : "ripped out and cleaned up with ") + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
@@ -1378,6 +1390,7 @@ function accept(files, slot) {
     else v ? setSlot(v, f) : unmatched++ });
   if (unmatched) toast(`${unmatched} file(s) had no _front/_back/_left/_right in the name: drop them on a box one at a time`);
 }
+$("#upmodel").onclick = () => uploadDialog();
 let pickSlot = null;
 $("#swapSides").onclick = () => { const l = picked.left || null, r = picked.right || null; setSlot("left", r); setSlot("right", l) };
 $$("#tab-i3d .drop").forEach(el => {
@@ -1424,6 +1437,7 @@ document.addEventListener("drop", e => {
   e.preventDefault(); if (document.body.classList.contains("modal-open")) return;
   if (ripOn()) return ripDropped([...e.dataTransfer.files].filter(f => f.type.startsWith("image/")));
   if (!F) return toast("Open a project first");
+  const own = [...e.dataTransfer.files].find(isModelFile); if (own) return canMesh() ? uploadDialog(own) : toast("You may not upload models");
   if (WS === "visual" && !$("#tab-edit").hidden) return editAccept(e.dataTransfer.files, Math.max(0, editPics.indexOf(null)));
   setWs("visual"); showTab("i3d");
   const files = [...e.dataTransfer.files];

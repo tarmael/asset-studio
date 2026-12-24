@@ -176,6 +176,8 @@ returns `timed_out: true` while jobs keep running; calling it again keeps waitin
 
 A set of matching assets, start to finish: `generate_batch` (a list of prompts, one `style`, a `folder` from `list_folders`, `then_3d`) →
 `wait_for_job` on each → `export_pack` with `check_only` to see what the licences allow, then without it → `wait_for_job` → `download_output`.
+`upload_model` and `clean_topology` need the role *Uploading models and clean topology*. `export_model` needs none.
+
 `rig_model` gives a character bones; it needs the role *Bones and animation for characters*. A 409 naming a command means the model isn't downloaded: pass it on to the user.
 
 ## Without MCP
