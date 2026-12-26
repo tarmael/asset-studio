@@ -761,7 +761,7 @@ const canTurn = () => (S.edit_models || []).length > 0;
 const viewSet = o => o.view && o.job.params.turnaround && o.job.status !== "running" && ["front", "back"].every(v => o.job.outputs.some(x => x.view === v && x.model === o.model));
 const imageCard = o => `<div class="card">
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
-      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `seed ${o.seed} · ${o.seconds}s`)}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${o.seconds}s`)}${madeAt(o)}</div>
       <div class="acts">
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
         ${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}" title="Build one model from the front, side and back of this turnaround">→ 3D from all views</button>` : canTurn() && !o.map && !o.view && o.job.status !== "running" ? `<button class="btn s" data-turn="${esc(o.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
@@ -1104,6 +1104,8 @@ function bindDelete() {
 function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.remove("snapping"); m.classList.add("on"); m.scrollTop = 0; document.body.classList.add("modal-open") }
 function closeModal() { const m = $("#modal"); m.classList.remove("on"); m.innerHTML = ""; document.body.classList.remove("modal-open") }
 $("#modal").onclick = e => { if (e.target.id === "modal" && !e.target.querySelector(".keep")) closeModal() };
+// Escape closes what's open, except where it would lose a drawing (those have their own keys)
+addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && $("#modal.on") && !$("#modal .keep, #modal .area")) closeModal() });
 
 // ---------- pipeline: which steps run, chosen in an overlay. One set for Text → image, one for Image → 3D
 // (also used by an image's "→ 3D" button); materials and audio have one step, so only its settings.

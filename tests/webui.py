@@ -1,0 +1,189 @@
+"""Use the studio in a real browser the way a person does: start a project, draw, rip things out of a photo, send them on.
+
+  python tests/webui.py                   # needs playwright and Chrome (or: playwright install chromium); no GPU and no models
+  python tests/webui.py --show            # watch it
+  python tests/webui.py --python PATH     # run the studio with another Python, e.g. native/venv/bin/python
+
+It starts the studio without a container, in a temporary folder. Two things are stand-ins: sd-cli (draws a red shape on
+white) and the background remover (anything colourful is the subject). Pictures of a failed step go into tests/webui-failed/.
+"""
+import argparse, json, math, os, runpy, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); FAILED = os.path.join(HERE, "webui-failed")
+
+SD = '''import json, os, sys, time
+from PIL import Image, ImageDraw
+a = sys.argv[1:]; at = lambda k: a[a.index(k) + 1]
+if "slow" in at("-p"): time.sleep(60)
+w, h = int(at("-W")), int(at("-H")); im = Image.new("RGB", (w, h), "white")
+ImageDraw.Draw(im).ellipse((w * .25, h * .15, w * .75, h * .85), fill=(200, 40, 40), outline=(60, 10, 10), width=6); im.save(at("-o"))
+'''
+REMBG = '''import numpy as np
+from PIL import Image
+def new_session(*a, **k): return None
+def remove(img, session=None, only_mask=False, **k):
+    a = np.asarray(img.convert("RGB"), np.int16); m = Image.fromarray(((a.max(-1) - a.min(-1) > 40) * 255).astype("uint8"))
+    if only_mask: return m
+    out = img.convert("RGBA"); out.putalpha(m); return out
+'''
+
+def serve():
+    """The studio itself, with its calls to sd-cli sent to the stand-in (Windows can't start a script by its name)."""
+    real = subprocess.Popen
+    class Popen(real):
+        def __init__(self, cmd, *a, **k): super().__init__([sys.executable, os.environ["FAKE_SD"], *cmd[1:]] if isinstance(cmd, list) and cmd[0] == "sd-cli" else cmd, *a, **k)
+    subprocess.Popen = Popen; app = os.path.join(ROOT, "app"); sys.path.insert(0, app); os.chdir(app)
+    runpy.run_path(os.path.join(app, "server.py"), run_name="__main__")
+
+def make_inputs(T):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (900, 600), (128, 128, 128)); d = ImageDraw.Draw(im)
+    d.rectangle((120, 150, 400, 450), fill=(200, 60, 30)); d.ellipse((200, 230, 320, 350), fill=(240, 200, 20)); d.ellipse((560, 180, 800, 420), fill=(30, 90, 200))
+    im.save(T + "/scene.png")
+    open(T + "/crate.obj", "w").write("".join(f"v {x} {y} {z}\n" for x in (0, 1) for y in (0, 1) for z in (0, 1)) +
+        "".join(f"f {a} {b} {c}\n" for a, b, c in ((1, 2, 4), (1, 4, 3), (5, 7, 8), (5, 8, 6), (1, 5, 6), (1, 6, 2), (3, 4, 8), (3, 8, 7), (1, 3, 7), (1, 7, 5), (2, 6, 8), (2, 8, 4))))
+
+def start(T, py):
+    with socket.socket() as k: k.bind(("127.0.0.1", 0)); port = k.getsockname()[1]
+    os.makedirs(T + "/fake/rembg"); os.makedirs(T + "/data"); os.makedirs(T + "/bin")
+    for f, s in (("sd.py", SD), ("rembg/__init__.py", REMBG)): open(f"{T}/fake/{f}", "w").write(s)
+    sd = T + "/bin/sd-cli" + (".exe" if os.name == "nt" else ""); open(sd, "w").close(); os.chmod(sd, 0o755)
+    shutil.copy(os.path.join(ROOT, "config", "config.json"), T + "/config.json")
+    env = {**os.environ, "DATA": T + "/data", "STUDIO": T + "/studio", "CONFIG": T + "/config.json", "GPU_SYSFS": T + "/nogpu", "MODELS_ROOT": T + "/models", "HOST": "127.0.0.1", "PORT": str(port),
+           "AS_NATIVE": "1", "AS_3D": "1", "FAKE_SD": T + "/fake/sd.py", "PYTHONPATH": T + "/fake", "PYTHONUTF8": "1", "PATH": T + "/bin" + os.pathsep + os.path.dirname(py) + os.pathsep + os.environ["PATH"]}
+    log = open(T + "/server.log", "w"); p = subprocess.Popen([py, os.path.abspath(__file__), "--serve"], env=env, stdout=log, stderr=subprocess.STDOUT); url = f"http://127.0.0.1:{port}"
+    for _ in range(120):
+        try: urllib.request.urlopen(url + "/api/health", timeout=2); return p, url
+        except OSError: time.sleep(.5)
+        if p.poll() is not None: break
+    print(open(T + "/server.log").read()[-4000:]); raise SystemExit("the studio didn't start")
+
+class Person:
+    def __init__(self, page, url, T): self.p, self.url, self.T, self.n, self.bad = page, url, T, 0, 0
+    def state(self): return json.load(urllib.request.urlopen(self.url + "/api/state", timeout=20))
+    def step(self, what, fn):
+        t = time.time(); self.n += 1
+        try: fn(); print(f"ok   {what}  ({time.time() - t:.1f}s)", flush=True)
+        except Exception as e:
+            self.bad += 1; print(f"FAIL {what}\n{''.join(traceback.format_exception(e))[-1800:]}", flush=True); os.makedirs(FAILED, exist_ok=True)
+            self.p.screenshot(path=f"{FAILED}/{self.n:02}.png"); self.p.keyboard.press("Escape"); close = self.p.locator("#modal.on [data-close]")
+            if close.count(): close.first.click()
+    def queue(self, click, secs=90):
+        """Click something that queues a job, see it arrive, and wait until everything is done."""
+        old = {j["id"] for j in self.state()["jobs"]}; click(); end = time.time() + 15
+        while {j["id"] for j in self.state()["jobs"]} <= old:
+            if time.time() > end: raise AssertionError("no job was added to the queue")
+            time.sleep(.1)
+        return self.idle(secs)
+    def idle(self, secs=60):
+        """Wait like a person does: until the queue is empty. Nothing may have failed."""
+        end = time.time() + secs
+        while time.time() < end:
+            js = self.state()["jobs"]; bad = [(j["name"], j["error"]) for j in js if j["status"] == "failed"]
+            if bad: raise AssertionError(f"failed jobs: {bad}")
+            if not any(j["status"] in ("queued", "running") for j in js): return js
+            time.sleep(.3)
+        raise AssertionError("the queue never emptied")
+    def loop(self, cx, cy, rx, ry):
+        """A pencil loop on the outline picture; the numbers are parts of the picture's width and height."""
+        b = self.p.locator("#olc").bounding_box(); w, h = self.p.evaluate("async () => { const i = new Image(); i.src = document.querySelector('#ripimg').src; await i.decode(); return [i.naturalWidth, i.naturalHeight] }")
+        s = min(b["width"] / w, b["height"] / h); x0, y0 = b["x"] + (b["width"] - w * s) / 2, b["y"] + (b["height"] - h * s) / 2
+        for i in range(25):
+            a = i / 24 * 2 * math.pi; x, y = x0 + (cx + rx * math.cos(a)) * w * s, y0 + (cy + ry * math.sin(a)) * h * s
+            self.p.mouse.move(x, y)
+            if not i: self.p.mouse.down()
+        self.p.mouse.up()
+    def piece(self, name): self.p.locator("#rip .card", has=self.p.locator(f'b[title="{name}"]')).get_by_text("Open", exact=True).click(); self.p.locator(".riphead b", has_text=name).wait_for()
+
+def scenario(me):
+    p, T = me.p, me.T; tab = lambda ws: p.locator(f'[data-ws="{ws}"]').click(); modal = p.locator("#modal"); shown = lambda sel: p.locator(sel).first.wait_for(timeout=20000)
+    def choose(click, *files):
+        with p.expect_file_chooser() as f: click()
+        f.value.set_files(list(files))
+
+    def project():
+        p.goto(me.url); p.locator("#projname").fill("Goblin Market"); p.get_by_role("button", name="Create project").click()
+        p.locator("#place b", has_text="Goblin Market").wait_for()
+        p.locator("#fnew").click(); p.locator("#fname").fill("Props"); p.get_by_role("button", name="Create").click(); p.locator("#place b", has_text="Props").wait_for()
+        p.locator("#place a", has_text="Goblin Market").click(); p.locator("#place b", has_text="Goblin Market").wait_for()
+    def draw():
+        tab("visual"); p.locator("#prompt").fill("a red clay pot"); me.queue(p.locator("#t2igo").click); shown("#queue .job.done time"); shown('.ws-visual [data-zoom]')
+        p.locator(".ws-visual [data-zoom]").first.click(); modal.locator("img").wait_for(); p.keyboard.press("Escape"); modal.wait_for(state="hidden")
+    def turnaround():
+        p.locator("#prompt").fill("a stocky kobold scout"); p.locator("#t2igoal").select_option("turnset"); js = me.queue(p.locator("#t2igo").click); j = next(j for j in js if j["params"].get("turnaround")); views = [o.get("view") for o in j["outputs"]]
+        assert views and views == ["front", "left", "back"] * (len(views) // 3), views; assert not any(o["type"] == "model" for o in j["outputs"])
+        p.locator(".ws-visual [data-set3d]").first.wait_for()
+    def adjust():
+        p.locator(".ws-visual [data-adjust]").first.click(); p.wait_for_function("document.querySelector('#t2igoal').value === 'turnset'"); assert "kobold" in p.locator("#prompt").input_value()
+        p.locator("#t2iclear").click(); assert p.locator("#t2igoal").input_value() == "images"
+    def board():
+        tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#ripnew"); p.wait_for_function("document.querySelector('#ripimg')?.naturalWidth === 900")
+    def exact():
+        p.locator("#ripnew").click(); p.wait_for_timeout(400); assert p.locator("#olgo").is_disabled(), "nothing outlined yet"
+        me.loop(.29, .5, .24, .38); p.locator("#olundo").click(); assert p.locator("#olgo").is_disabled(), "undo takes the loop away"
+        p.locator("#olredo").click(); p.locator("#olname").fill("Crate"); p.locator("#olgo").click(); p.locator("#olgo", has_text="Rip next piece").wait_for(timeout=30000)
+        me.loop(.755, .5, .17, .26); p.locator("#olname").fill("Orb"); p.locator("#olleft").check(); p.locator("#olgo").click()
+        p.wait_for_function("document.querySelector('#olname').value === ''", timeout=30000); modal.locator("[data-close]").click()
+        me.piece("Crate"); w, h = p.evaluate("async () => { const i = document.querySelector('#ripimg'); await i.decode(); return [i.naturalWidth, i.naturalHeight] }"); assert abs(w - 285) < 12 and abs(h - 305) < 12, f"cut to the object: {w}x{h}"
+    def further():
+        p.locator("#ripnew").click(); p.wait_for_timeout(400); me.loop(.5, .47, .26, .24); p.locator("#olname").fill("Lid"); p.locator("#olgo").click()
+        p.locator("#olgo", has_text="Rip next piece").wait_for(timeout=30000); modal.locator("[data-close]").click(); p.locator("#rip .card b", has_text="Lid").wait_for()
+        me.piece("Lid"); p.locator("#rip nav a", has_text="Crate").click(); p.locator(".riphead b", has_text="Crate").wait_for()
+    def cleanup():
+        p.locator("#rerip").click(); p.wait_for_timeout(400); modal.locator(".opts label", has_text="Clean up").click(); me.queue(p.locator("#olgo").click); modal.wait_for(state="hidden"); p.locator("[data-take]").nth(1).wait_for(); p.wait_for_function("document.querySelector('#ripimg')")
+    def redraw():
+        p.locator('[data-remake="redraw"]').click(); p.locator("#rmnote").fill("remove the rust"); me.queue(modal.get_by_role("button", name="Redraw").click); p.locator("[data-take]").nth(2).wait_for()
+        p.locator("[data-take]").first.click(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for()
+    def turn_piece():
+        p.locator("#rip [data-turn]").click(); me.queue(modal.get_by_role("button", name="Add to queue").click); modal.wait_for(state="hidden")
+        p.locator("#rip h3", has_text="Turnarounds").wait_for(); p.locator("#rip [data-set3d]").nth(2).wait_for()
+    def steps():
+        n = len(me.state()["jobs"]); api = lambda path, body: urllib.request.urlopen(urllib.request.Request(me.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}))
+        api("/api/t2i", {"prompt": "slow", "models": ["klein"]})           # keeps the queue busy, so the 3D job (which needs a graphics card) only waits
+        p.locator("#steps3d").click(); modal.locator('[name="shape"]').first.wait_for(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
+        q = p.locator("#queue .job.queued", has_text="Crate"); q.wait_for(); js = me.state()["jobs"]; assert len(js) == n + 2 and any(j["kind"] == "3d" and j["status"] == "queued" for j in js), "the 3D job is in the queue"
+        q.get_by_role("button", name="Cancel").click(); p.locator("#queue .job.cancelled", has_text="Crate").wait_for(); p.locator("#queue .job.running").get_by_role("button", name="Stop").click(); me.idle()
+    def material():
+        tab("visual"); p.locator('[data-tab="mat"]').click(); p.locator('[data-matmode="photo"]').click(); choose(p.locator("#matdrop").click, T + "/scene.png"); shown("#matcrop img, #matcrop canvas"); p.wait_for_timeout(300)
+        js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]
+    def upload():
+        tab("home"); p.locator("#fup").click(); p.locator("#upfile").set_input_files(T + "/crate.obj"); modal.get_by_role("button", name="Upload").click(); modal.wait_for(state="hidden", timeout=30000)
+        shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first; m.scroll_into_view_if_needed(); p.wait_for_timeout(500); m.click()
+        with p.expect_download(timeout=60000) as d: p.locator('.exmenu [data-to="godot"]').click()
+        assert os.path.getsize(d.value.path()) > 500, d.value.suggested_filename
+    def cover():
+        p.locator("#fcover").click(); modal.locator("[data-covimg]").first.click(); shown("#covsave"); p.wait_for_timeout(500); p.locator("#covsave").click(); modal.wait_for(state="hidden")
+        assert next(f for f in me.state()["folders"] if f["name"] == "Goblin Market")["cover"]
+    def share():
+        p.locator('#home [data-place="share"]').first.click(); modal.locator("label", has_text="Props").click(); p.locator("#pgo").click(); modal.wait_for(state="hidden")
+        p.locator("#home a", has_text="Props").first.click(); p.locator("#place b", has_text="Props").wait_for(); shown("#home .card img")
+    def back():
+        p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
+    def phone():
+        p.set_viewport_size({"width": 390, "height": 844}); p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click()
+        for ws in ("home", "visual", "rip"):
+            tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
+    for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
+                     ("put a photo on a board", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
+                     ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)): me.step(what, fn)
+
+def main():
+    a = argparse.ArgumentParser(); a.add_argument("--serve", action="store_true"); a.add_argument("--show", action="store_true"); a.add_argument("--python", default=sys.executable); a = a.parse_args()
+    if a.serve: return serve()
+    from playwright.sync_api import sync_playwright
+    shutil.rmtree(FAILED, ignore_errors=True); T = tempfile.mkdtemp(); make_inputs(T); t = time.time(); srv, url = start(T, os.path.abspath(a.python))
+    try:
+        with sync_playwright() as pw:
+            try: b = pw.chromium.launch(channel="chrome", headless=not a.show)
+            except Exception: b = pw.chromium.launch(headless=not a.show)
+            page = b.new_page(viewport={"width": 1400, "height": 1000}); page.set_default_timeout(10000); errs = []
+            page.on("pageerror", lambda e: errs.append(str(e)))
+            me = Person(page, url, T); scenario(me); b.close()
+        if errs: me.bad += 1; print("FAIL errors in the page:", *errs, sep="\n  ")
+        else: print("ok   no errors in the page")
+        if me.bad: shutil.copy(T + "/server.log", FAILED + "/server.log") if os.path.isdir(FAILED) else None; print(open(T + "/server.log").read()[-2500:])
+        print(f"{me.bad} failed, {time.time() - t:.0f}s"); return 1 if me.bad else 0
+    finally:
+        srv.terminate(); srv.wait(20)
+
+if __name__ == "__main__": sys.exit(main())

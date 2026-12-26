@@ -129,6 +129,7 @@ put(channel="stable"); j, u = look(); check(u["latest"]["sha"] == "e" * 40 and u
 put(channel="nightly"); j, u = look(); check(u["latest"]["sha"] == "b" * 40 and "main" in u["latest"]["name"], "nightly: main")
 n = len(installed); r = put(auto=True, channel="branch", branch="feature/x"); up = next(j for j in server.state["jobs"] if j["kind"] == "update"); wait(up["id"])
 check(installed[n:] == ["feature/x ccccccc"], "with automatic updates on, choosing a branch queues its install")
+while updater.ready.is_set() or updater.status["phase"] != "idle": time.sleep(0.02)      # the restart after an install comes just after its job is done
 put(channel="branch", branch="feature/x"); del tip["feature/x"]; j = wait(c.post("/api/update/now").json()["job"])
 check(j["status"] == "failed" and "choose another" in j["error"], "a deleted branch says so"); jid = j["id"]
 can = server.auth.can; server.auth.can = lambda p: p != "system" and can(p)

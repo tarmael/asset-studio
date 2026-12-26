@@ -136,8 +136,9 @@ Updating by hand this way (without `--build`: `stop`, `git pull`, `start`) alway
 then replaces an update installed from the page.
 
 *Publishing a release* (maintainers): raise `app/VERSION` and push to `main`, then push a tag with the same number; its
-message becomes the release notes: `git tag -a v0.2.0 && git push origin v0.2.0`. GitHub builds both images (about an hour)
-and publishes the release if they pass. If the change needs a rebuilt image, raise `docker/IMAGE_VERSION` too. A fork can point its studio at itself with the `UPDATE_REPO` environment variable.
+message becomes the release notes: `git tag -a v0.2.0 && git push origin v0.2.0`. GitHub installs the studio on Linux and
+Windows without a container, uses it in a real browser (`tests/webui.py`), runs the other tests (`tests/run.py`) and then publishes the release.
+If the change needs a rebuilt image, raise `docker/IMAGE_VERSION` too, and first run the CI workflow by hand: only that builds the container images. A fork can point its studio at itself with the `UPDATE_REPO` environment variable.
 
 ## Set up without a container (Windows and Linux)
 

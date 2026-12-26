@@ -5,3 +5,4 @@ asset-studio/
 models/
 !tests/models/
 native/
+tests/webui-failed/
