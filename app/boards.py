@@ -26,18 +26,21 @@ cutting = threading.Semaphore(1)
 DEFAULT_RIP = {
     "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons.",
     "model": "klein",
-    "clean_prompt": "Image 1 shows {name}, roughly cut out of a photo; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
-                    "Draw exactly this one object again, complete and clean: the same design, shapes, proportions, colours, materials, wear and camera angle. "
+    # no "photo" or "studio" in these: either word turns a painting into a photograph
+    "clean_prompt": "Image 1 shows {name}, roughly cut out of a larger picture; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
+                    "Draw exactly this one object again, complete and clean, in the same medium and art style as image 1: the same line work, brushwork and surface texture, "
+                    "the same design, shapes, proportions, colours, materials, wear and camera angle. "
                     "Finish the missing parts so they fit the rest, and leave out everything that isn't part of the object. {note} "
-                    "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
+                    "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
                    "The same materials, colours, lighting and style as the rest of the picture. Add no new objects.",
-    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again as a clean, sharp, finished picture: the same design, shapes, proportions, "
-                     "colours, materials and camera angle. Correct ragged edges, blur and smudged detail. {note} "
-                     "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
-    "regenerate_prompt": "Image 1 shows {name}. Design a new version of it: the same kind of object with the same purpose, style and overall colours, "
+    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again as a clean, sharp, finished picture in the same medium and art style as image 1: "
+                     "the same line work, brushwork and surface texture, the same design, shapes, proportions, colours, materials and camera angle. "
+                     "Correct ragged edges, blur and smudged detail. {note} "
+                     "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
+    "regenerate_prompt": "Image 1 shows {name}. Design a new version of it: the same kind of object with the same purpose, medium, art style and overall colours, "
                          "but with its own shapes and details rather than a copy. {note} "
-                         "Centred on a plain pure white background, even studio lighting, no shadow, no ground, no text, no other objects.",
+                         "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "focus_prompt": "This is a close-up of part of {name}, which image 1 shows whole. Repaint this part: {note} "
                     "Keep the camera angle, lighting, colours and style of the rest, and join up with what is around it. Plain white background where there is no object."}
 MADE = {"clean": "clean up", "redraw": "redraw", "regenerate": "regenerate", "focus": "focus", "upscale": "upscale"}     # takes made by a job
@@ -289,11 +292,12 @@ def run_rip(job):
             S.set_stage(job, "join")
             got = step("join", *helper("patch", src, outline, at("spot.json"), at("painted.png"), at("piece.png"), *(["--shape"] if p.get("shape") else [])))
             return keep(p, at("piece.png"), got.get("note", ""))
-        step("outline", *helper("ref", src, outline, at("ref.png")))
+        like = ["--shape"] if mode in ("clean", "redraw") else []       # a regenerated piece has its own shape
+        step("outline", *helper("ref", src, outline, at("ref.png"), *like, *([at("shape.png")] if like else [])))
         with Image.open(at("ref.png")) as im: size = im.size
         draw("redraw", words(mode + "_prompt", note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
-        step("background", *helper("key", at("drawn.png"), at("piece.png")))
+        step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
         keep(p, at("piece.png"))
         if p.get("left"):
             S.set_stage(job, "what's left")

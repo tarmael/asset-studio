@@ -79,6 +79,23 @@ r = c.post("/api/batch", json={"prompts": ["one", "two"], "models": ["klein"], "
 check(all(len(x["inputs"]) == 2 and x["status"] == "done" for x in js), "a batch draws it in every picture")
 n = len(calls()); server.views_to_3d = lambda *a: None; wait(draw(turnaround=True)); t = calls()[n:]
 check(len(t) == 3 and refs(t[0]) == ["character1.png", "character2.png"] and all(len(refs(x)) == 1 and "front" in refs(x)[0] for x in t[1:]), "a turnaround: the front from its pictures, side and back from the front")
+# ---- turnarounds: only the pictures, from a picture, and a model from a finished one
+made = []; server.views_to_3d = lambda j, model, views, then: made.append((model, sorted(views), then)) or j
+def turn(path, **kw): return c.post("/api/turnaround", json={"path": path, "models": ["klein"]} | kw)
+j = wait(c.post("/api/t2i", json={"prompt": "a knight", "models": ["klein"], "turnaround": True, "views_only": True}))
+check([o["view"] for o in j["outputs"]] == ["front", "left", "back"] and not made and "then3d" not in j["params"], "views_only: three pictures and no model")
+wait(c.post("/api/t2i", json={"prompt": "a knight", "models": ["klein"], "turnaround": True})); check(len(made) == 1, "without it, a model as before"); made.clear()
+check(c.post("/api/t2i", json={"prompt": "a knight", "views_only": True}).status_code == 400, "views_only alone is refused")
+pic = j["outputs"][0]["path"]; n = len(calls()); t = wait(turn(pic, prompt="a red cape", seed=5)); a = calls()[n:]
+check(len(a) == 2 and all(refs(x)[0].endswith("_front.png") for x in a) and "a red cape" in at(a[0], "-p"), "from a picture: only the side and back are drawn, with it as the reference")
+check([o["view"] for o in t["outputs"]] == ["front", "left", "back"] and all(os.path.isfile(o["path"]) for o in t["outputs"]) and not made, "the set has all three pictures")
+r = c.post("/api/turnaround/3d", json={"path": t["outputs"][1]["path"], "texture": ["project"]})
+check(r.status_code == 200 and made[0][:2] == ("klein", ["back", "front", "left"]) and made[0][2]["texture"] == ["project"], f"a model from a finished turnaround {r.text[:80] if r.status_code != 200 else ''}"); made.clear()
+wait(turn(pic, then3d=True)); check(len(made) == 1, "or in one go")
+b = c.post("/api/boards", files=[("files", ("photo.png", png((200, 300))))]).json(); t = wait(turn(b["sources"][0]["path"]))
+check(t.get("board", {}).get("board") == b["id"], "one made from a board's picture is listed on its board")
+for why, r in [("a file outside the studio", turn(T + "/config.json")), ("a file that is gone", turn(pic + "x")), ("a model that isn't there", turn(pic, models=["nope"])), ("3D from an ordinary picture", c.post("/api/turnaround/3d", json={"path": b["sources"][0]["path"]}))]:
+    check(r.status_code == 400, f"refused: {why} ({r.json().get('detail')})")
 wait(c.post("/api/t2i", json={"prompt": "a cat", "models": ["klein"]})); a = calls()[-1]
 check("-r" not in a and at(a, "-p") == "a cat" and "--lora-model-dir" not in a, "without a character nothing changes")
 

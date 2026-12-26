@@ -11,7 +11,8 @@ A local web app with one GPU queue for game assets:
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint
 - **Full pipeline**: one prompt → an image per model → a 3D model per image → textured `.glb` files
-- **Turnaround**: one prompt → front, side and back views of the same character → one view-set model
+- **Turnaround**: one prompt, or a picture you have (any image, or a ripped piece), → front, side and back views of the
+  same character. Stop there, or go on to one view-set model, straight away or after a look at the pictures
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
 - **Asset ripping** (its own tab): put photos on a board, outline things with a pencil and rip each into its own

@@ -6,7 +6,9 @@
         A picture that is already cut out is always cut along the outline: its background is gone.
         --left also writes IMAGE without that part.
   ref   IMAGE OUTLINE.json OUT.png        the outlined part on white, sized for an image model to redraw
+        --shape SHAPE.png also writes where the part itself is solid
   key   DRAWN.png OUT.png                 a redrawn picture (plain background) -> transparent
+        --shape SHAPE.png (from ref): gaps the part had stay open, white paint stays solid
   hole  IMAGE LEFT.png INIT.png MASK.png META.json     a square crop round the gap in LEFT, to be painted in
   spot  IMAGE OUTLINE.json INIT.png MASK.png WHOLE.png META.json    a square crop round the outlined part, to be
         repainted, and the whole picture on white as a reference
@@ -71,8 +73,49 @@ def subject(img):
     _session = _session or new_session(os.environ.get("REMBG_MODEL", "u2net"))
     return np.asarray(remove(img.convert("RGB"), session=_session, only_mask=True).convert("L"), np.float32) / 255
 
+def see_through(rgb, alpha, shape=None):
+    """Clear a plain background that still shows between parts of a cut-out object (cables, railings), and the haze round it.
+    A gap shows exactly the background's colour, but so can white paint: it is only cleared where the background remover was
+    in doubt, or where the piece this was drawn from is open too (shape: that piece's alpha, in the same frame). Returns the colours (without the background mixed into the new edges) and the alpha."""
+    import cv2
+    rgb = np.asarray(rgb, np.float32); out = alpha < 0.02
+    if out.sum() < 400: return rgb, alpha
+    bg = np.median(rgb[out], 0); off = np.abs(rgb - bg).max(2)
+    if (off[out] <= 6).mean() < 0.9: return rgb, alpha              # not a plain background
+    n, lab = cv2.connectedComponents((off <= 6).astype(np.uint8), connectivity=4)
+    size = np.bincount(lab.ravel(), minlength=n); mean = lambda v: np.bincount(lab.ravel(), v.ravel(), n) / np.maximum(size, 1)
+    exact, doubt, outer = mean((off <= 2.5).astype(np.float32)), mean(alpha), np.zeros(n, bool)
+    outer[np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])] = True         # the page itself, as opposed to a gap
+    gap = ~outer & (size >= max(150, alpha.size * 1e-4)) & (exact >= 0.55) & ((doubt < 0.95) | (mean((shape < 0.7).astype(np.float32)) > 0.6 if shape is not None else False)); gap[0] = outer[0] = False
+    clear = gap[lab] | (outer[lab] & (alpha < 0.9))
+    if not clear.any(): return rgb, alpha
+    # the pixels next to a cleared one are part object, part background: work out how much, and take the background out
+    k = np.ones((3, 3), np.uint8); rim = (cv2.dilate(clear.astype(np.uint8), k, iterations=2) > 0) & ~clear
+    full = cv2.dilate(off, np.ones((7, 7), np.uint8)); part = np.clip(off / np.maximum(full, 1), 0, 1)
+    new = np.where(clear, 0, np.where(rim, np.minimum(alpha, part), alpha)).astype(np.float32)
+    a = np.maximum(part, 0.1)[..., None]
+    return np.where(rim[..., None], np.clip((rgb - bg * (1 - a)) / a, 0, 255), rgb), new
+
+def scraps(alpha, loops):
+    """1 where `alpha` holds a loose bit of something else that the outline happened to cross, 0 elsewhere. The largest
+    part inside each loop always stays, so small things outlined on purpose do too."""
+    import cv2
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((alpha > 0.1).astype(np.uint8), connectivity=8)
+    if n <= 2: return np.zeros_like(alpha)
+    size = (stats[:, cv2.CC_STAT_AREA]).astype(float); size[0] = 0; h, w = alpha.shape; keep = {int(size.argmax())}
+    for l in loops:
+        if not l.get("erase"):
+            got = np.bincount(lab[outline_mask((w, h), [l]) > 0.5], minlength=n); got[0] = 0
+            if got.any(): keep.add(int(got.argmax()))
+    # crossed by the line: it touches the edge of what was outlined
+    inside = (outline_mask((w, h), loops) > 0.95).astype(np.uint8)
+    line = cv2.copyMakeBorder(inside, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0); line = (cv2.erode(line, np.ones((5, 5), np.uint8))[1:-1, 1:-1] == 0)
+    crossed = set(np.unique(lab[line]).tolist())
+    drop = [i for i in range(1, n) if i not in keep and size[i] < size.max() * (0.05 if i in crossed else 0.001)]
+    return np.isin(lab, drop).astype(np.float32) if drop else np.zeros_like(alpha)
+
 def cut_alpha(img, loops, edge):
-    """The alpha of the outlined part in the whole picture's frame, and a note when it isn't what was asked."""
+    """The outlined part in the whole picture's frame: how much of each pixel is taken (0..1), and a note when it isn't what was asked."""
     mask = outline_mask(img.size, loops); note = ""
     own = np.asarray(img.getchannel("A"), np.float32) / 255
     if edge == "auto" and not is_cut(img):
@@ -85,22 +128,42 @@ def cut_alpha(img, loops, edge):
             found = subject(Image.fromarray(alone.astype(np.uint8))) * inside
         if found.sum() < 0.05 * want: note = "No clear object edge found inside the outline, so it was cut along your line."
         else: mask = np.zeros_like(mask); mask[y0:y1, x0:x1] = found
-    return mask * own, note
+    if edge == "auto": mask = mask * (1 - scraps(mask * own, loops))
+    return mask, note
 
+
+def lift(img, loops, edge):
+    """The outlined part: the picture with clean edge colours, the part's alpha, how much of each pixel was taken, a note."""
+    own = np.asarray(img.getchannel("A"), np.float32) / 255
+    taken, note = cut_alpha(img, loops, edge); alpha, look = taken * own, img
+    if edge == "auto" and not is_cut(img) and not note:
+        x0, y0, x1, y1 = (int(v) for v in bounds(alpha, 0.05, 12)); px = np.asarray(img).copy(); alpha = alpha.copy()
+        rgb, alpha[y0:y1, x0:x1] = see_through(px[y0:y1, x0:x1, :3], alpha[y0:y1, x0:x1])
+        px[y0:y1, x0:x1, :3] = rgb.round().astype(np.uint8); look = Image.fromarray(px, "RGBA")
+    return look, alpha, taken, note
 
 def cut(a):
-    img = load(a.image)
-    alpha, note = cut_alpha(img, loops_of(a.outline), a.edge)
+    img = load(a.image); own = np.asarray(img.getchannel("A"), np.float32) / 255
+    look, alpha, taken, note = lift(img, loops_of(a.outline), a.edge)
     if (alpha > 0.5).sum() < 16: sys.exit("there is nothing inside the outline")
     box = tuple(int(v) for v in bounds(alpha))
-    save(with_alpha(img, alpha).crop(box), a.out)
+    save(with_alpha(look, alpha).crop(box), a.out)
     if a.left:
-        # grown a little, so no thin outline of the part stays behind
-        gone = Image.fromarray((alpha * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.7))
-        rest = np.asarray(img.getchannel("A"), np.float32) / 255 * (1 - np.asarray(gone, np.float32) / 255)
+        # all of every pixel that was taken from, grown a little, so no faint outline of the part stays behind
+        gone = Image.fromarray((np.clip(taken * 4, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.7))
+        rest = own * (1 - np.asarray(gone, np.float32) / 255); rest[rest < 0.03] = 0
+        if is_cut(img): rest = drop_specks(rest)
         if (rest > 0.5).sum() < 16: sys.exit("nothing would be left: the outline covers the whole picture")
         save(with_alpha(img, rest), a.left)
     return {"note": note}
+
+def drop_specks(alpha):
+    """Without the loose crumbs (under 0.1% of the largest part) that a cut leaves behind."""
+    import cv2
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((alpha > 0).astype(np.uint8), connectivity=8)
+    if n <= 2: return alpha
+    size = stats[:, cv2.CC_STAT_AREA].astype(float); size[0] = 0; solid = np.bincount(lab.ravel(), alpha.ravel(), n) / np.maximum(stats[:, cv2.CC_STAT_AREA], 1)
+    return np.where(((size < size.max() * 0.001) | (solid < 0.25))[lab], 0, alpha)
 
 def model_size(w, h):
     """Width and height (multiples of 16, about a megapixel) of the same shape, no longer than 2:1."""
@@ -108,19 +171,33 @@ def model_size(w, h):
     return tuple(int(round(v / 16)) * 16 for v in ((AREA * r) ** 0.5, (AREA / r) ** 0.5))
 
 def ref(a):
-    img = load(a.image); mask = outline_mask(img.size, loops_of(a.outline))
-    part = with_alpha(img, mask * np.asarray(img.getchannel("A"), np.float32) / 255).crop(tuple(int(v) for v in bounds(mask)))
+    img = load(a.image); loops = loops_of(a.outline); mask = outline_mask(img.size, loops); box = tuple(int(v) for v in bounds(mask))
+    part = with_alpha(img, mask * np.asarray(img.getchannel("A"), np.float32) / 255).crop(box)
     W, H = model_size(*part.size)
     k = min(W * 0.86 / part.width, H * 0.86 / part.height)
     part = part.resize((max(1, round(part.width * k)), max(1, round(part.height * k))), Image.LANCZOS)
     page = Image.new("RGBA", (W, H), (255, 255, 255, 255))
-    page.alpha_composite(part, ((W - part.width) // 2, (H - part.height) // 2))
+    at = ((W - part.width) // 2, (H - part.height) // 2); page.alpha_composite(part, at)
+    if a.shape:                 # where the piece itself is solid, for `key`
+        solid = Image.fromarray((lift(img, loops, "auto")[1] * 255).astype(np.uint8)).crop(box).resize(part.size, Image.LANCZOS)
+        shape = Image.new("L", (W, H), 0); shape.paste(solid, at); shape.save(a.shape)
     page.convert("RGB").save(a.out)
     return {"width": W, "height": H}
+
+def solid_inside(rgb, alpha):
+    """On a plain page, what clearly isn't the page and isn't at an edge is solid: no half see-through skin."""
+    import cv2
+    out = alpha < 0.02
+    if out.sum() < 400: return alpha
+    other = (np.abs(rgb.astype(np.float32) - np.median(rgb[out], 0)).max(2) > 14).astype(np.uint8)
+    return np.where((cv2.erode(other, np.ones((7, 7), np.uint8)) > 0) & (alpha > 0.3), 1, alpha).astype(np.float32)
 
 def key(a):
     img = load(a.image); alpha = subject(img)
     if (alpha > 0.5).sum() < 64: sys.exit("the redrawn picture has no clear subject")
+    shape = np.asarray(Image.open(a.shape).convert("L").resize(img.size), np.float32) / 255 if a.shape else None
+    alpha = solid_inside(np.asarray(img)[..., :3], alpha); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape)
+    img = Image.fromarray(np.dstack([rgb.round().astype(np.uint8), np.asarray(img)[..., 3]]), "RGBA")
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
     return {}
 
@@ -195,7 +272,10 @@ def fill(a):
         x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(left.width, box[2]), min(left.height, box[3])
         inside[y0:y1, x0:x1] = subject(full.crop((x0, y0, x1, y1)))
         was = np.asarray(load(a.original).getchannel("A"), np.float32) / 255      # never outside the piece's old shape
-        full = with_alpha(full, np.maximum(own, inside * was))
+        # only what is clearly part of the piece: the remover's doubts would stay as a grey smudge
+        inside = np.clip((inside - 0.4) / 0.4, 0, 1) * was; rgb, seen = see_through(np.asarray(full)[..., :3], np.maximum(own, inside))
+        full = Image.fromarray(np.dstack([np.where(own[..., None] > 0.99, np.asarray(full)[..., :3], rgb).round().astype(np.uint8), np.asarray(full)[..., 3]]), "RGBA")
+        full = with_alpha(full, drop_specks(np.maximum(own, seen)))
     save(full, a.out)
     return {}
 
@@ -259,8 +339,8 @@ if __name__ == "__main__":
         for n in names: p.add_argument(n)
         return p
     p = cmd("cut", cut, "image", "outline", "out"); p.add_argument("--edge", choices=["auto", "line"], default="auto"); p.add_argument("--left")
-    cmd("ref", ref, "image", "outline", "out")
-    cmd("key", key, "image", "out")
+    cmd("ref", ref, "image", "outline", "out").add_argument("--shape")
+    cmd("key", key, "image", "out").add_argument("--shape")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
     cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")
     cmd("patch", patch, "image", "outline", "meta", "painted", "out").add_argument("--shape", action="store_true")

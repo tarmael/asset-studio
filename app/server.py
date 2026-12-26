@@ -3,7 +3,7 @@
 Jobs come from the web UI or from the inbox folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
-import hashlib, hmac, json, os, random, re, secrets, shutil, signal, subprocess, sys, threading, time, urllib.parse, uuid
+import hashlib, hmac, io, json, os, random, re, secrets, shutil, signal, subprocess, sys, threading, time, urllib.parse, uuid
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -497,16 +497,23 @@ def gen_image(job, model, meta_extra, cmd, out, logname):
     return out, rc
 
 def run_turnaround(job):
-    """Front image from the prompt, then side and back drawn with the front as a reference image,
-    then one view-set 3D model per t2i model."""
+    """Front image from the prompt (or a picture that exists already), then side and back drawn with the front as a
+    reference image, then one view-set 3D model per t2i model, unless only the pictures were asked for."""
     p = job["params"]; tc = {**turnaround_cfg(), **job_tune(job, "turnaround")}
     cfg, models = t2i_models(p); who = p.get("character"); pics = [job["inputs"][k] for k in sorted(job["inputs"])] if who else []
+    given = job["inputs"].get("front") if p.get("from_image") else None
     failures = []
     for mi, model in enumerate(models):
-        prof, s, seed = t2i_settings(cfg, model, p)
+        prof, s, seed = t2i_settings(cfg, model, p); s["prompt"] = s.get("prompt") or ""
         views = {}
         for vi, (view, slot) in enumerate((("front", "front"), ("side", "left"), ("back", "back"))):
             if job.get("cancel"): return
+            if given and view == "front":           # each model's set gets its own copy, so every set is complete
+                views[slot] = out = os.path.join(job["dir"], f"{job['name']}_{model}_{slot}.png"); shutil.copyfile(given, out)
+                with lock:
+                    job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed, "seconds": 0, "view": slot,
+                                           "meta": {"model": model, "name": job["name"], "seed": seed, "view": slot, "prompt": s["prompt"], "width": s["width"], "height": s["height"]}}); save()
+                continue
             set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
             prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"])
             if who and view == "front": prompt = characters.words(who, prompt)
@@ -521,7 +528,7 @@ def run_turnaround(job):
                 if job.get("cancel"): return
                 failures.append(f"{model} {view} (exit {rc})"); break
             views[slot] = img
-        if len(views) == 3:
+        if len(views) == 3 and not p.get("views_only"):
             then = dict(p.get("then3d") or {})
             then.setdefault("texture", tc.get("texture") or [])
             views_to_3d(job, model, views, then)
@@ -532,8 +539,11 @@ def views_to_3d(job, model, views, params):
     inputs = {v: transfer(f, os.path.join(d, f"{name}_{v}.png"), why=f"{v} view from turnaround job {job['id']}") for v, f in views.items()}
     shapes = [x for x in params.pop("shape", None) or [] if x in shape_profiles("views")]   # single-image ones don't apply here
     if shapes: params["shape"] = shapes
-    return add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
-                   parent=job["id"], folder=d)
+    j = add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
+                parent=job["id"], folder=d)
+    if job.get("board"):                    # drawn from a ripped piece: its page lists the model too
+        with lock: j["board"] = job["board"]; save()
+    return j
 
 def material_maps(job, base, prefix, mc, model=None):
     """The other maps, worked out from a tiling colour image. Returns the exit code."""
@@ -1346,6 +1356,7 @@ class T2IReq(BaseModel):
     front: bool = False
     then3d: bool = False
     turnaround: bool = False
+    views_only: bool = False                    # with a turnaround: stop after the front, side and back pictures
     shape: list[str] = []
     steps3d: int | None = None
     texture: list[str] = []
@@ -1741,7 +1752,10 @@ def api_t2i(r: T2IReq):
         if not (who or r.turnaround): raise HTTPException(400, "the consistency LoRA needs a character or a turnaround to work from")
         characters.check_lora(default_t2i(r.models))
     shapes = [x for x in r.shape if x in shape_profiles("views")] if r.turnaround else r.shape    # a turnaround builds from a view set
-    if r.then3d or r.texture or r.shape or r.turnaround:
+    if r.views_only and not r.turnaround: raise HTTPException(400, "views_only goes with turnaround")
+    if r.views_only: r.then3d, r.texture, r.shape, shapes = False, [], [], []
+    made = r.then3d or r.texture or r.shape or (r.turnaround and not r.views_only)
+    if made:
         tex = r.texture or (turnaround_cfg().get("texture", []) if r.turnaround else [])
         need_gen(t2i=default_t2i(r.models), i2m=default_shapes(shapes, "views" if r.turnaround else "single"), m2t=tex)
     else:
@@ -1754,9 +1768,10 @@ def api_t2i(r: T2IReq):
     if r.cfg: params["cfg"] = r.cfg
     params.update(tune_params(r.tune, "t2i", "turnaround"))
     if r.turnaround: params["turnaround"] = True
+    if r.views_only: params["views_only"] = True
     if who: params["character"] = {"name": who["name"], "notes": who["notes"], "count": len(who["pictures"])}
     if r.consistency: params["consistency"] = True
-    if r.then3d or r.texture or r.shape or r.turnaround:
+    if made:
         try: check_shapes(shapes, "views" if r.turnaround else "single")
         except ValueError as e: raise HTTPException(400, str(e))
         params["then3d"] = ({"steps": r.steps3d} if r.steps3d else {}) | tex_params(r.texture, r.tex_prompt) \
@@ -1769,6 +1784,81 @@ def api_t2i(r: T2IReq):
         pics = {f"character{i}": transfer(f, os.path.join(d, f"character{i}.png"), why=f"picture {i} of {who['name']}") for i, f in enumerate(who["pictures"], 1)} if who else {}
         return add_job("t2i", name, params, pics, front=r.front, folder=d, place=place)
     except Exception: shutil.rmtree(d, ignore_errors=True); raise
+
+class TurnReq(BaseModel):
+    path: str                                   # the picture to use as the front view
+    prompt: str = ""                            # what the picture doesn't show, e.g. "a long braid down the back"
+    name: str = ""
+    models: list[str] = []
+    seed: int = -1
+    front: bool = False
+    then3d: bool = False                        # also build a 3D model from the views
+    shape: list[str] = []
+    texture: list[str] = []
+    tex_prompt: str = ""
+    faces: str = ""
+    height: str = ""
+    tune: dict = {}
+    folder: str = ""
+
+def views_params(r):
+    """The checked 3D settings of a request that builds from a view set."""
+    shapes = [x for x in r.shape if x in shape_profiles("views")]
+    need_gen(i2m=default_shapes(shapes, "views"), m2t=r.texture or turnaround_cfg().get("texture", []))
+    try: check_shapes(shapes, "views")
+    except ValueError as e: raise HTTPException(400, str(e))
+    return tex_params(r.texture, r.tex_prompt) | ({"shape": shapes} if shapes else {}) | finish_params(r.faces, r.height) | tune_params(r.tune, *AFTER_IMAGE)
+
+@app.post("/api/turnaround")
+def api_turnaround(r: TurnReq):
+    """Draw the side and back of what a picture shows, keeping that picture as the front."""
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "that image is gone")
+    can = edit_models(); models = r.models or [m for m in default_t2i([]) if m in can] or present("t2i", can)[:1]
+    if bad := [m for m in models if m not in can] or not models:
+        raise HTTPException(400, "a turnaround from a picture needs an image model that can edit" + (f", not {', '.join(bad)}" if isinstance(bad, list) else ""))
+    need_gen(t2i=models); then = views_params(r) if r.then3d else None
+    place = library.where(r.folder, r.path); ref = boards.ref_of(r.path)
+    stem = os.path.splitext(os.path.basename(r.path))[0]
+    name, d = new_project("t2i", safe_name(r.name or (ref["name"] if ref else stem) + "-turnaround", "turnaround"))
+    try:
+        # some room round it: a ripped piece fills its picture, and a side view can be wider
+        with Image.open(r.path) as im: im = ImageOps.exif_transpose(im).convert("RGBA")
+        if im.getextrema()[3][0] < 250:
+            pad = round(max(im.size) * 0.06); page = Image.new("RGBA", (max(im.width, im.height // 2) + 2 * pad, max(im.height, im.width // 2) + 2 * pad), (255, 255, 255, 255))
+            page.alpha_composite(im, ((page.width - im.width) // 2, (page.height - im.height) // 2)); im = page
+        buf = io.BytesIO(); im.save(buf, "PNG"); buf.seek(0)
+        front = os.path.join(d, "front.png"); w, h = edit_picture(buf, front, os.path.basename(r.path), None, True)
+        journal(d, "FILE TRANSFER", ["what:  front view of a turnaround", f"from:  {r.path}", f"to:    {file_line(front)}"])
+        params = {"prompt": " ".join(r.prompt.split()), "models": models, "count": 1, "seed": r.seed, "width": w, "height": h, "turnaround": True, "from_image": True} \
+            | tune_params(r.tune, "t2i", "turnaround") | ({"views_only": True} if then is None else {"then3d": then})
+        j = add_job("t2i", name, params, {"front": front}, front=r.front and auth.can("queue"), parent=job_that_made(r.path), folder=d, place=place)
+    except HTTPException: shutil.rmtree(d, ignore_errors=True); raise
+    except Exception as e: shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, f"can't use that picture: {e}")
+    if ref:
+        with lock: j["board"] = ref; save()
+    return j
+
+class Turn3D(BaseModel):
+    path: str                                   # any picture of the turnaround
+    shape: list[str] = []
+    texture: list[str] = []
+    tex_prompt: str = ""
+    faces: str = ""
+    height: str = ""
+    tune: dict = {}
+
+@app.post("/api/turnaround/3d")
+def api_turnaround_3d(r: Turn3D):
+    """Build a 3D model from the pictures of a finished turnaround."""
+    with lock:
+        j = next((j for j in state["jobs"] if (j["params"] or {}).get("turnaround") and any(o.get("path") == r.path for o in j["outputs"])), None)
+        o = j and next(o for o in j["outputs"] if o.get("path") == r.path)
+        views = {x["view"]: x["path"] for x in j["outputs"] if x.get("view") and x.get("model") == o.get("model") and os.path.isfile(x["path"])} if j else {}
+    if not j: raise HTTPException(400, "not a picture of a turnaround")
+    if j["status"] in ("queued", "running"): raise HTTPException(400, "the turnaround is still being drawn")
+    if not {"front", "back"} <= set(views): raise HTTPException(400, "the front or the back of this turnaround was deleted")
+    then = views_params(r); then.setdefault("texture", turnaround_cfg().get("texture") or [])
+    return views_to_3d(j, o["model"], views, then)
 
 MAX_EDIT = 4                                    # pictures one edit can use; each one needs more memory
 

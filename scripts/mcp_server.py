@@ -126,20 +126,20 @@ async def list_settings(ctx: Context, section: str = "") -> dict:
 async def generate_image(ctx: Context, prompt: str, models: list[str] | None = None, count: int = 1, seed: int = -1,
                          width: int = 1024, height: int = 1024, steps: int | None = None, name: str = "",
                          then_3d: bool = False, shapes: list[str] | None = None, steps_3d: int | None = None,
-                         texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False,
+                         texture: list[str] | None = None, texture_prompt: str = "", turnaround: bool = False, views_only: bool = False,
                          faces: int | None = None, height_m: float | None = None,
                          tune: dict | None = None, style: str = "", folder: str = "", character: str = "", consistency: bool = False) -> dict:
     """Queue text -> image, one image per model per count. models: names from list_models (empty = defaults).
     then_3d: also turn every image into a 3D model (shapes: single-image 3D models; texture: texture methods,
     e.g. ["project"]). turnaround: draw front, side and back views of one character and build one view-set
-    model from them. faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
+    model from them; with views_only, stop after the three pictures (then model_from_turnaround). faces: reduce models to this many faces (0 = keep all); height_m: scale to metres.
     tune: any other setting, see list_settings. style: a preset from list_models, for one look across assets.
     folder: the id of a library folder for the results (list_folders). character: a saved character (list_characters) to
     draw again, FLUX.2 klein 4B and 9B only; the prompt then says the new pose or scene. consistency: with a character or
     turnaround, add the consistency LoRA (klein 9B, if list_models has it under consistency_lora).
     Returns the job; use wait_for_job with follow_pipeline=true to wait for the 3D/texture follow-ups too."""
     body = {"prompt": prompt, "models": models or [], "count": count, "seed": seed, "width": width,
-            "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "shape": shapes or [],
+            "height": height, "name": name, "then3d": then_3d, "turnaround": turnaround, "views_only": views_only, "shape": shapes or [],
             "texture": texture or [], "tex_prompt": texture_prompt,
             "faces3d": "" if faces is None else str(faces), "height3d": "" if height_m is None else str(height_m), "tune": tune or {}, "style": style, "folder": folder,
             "character": character, "consistency": consistency}
@@ -147,6 +147,21 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
     if steps_3d: body["steps3d"] = steps_3d
     return summary(await post(ctx, "/api/t2i", body))
 
+
+@mcp.tool()
+async def turnaround_from_image(ctx: Context, image: str, notes: str = "", models: list[str] | None = None, name: str = "", then_3d: bool = False,
+                                shapes: list[str] | None = None, texture: list[str] | None = None, folder: str = "") -> dict:
+    """Queue the side and back views of a picture that is in the studio (a studio path), keeping that picture as the front.
+    Works best when the whole subject faces the viewer. notes: what the picture doesn't show, e.g. "a braid down the back".
+    models: image_editing models from list_models. then_3d: also build one model from the three views (shapes: view-set 3D models).
+    Without it, look at the pictures first, then use model_from_turnaround."""
+    return summary(await post(ctx, "/api/turnaround", {"path": image, "prompt": notes, "models": models or [], "name": name, "then3d": then_3d,
+                                                       "shape": shapes or [], "texture": texture or [], "folder": folder}))
+
+@mcp.tool()
+async def model_from_turnaround(ctx: Context, image: str, shapes: list[str] | None = None, texture: list[str] | None = None) -> dict:
+    """Queue a 3D model from a finished turnaround. image: the studio path of any one of its pictures; the others are found by themselves."""
+    return summary(await post(ctx, "/api/turnaround/3d", {"path": image, "shape": shapes or [], "texture": texture or []}))
 
 @mcp.tool()
 async def generate_batch(ctx: Context, prompts: list[str], names: list[str] | None = None, style: str = "",

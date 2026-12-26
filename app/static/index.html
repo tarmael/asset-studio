@@ -80,6 +80,7 @@ button.go{width:100%;margin-top:14px}
 .drop.has{border-style:solid;border-color:var(--acc2);color:transparent}
 .drop .x{position:absolute;top:4px;right:6px;color:var(--text);background:#0009;border-radius:50%;width:20px;height:20px;line-height:20px;font-size:12px;display:none}
 .drop.has .x{display:block}
+.turnpic{display:flex;gap:12px;align-items:center}#modal .turnpic img{width:auto;height:auto;max-width:120px;max-height:160px;object-fit:contain;background:#fff;border-radius:7px}
 .views{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .views .drop{min-height:110px;padding:8px}
 .views .drop b{color:var(--text)}
@@ -336,6 +337,8 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
       <div><label for="seed">Seed</label><input type="number" id="seed" value="-1"></div>
     </div>
     <div class="hint">Seed −1 = random. Keep a seed to tweak a prompt while keeping the composition.</div>
+    <label for="t2igoal">What to make</label>
+    <select id="t2igoal"><option value="images" selected>Images only</option><option value="model">Images, then 3D</option><option value="turnset">Turnaround pictures: front, side and back</option><option value="turnaround">Turnaround, then 3D</option></select>
     <div class="pipebox" data-pipe="t2i"></div>
     <label class="inline"><input type="checkbox" id="t2ifront"> Put at the top of the queue</label>
     <button class="go" id="t2igo">Add to queue</button>
@@ -754,11 +757,14 @@ const myFile = o => S.me?.can?.queue || (o.job.user && o.job.user === S.me?.name
 // Move, Share, Duplicate and Delete; a running job still files its own results
 const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}, placesOf(o), o.path.split(/[\\/]/).pop(), myFile(o) ? null : ["duplicate"]) +
   (myFile(o) ? `<button class="btn s del" data-del="${esc(o.path)}" title="Delete this file" aria-label="Delete">✕</button>` : "");
+const canTurn = () => (S.edit_models || []).length > 0;
+const viewSet = o => o.view && o.job.params.turnaround && o.job.status !== "running" && ["front", "back"].every(v => o.job.outputs.some(x => x.view === v && x.model === o.model));
 const imageCard = o => `<div class="card">
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
       <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `seed ${o.seed} · ${o.seconds}s`)}${madeAt(o)}</div>
       <div class="acts">
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
+        ${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}" title="Build one model from the front, side and back of this turnaround">→ 3D from all views</button>` : canTurn() && !o.map && !o.view && o.job.status !== "running" ? `<button class="btn s" data-turn="${esc(o.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
         ${(S.edit_models || []).length ? `<button class="btn s" data-edit-img="${esc(o.path)}" title="Change this picture with a prompt (the original is kept)">Edit</button>` : ""}
         ${S.me?.can?.["gen.3d.material"] && !o.map ? `<button class="btn s" data-mat-img="${esc(o.path)}" title="Make a tiling material from part of this picture">Material</button>` : ""}
@@ -823,6 +829,8 @@ function bindCards() {
   $$("[data-rig]").forEach(b => b.onclick = () => rigDialog(b.dataset.rig));
   $$("[data-joints]").forEach(b => b.onclick = () => jointsDialog(b.dataset.joints));
   $$("[data-send]").forEach(b => b.onclick = () => send3d(b.dataset.send));
+  $$("[data-set3d]").forEach(b => b.onclick = () => set3d(b.dataset.set3d));
+  $$("[data-turn]").forEach(b => b.onclick = () => turnDialog(b.dataset.turn));
   $$("[data-tex]").forEach(b => b.onclick = () => textureModel(b.dataset.tex));
   $$("[data-remesh]").forEach(b => b.onclick = () => remeshDialog(b.dataset.remesh));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
@@ -843,17 +851,21 @@ function bindCards() {
       $$("#editmodels input").forEach(c => c.checked = c.value === m.model); $("#editlora").checked = !!m.consistency; pipeSum();
       return toast("Edit loaded with the same pictures, seed and model: change the words and add to queue");
     }
+    const by = S.jobs.find(j => j.outputs.some(o => o.path === b.dataset.adjust)), turn = by?.params.turnaround;
+    if (turn && by.params.from_image) return turnDialog(b.dataset.adjust, by);
     setWs("visual"); showTab("t2i");
     if (!adjustSaved) adjustSaved = {prompt: $("#prompt").value, name: $("#name").value, seed: $("#seed").value,
-      size: $("#size").value, models: $$("#models input").map(c => c.checked), character: $("#character").value, lora: $("#t2ilora").checked};
+      size: $("#size").value, models: $$("#models input").map(c => c.checked), character: $("#character").value, lora: $("#t2ilora").checked, goal: PIPE.t2i.goal};
     $("#adjcancel").hidden = false;
+    // one view of a turnaround loads the whole turnaround, without the words added for that view
+    if (turn) { m.prompt = by.params.prompt; PIPE.t2i.goal = by.params.views_only ? "turnset" : "turnaround"; savePipe() } else if (turns(PIPE.t2i)) { PIPE.t2i.goal = "images"; savePipe() }
     $("#prompt").value = m.prompt || ""; $("#name").value = m.name || ""; $("#style").value = ""; if ($("#perline").checked) $("#perline").click();     // (the style's words are in the prompt already)
     $("#seed").value = m.seed ?? -1; $("#size").value = `${m.width}x${m.height}`;
     $$("#models input").forEach(c => c.checked = c.value === m.model);
     $("#character").value = (S.characters?.list || []).find(c => c.name === m.character)?.id || ""; $("#t2ilora").checked = !!m.consistency; charTick();
     if (m.character && !$("#character").value) return toast(`Prompt loaded, but the character ${m.character} was deleted`);
     $("#prompt").focus(); window.scrollTo({top: 0, behavior: "smooth"});
-    toast("Prompt loaded with the same seed and model: edit it and add to queue");
+    toast(turn ? "Turnaround loaded: edit the prompt and add to queue" : "Prompt loaded with the same seed and model: edit it and add to queue");
   });
 }
 // queue one picture for Image → 3D with the steps chosen there
@@ -862,6 +874,25 @@ async function send3d(path) {
   try { const j = await api("api/send3d", {folder: target(), path, shape: shapesOf(P, "single"), texture: tex, tex_prompt: notesOf(P),
       faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "single")});
       toast(`Queued 3D: ${j.name}` + (tex.length ? ` (texture: ${tex.join(", ")})` : "")); refresh() } catch (e) { toast(e.message) }
+}
+const viewSteps = () => { const P = PIPE.job; return {shape: shapesOf(P, "views"), texture: texOf(P), tex_prompt: notesOf(P), faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "views")} };
+async function set3d(path) {
+  try { const j = await api("api/turnaround/3d", {path, ...viewSteps()}); toast(`Queued 3D from all views: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+}
+// side and back views of a picture that exists already. again: the turnaround job to start from
+function turnDialog(path, again) {
+  const models = S.edit_models || [], usual = again?.params.models || [models.find(m => S.default_models.includes(m)) || models[0]];
+  if (again) path = again.inputs.front;
+  ask("Turnaround", `<div class="turnpic"><img src="${fileUrl(path)}" alt=""><div class="hint">This picture is kept as the front. The side and back are drawn to match it, so it works best when the whole subject faces you.</div></div>
+    <label for="turnnote">What the picture doesn't show (optional)</label><input type="text" id="turnnote" maxlength="500" value="${esc(again?.params.prompt || "")}" placeholder="e.g. a long braid down the back, a red rucksack">
+    <label>Models</label><div class="checks">${models.map(m => `<label><input type="checkbox" name="turnm" value="${esc(m)}"${usual.includes(m) ? " checked" : ""}> ${esc(m)}</label>`).join("")}</div>
+    <label for="turngoal">What to make</label><select id="turngoal"><option value="">Pictures only</option><option value="3d"${again && !again.params.views_only ? " selected" : ""}>Pictures, then 3D (${esc([...shapesOf(PIPE.job, "views"), ...texOf(PIPE.job)].join(" → "))})</option></select>`,
+    "Add to queue", async f => {
+      const m = [...f.querySelectorAll("[name=turnm]:checked")].map(c => c.value), then3d = f.querySelector("#turngoal").value === "3d";
+      if (!m.length) { toast("Pick at least one model"); return false }
+      try { const j = await api("api/turnaround", {folder: target(), path, prompt: f.querySelector("#turnnote").value, models: m, name: again?.name || "", ...(then3d ? {then3d, ...viewSteps()} : {})});
+        toast(`Queued: ${j.name}` + (then3d ? " → 3D" : "")); refresh(); return true } catch (e) { toast(e.message); return false }
+    });
 }
 // ---------- repaint area: brush spheres on the model (in the shown file's coordinates), then klein/qwen
 // repaints just that part from close-up renders, guided by the job's reference images
@@ -1007,7 +1038,7 @@ function endAdjust(restore) {
   if (restore && f) {
     $("#prompt").value = f.prompt; $("#name").value = f.name; $("#seed").value = f.seed; $("#size").value = f.size;
     $$("#models input").forEach((c, i) => c.checked = f.models[i] ?? c.checked);
-    $("#character").value = f.character; $("#t2ilora").checked = f.lora; charTick();
+    $("#character").value = f.character; $("#t2ilora").checked = f.lora; PIPE.t2i.goal = f.goal; savePipe(); charTick();
   }
   adjustSaved = null; $("#adjcancel").hidden = true;
 }
@@ -1018,7 +1049,7 @@ const setField = (el, v) => {
   el[k] = v; el.dispatchEvent(new Event(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", {bubbles: true}));
 };
 $("#t2iclear").onclick = () => {
-  const saved = t2iFields().map(el => [el, el.type === "checkbox" ? el.checked : el.value]), adj = adjustSaved, pipe = PIPE.t2i;
+  const saved = t2iFields().map(el => [el, el.type === "checkbox" ? el.checked : el.value]), adj = adjustSaved, pipe = structuredClone(PIPE.t2i);
   endAdjust(false);
   t2iFields().forEach(el => setField(el,
     el.closest("#models") ? S.default_models.includes(el.value) :
@@ -1077,6 +1108,10 @@ $("#modal").onclick = e => { if (e.target.id === "modal" && !e.target.querySelec
 // ---------- pipeline: which steps run, chosen in an overlay. One set for Text → image, one for Image → 3D
 // (also used by an image's "→ 3D" button); materials and audio have one step, so only its settings.
 // Kept in localStorage, except the texture notes.
+const GOALS = {images: ["Images only", "Stop after the pictures."], model: ["Images, then 3D", "Each picture becomes its own 3D model."],
+  turnset: ["Turnaround pictures", "Draws the front, side and back of one character or object."],
+  turnaround: ["Turnaround, then 3D", "The same three pictures, then one model built from all three."]};
+const turns = P => P.goal === "turnset" || P.goal === "turnaround", makes3d = P => P.goal === "model" || P.goal === "turnaround";
 const newPipe = () => ({goal: "images", shapes: {single: null, views: null}, tex: ["project"], notes: "",
   facesMode: "default", faces: "", heightMode: "default", height: "", tune: {}});
 const oldKey = k => { try { return JSON.parse(localStorage[k]) } catch { return null } };
@@ -1113,9 +1148,9 @@ function stagesOf(P, which, kind = kindNow()) {
   if (which === "mat") return [...$$("#matmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]), ["material", null, "Material maps"]];
   if (which === "edit") return $$("#editmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]);
   if (which === "audio") return $$("#aprofiles input:checked").map(c => ["audio", c.value, "Audio · " + c.value]);
-  const out = [], made = which !== "t2i" || P.goal !== "images";
-  if (which === "t2i") { imageModels().forEach(m => out.push(["t2i", m, "Image · " + m])); kind = P.goal === "turnaround" ? "views" : "single" }
-  if (which === "t2i" && P.goal === "turnaround") out.push(["turnaround", null, "Turnaround views"]);
+  const out = [], made = which !== "t2i" || makes3d(P);
+  if (which === "t2i") { imageModels().forEach(m => out.push(["t2i", m, "Image · " + m])); kind = turns(P) ? "views" : "single" }
+  if (which === "t2i" && turns(P)) out.push(["turnaround", null, "Turnaround views"]);
   if (made && which !== "tex") shapesOf(P, kind).forEach(m => out.push(["i2m", m, "3D model · " + m]));
   const tex = texOf(P);
   if (made) (tex.length || P.goal !== "turnaround" || which !== "t2i" ? tex : ["project"]).forEach(m => out.push(["m2t", m, "Texture · " + m]));
@@ -1139,11 +1174,11 @@ function flowHtml(P, which) {
   let models = 1;
   if (ONE_STEP[which]) out.push(...stagesOf(P, which).map(x => x[1] || "height, normal, roughness and AO maps"));
   else if (which === "t2i") {
-    const imgs = nm * (P.goal === "turnaround" ? 3 : Math.max(1, +$("#count").value || 1));
-    out.push(many(imgs, "image") + (P.goal === "turnaround" ? " (front, side, back)" : ""));
+    const imgs = nm * (turns(P) ? 3 : Math.max(1, +$("#count").value || 1));
+    out.push(many(imgs, "image") + (turns(P) ? " (front, side, back)" : ""));
     models = P.goal === "turnaround" ? nm : imgs;
   }
-  if (!ONE_STEP[which] && (which !== "t2i" || P.goal !== "images")) {
+  if (!ONE_STEP[which] && (which !== "t2i" || makes3d(P))) {
     if (which !== "tex") {
       const sh = shapesOf(P, which === "t2i" ? (P.goal === "turnaround" ? "views" : "single") : kindNow());
       models *= Math.max(1, sh.length); out.push(`${many(models, "3D model")}: ${sh.join(", ") || "none available"}`) }
@@ -1156,6 +1191,7 @@ function flowHtml(P, which) {
   return out.map(t => `<b>${esc(t)}</b>`).join("<span>→</span>") + (n ? `<b class="tuned">${n} tuned</b>` : "");
 }
 function pipeSum() {
+  $("#t2igoal").value = PIPE.t2i.goal;
   $$(".pipebox").forEach(el => {
     const which = el.dataset.pipe;
     if (!el.firstChild) {
@@ -1180,26 +1216,25 @@ function tuneField(f, sec, prof, v) {
   return `<div class="tf${v === undefined ? "" : " set"}${inp.startsWith("<textarea") ? " wide" : ""}"><label for="${esc(id)}">${esc(f.label)}</label>${inp}${f.help ? `<div class="hint">${esc(f.help)}</div>` : ""}</div>`;
 }
 // which: "t2i", "job" (Image → 3D), or "tex" (texture the finished model at `mesh`, and queue it from here)
-async function openPipe(which, mesh) {
+// send: a picture to queue with these steps (which = "job")
+async function openPipe(which, mesh, send) {
   const from = document.activeElement;
   if (which === "tex") PIPE.tex = {...structuredClone(PIPE.job), heightMode: "default", height: ""};
-  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split(/[\\/]/).pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : "Image → 3D pipeline";
+  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split(/[\\/]/).pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : send ? "Make a 3D model, step by step" : "Image → 3D pipeline";
   modal(`<div class="dialog pipe" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <header><h3>${esc(title)}</h3><button class="btn s" data-close>Close</button></header>
     <div class="pipebody"></div>
-    <footer><div class="flow"></div><button class="btn" id="pipedone">${which === "tex" ? "Add to queue" : "Done"}</button></footer></div>`);
+    <footer><div class="flow"></div><button class="btn" id="pipedone">${which === "tex" || send ? "Add to queue" : "Done"}</button></footer></div>`);
   const box = $("#modal .pipe"), body = box.querySelector(".pipebody");
   const one = !!ONE_STEP[which]; let advOpen = one;
   const step = (h, hint, html) => `<section class="pstep" style="background:none;border-width:0 0 1px;border-radius:0"><h4>${h}</h4>${hint ? `<div class="hint">${hint}</div>` : ""}${html}</section>`;
   const sum = () => { box.querySelector(".flow").innerHTML = flowHtml(P, which); if (which !== "tex") savePipe() };
   function draw() {
-    const fin = S.finish || {}, turn = which === "t2i" && P.goal === "turnaround", made = !one && (which !== "t2i" || P.goal !== "images");
+    const fin = S.finish || {}, turn = which === "t2i" && turns(P), made = !one && (which !== "t2i" || makes3d(P));
     const kind = which === "job" ? kindNow() : turn ? "views" : "single";
     let h = "";
     if (which === "t2i") h += step("What to make", "", `<div class="opts">` +
-      optCard("radio", "goal", "images", P.goal === "images", "Images only", "Stop after the pictures.") +
-      optCard("radio", "goal", "model", P.goal === "model", "Images, then 3D", "Each picture becomes its own 3D model.") +
-      optCard("radio", "goal", "turnaround", P.goal === "turnaround", "Turnaround, then 3D", "Draws the front, side and back of one character and builds one model from all three.") + `</div>`);
+      Object.entries(GOALS).map(([k, [t, d]]) => optCard("radio", "goal", k, P.goal === k, t, d)).join("") + `</div>`);
     if (made && which !== "tex") h += step("3D model", "Tick several to compare; each makes its own model.",
       `<div class="opts">${shapeNames(kind).map(k => optCard("checkbox", "shape", k, shapesOf(P, kind).includes(k), k, S.shapes[k].description)).join("")
           || `<span class="hint">No ${kind === "views" ? "view-set" : "single-image"} 3D models you can use (Settings → Image → 3D, or your roles).</span>`}</div>`);
@@ -1264,6 +1299,7 @@ async function openPipe(which, mesh) {
   box.onkeydown = e => { if (e.key === "Escape") close() };
   $("#pipedone").onclick = async () => {
     if (invalid()) return;
+    if (send) { close(); return send3d(send) }
     if (which !== "tex") return close();
     if (!texOf(P).length) return toast("Pick at least one texture method");
     try {
@@ -1274,6 +1310,7 @@ async function openPipe(which, mesh) {
   try { TUNE = await api("api/tuning") } catch (e) { toast(e.message) }
   if (box.isConnected) draw();
 }
+$("#t2igoal").onchange = () => { PIPE.t2i.goal = $("#t2igoal").value; savePipe() };
 $("#count").oninput = pipeSum; $("#models").onchange = pipeSum; $("#matmodels").onchange = pipeSum; $("#editmodels").onchange = pipeSum;
 // ---------- saved characters (klein 4B and 9B): pick one to draw it again, or save one from 1 to 4 pictures
 const charPics = [null, null, null, null];
@@ -1394,7 +1431,7 @@ $("#matgo").onclick = async () => {
 };
 $("#perline").onchange = () => { $("#perlinehint").hidden = !$("#perline").checked; $("#name").disabled = $("#perline").checked };
 $("#t2igo").onclick = async () => {
-  const P = PIPE.t2i, made = P.goal !== "images";
+  const P = PIPE.t2i, made = makes3d(P);
   const [w, h] = $("#size").value.split("x").map(Number);
   const models = $$("#models input:checked").map(c => c.value);
   if (!models.length) return toast("Pick at least one model");
@@ -1402,13 +1439,13 @@ $("#t2igo").onclick = async () => {
     const lines = $("#perline").checked ? $("#prompt").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^([^|]{1,60})\|(.+)$/); return m ? {name: m[1].trim(), prompt: m[2].trim()} : {prompt: l} }) : null;
     if (lines && !lines.length) return toast("Write one prompt per line");
     const r = await api(lines ? "api/batch" : "api/t2i", {folder: target(), ...(lines ? {prompts: lines} : {prompt: $("#prompt").value, name: $("#name").value}), style: $("#style").value, models,
-      character: $("#character").value, consistency: $("#t2ilora").checked && !$("#t2ilorabox").hidden && (!!$("#character").value || P.goal === "turnaround"),
+      character: $("#character").value, consistency: $("#t2ilora").checked && !$("#t2ilorabox").hidden && (!!$("#character").value || turns(P)),
       count: +$("#count").value || 1, seed: +$("#seed").value, width: w, height: h, front: $("#t2ifront").checked,
-      turnaround: P.goal === "turnaround", then3d: P.goal === "model", texture: made ? texOf(P) : [],
+      turnaround: turns(P), views_only: P.goal === "turnset", then3d: P.goal === "model", texture: made ? texOf(P) : [],
       shape: made ? shapesOf(P, P.goal === "turnaround" ? "views" : "single") : [], tex_prompt: made ? notesOf(P) : "",
       faces3d: made ? facesOf(P) : "", height3d: made ? heightOf(P) : "", tune: tuneOf(P, "t2i")});
     endAdjust(false); const j = lines ? {name: count(r.jobs.length, "job")} : r;
-    toast(`Queued: ${j.name}` + (P.goal === "turnaround" ? " (turnaround → 3D)" : made ? " → 3D" + (texOf(P).length ? " → texture" : "") : "")); refresh();
+    toast(`Queued: ${j.name}` + (P.goal === "turnset" ? " (front, side, back)" : P.goal === "turnaround" ? " (turnaround → 3D)" : made ? " → 3D" + (texOf(P).length ? " → texture" : "") : "")); refresh();
   } catch (e) { toast(e.message) }
 };
 

@@ -81,10 +81,34 @@ check(moved[inner].max() <= 4, "focus: a crop that comes back unchanged lands ex
 f = focus("a.png", "foe", (False, box(-5, -5, 40, h + 5), w, h))
 check((f[..., 3] == a[..., 3]).all() and f[h // 2, 12, 1] > 150, "focus over the edge keeps the object's shape")
 f = focus("photo.png", "fop", (False, box(0, 0, 60, 60), W, H)); check(f[..., 3].min() == 255 and f[20, 20, 1] > 150, "focus in a picture's corner")
-z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"))); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
+z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"), shape=at("shape.png"))); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
 for bad in ([], [(True, box(0, 0, 9, 9), W, H)]):
     try: rip.cut(NS(image=at("photo.png"), outline=outline("bad.json", *bad), out=at("x.png"), edge="line", left=None)); check(False, "empty outline refused")
     except SystemExit: check(True, "empty outline refused")
+
+# gaps, haze and loose bits (the background remover is a rule here: grey-ish = in doubt)
+def ring(name, eye):
+    im = Image.new("RGB", (400, 400), (254, 254, 254)); g = ImageDraw.Draw(im)
+    g.ellipse((60, 60, 340, 340), fill=(40, 60, 90)); g.ellipse((140, 140, 200, 200), fill=(254, 254, 254)); g.ellipse((220, 140, 280, 200), fill=eye); im.save(at(name))
+real_subject, rip.subject = rip.subject, lambda img: (lambda y, x: (lambda d: (d <= 138) * 0.5 + (d <= 150) * 0.5)(np.hypot(x - img.width / 2, y - img.height / 2)).astype(np.float32))(*np.mgrid[:img.height, :img.width])
+ring("ring.png", (250, 249, 246)); sh = Image.new("L", (400, 400), 255); ImageDraw.Draw(sh).ellipse((135, 135, 205, 205), fill=0); sh.save(at("open.png"))
+rip.key(NS(image=at("ring.png"), out=at("k0.png"), shape=None)); k = px("k0.png"); m = k.shape[0] // 2; check(k[m - 30, m - 30, 3] == 255, "white paint is not mistaken for a gap")
+rip.key(NS(image=at("ring.png"), out=at("k.png"), shape=at("open.png"))); k = px("k.png"); m = k.shape[0] // 2
+check(k[m - 30, m - 30, 3] == 0 and k[m - 30, m + 50, 3] == 255, "a gap the piece had before is cleared, off-white paint is kept")
+check(abs(k.shape[0] - 285) <= 3 and k[m, k[m, :, 3] > 40][0, :3].max() < 140, f"the haze round the edge goes too, without a white rim {k.shape[:2]} {k[m, 1]}")
+whole = [(False, box(20, 20, 380, 380), 400, 400)]
+rip.cut(NS(image=at("ring.png"), outline=outline("w.json", *whole), out=at("sure.png"), edge="auto", left=None)); q = px("sure.png"); m = q.shape[0] // 2
+check(q[m - 30, m - 30, 3] == 255, "Exact keeps flat white the remover was sure of (the eyes of flat artwork)")
+rip.subject = real_subject
+im = Image.new("RGBA", (300, 200), (0, 0, 0, 0)); g = ImageDraw.Draw(im); g.rectangle((20, 40, 200, 160), fill=(200, 30, 30, 255)); g.rectangle((20, 180, 290, 198), fill=(30, 30, 200, 255))
+al = np.asarray(im.getchannel("A").filter(rip.ImageFilter.GaussianBlur(2))); im.putalpha(Image.fromarray(al)); im.save(at("soft.png"))
+rip.cut(NS(image=at("soft.png"), outline=outline("s.json", (False, box(110, 20, 212, 180), 300, 200)), out=at("part.png"), edge="auto", left=at("rest2.png")))
+t, r = px("part.png"), px("rest2.png")
+check(not ((t[..., 2] > 150) & (t[..., 3] > 60)).any(), "a sliver of the neighbour the line crossed is left out")
+check(r[20:172, 116:208, 3].max() == 0, "what's left: no faint outline where the part was")
+check(r[190, 200, 3] > 200 and (r[177:180, 120:205, 3] > 40).any(), "and the neighbour keeps its sliver")
+rip.cut(NS(image=at("soft.png"), outline=outline("two.json", (False, box(10, 30, 210, 170), 300, 200), (False, box(240, 176, 250, 200), 300, 200)), out=at("two.png"), edge="auto", left=None))
+check((px("two.png")[..., 2] > 150).any(), "something small in a loop of its own is kept")
 
 # upscale: a stand-in that repeats pixels takes RealESRGAN's place
 real, rip.enlarge = rip.enlarge, lambda rgb: rgb.repeat(4, 0).repeat(4, 1)
