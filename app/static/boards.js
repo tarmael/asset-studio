@@ -121,10 +121,10 @@ function itemHtml() {
           ${src ? `<button class="btn s del" id="delboard">Delete board</button>` : ""}</div>` : ""}
       </div></div>
     ${!src ? `<h3 class="riph">Takes</h3><div class="strip">${x.takes.map((k, i) => `<button class="tk ${k.id === t.id ? "on" : ""}" data-take="${k.id}" aria-pressed="${k.id === t.id}">
-        <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}</span></button>`).join("")}</div>` : ""}
+        <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? " · in use" : ""}${k.path ? "" : " · " + esc(k.status)}${k.created ? `<br><time>${when(k.created)}</time>` : ""}</span></button>`).join("")}</div>` : ""}
     ${made.length || making.length ? `<h3 class="riph">3D models</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
       <div class="grid">${made.map(o => `<div class="card"><model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" loading="lazy"></model-viewer>
-        <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}</div>
+        <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}${madeAt(o)}</div>
         <div class="acts"><button class="btn s" data-big="${esc(o.path)}">Enlarge</button><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div></div>`).join("")}</div>` : ""}
     <h3 class="riph">Pieces ripped out of this</h3>
     ${kids.length ? `<div class="grid">${kids.map(pieceCard).join("")}</div>` : `<div class="empty">None yet.</div>`}`;

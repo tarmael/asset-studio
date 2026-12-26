@@ -13,7 +13,7 @@ There are three ways in, easiest first:
 - **HTTP**: any agent that can make web requests can use the API directly. See [Without MCP](#without-mcp).
 
 Either way the agent acts as **one studio user** and gets exactly that user's roles. The tools are
-`whoami`, `list_models`, `list_settings`, `generate_image`, `image_to_3d`, `texture_model`, `generate_material`,
+`whoami`, `list_models`, `list_settings`, `generate_image`, `image_to_3d`, `texture_model`, `generate_material`, `material_from_photo`,
 `generate_audio`, `list_jobs`, `get_job`, `wait_for_job`, `cancel_job`, `view_image` and `download_output`.
 
 ## 1. The person: make the agent an account

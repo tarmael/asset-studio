@@ -31,7 +31,7 @@ def origins(job, out, jobs, seen=()):
     if k == "audio" and out.get("model"): use.add(("audio", out["model"]))
     if out.get("shape"): use.add(("i2m", out["shape"]))
     if out.get("method"): use.add(("m2t", out["method"]))
-    if k in ("t2i", "material", "audio") and not job["params"].get("edit"): return use, notes
+    if k in ("t2i", "material", "audio") and not job["params"].get("edit") and not job["params"].get("photo"): return use, notes
     if k == "rip": return use, {"cut out of a picture someone supplied: make sure you may use it"}
     if out.get("method") and not out.get("shape") and k in ("3d", "3dmv"):            # the shape it was painted on, in the same job
         use |= {("i2m", o["shape"]) for o in job["outputs"] if o.get("shape")} | {("i2m", x) for x in job["params"].get("shape") or []} or {("?", "a removed shape")}

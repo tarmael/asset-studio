@@ -16,7 +16,7 @@ current and future image, 3D and texture model, and 'admin' covers everything:
         gen.3d.t2i[.<profile>]      text -> image
         gen.3d.i2m[.<profile>]      image -> 3D
         gen.3d.m2t[.<profile>]      texturing
-        gen.3d.material             tiling materials (also needs the image model it uses)
+        gen.3d.material             tiling materials (from a prompt: also needs the image model it uses)
         gen.3d.rig                  bones and animation for characters
         gen.3d.mesh                 upload models, clean topology
         gen.3d.rip                  asset ripping boards (Clean up also needs the image model it uses)
@@ -120,7 +120,7 @@ def role_tree(cfg):
                 {"id": "gen.3d.t2i", "label": "Text → image (all)", "children": leaves("gen.3d.t2i", prof("t2i"))},
                 {"id": "gen.3d.i2m", "label": "Image → 3D (all)", "children": leaves("gen.3d.i2m", prof("i2m"))},
                 {"id": "gen.3d.m2t", "label": "Texturing (all)", "children": leaves("gen.3d.m2t", prof("m2t"))},
-                {"id": "gen.3d.material", "label": "Materials (also needs the image model it uses)"},
+                {"id": "gen.3d.material", "label": "Materials (from a prompt it also needs the image model it uses)"},
                 {"id": "gen.3d.rig", "label": "Bones and animation for characters"},
                 {"id": "gen.3d.mesh", "label": "Uploading models and clean topology"},
                 {"id": "gen.3d.rip", "label": "Asset ripping (Clean up also needs the image model it uses)"}]},

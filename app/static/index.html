@@ -131,6 +131,18 @@ body.modal-open{overflow:hidden}
 .dialog h3{margin:0 0 12px;font-size:15px}
 .dialog .checks{margin-bottom:10px}
 .dialog.hist{width:min(820px,94vw);max-height:86vh;overflow:auto}
+.crop{position:relative;width:fit-content;max-width:100%;margin:8px auto 0;overflow:hidden;border-radius:8px;background:#0003;user-select:none}
+.crop img,.modal .crop img{display:block;width:auto;height:auto;max-width:100%;max-height:min(56vh,520px)}
+.crop .frame{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 9999px #000a;cursor:move;touch-action:none}
+.crop .frame:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.crop .frame i{position:absolute;right:-2px;bottom:-2px;width:22px;height:22px;background:linear-gradient(135deg,#0000 50%,var(--acc) 50%);cursor:nwse-resize}
+.crop+.inline input{flex:1}
+.dialog.pickcover{width:min(820px,94vw)}.dialog.pickcover .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.dialog.pickcover button.card{padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.dialog.pickcover button.card:hover,.dialog.pickcover button.card:focus-visible{border-color:var(--acc)}
+.modal .pickcover .card img,.modal .pickcover .card model-viewer{width:100%;height:auto;aspect-ratio:4/3;max-height:none;object-fit:cover;pointer-events:none}
+.modal.snapping{flex-direction:column;align-items:center;gap:10px}.modal.snapping>*{margin:0 auto}.modal.snapping model-viewer{height:min(92vw,74vh);background:var(--panel2);border-radius:8px}
+.shutter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center}
+.job .t{font-size:11px}
 .dialog.area{width:min(1100px,96vw)}
 .dialog.area h3{display:flex;align-items:center;gap:8px}
 .dialog h3 .sp{flex:1}
@@ -362,6 +374,20 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
   </div>
 
   <div id="tab-mat" hidden>
+    <div class="tabs" style="margin-bottom:8px"><button data-matmode="prompt" class="on">From a prompt</button><button data-matmode="photo">From a photo</button></div>
+    <div id="mat-photo" hidden>
+      <div class="drop" id="matdrop"><b>Drop a photo</b><span>or click to choose. Material on any image in Results works too.</span></div>
+      <div id="matcrop"></div>
+      <div class="acts" id="matother" hidden><button class="btn s" type="button">Other photo…</button></div>
+      <div class="hint">Frame a flat part, photographed straight on, with nothing else in it. The colour is the photo's own pixels, made to tile; the other maps are worked out from it. No AI model is used.</div>
+      <label class="inline" title="Lays opposite edges over each other and joins them where they match best"><input type="checkbox" id="mattile" checked> Make it tile (untick if it already does)</label>
+      <label class="inline" title="Takes out shading that changes slowly across the photo"><input type="checkbox" id="mateven" checked> Even out the lighting</label>
+      <div class="row">
+        <div><label for="matpname">Name (optional)</label><input type="text" id="matpname" placeholder="from the file name"></div>
+        <div><label for="matpsize">Size</label><select id="matpsize"><option value="0">What suits the photo</option><option value="512">512x512</option><option value="1024">1024x1024</option><option value="2048">2048x2048</option></select></div>
+      </div>
+    </div>
+    <div id="mat-prompt">
     <label for="matprompt">Material</label>
     <textarea id="matprompt" placeholder="Mossy cobblestone path, rounded grey stones with moss in the gaps, hand-painted game style."></textarea>
     <div class="hint">Makes a seamless tiling colour texture, then height, normal, roughness and ambient-occlusion maps from it, plus a 2&times;2 tile check and a preview panel in the 3D viewer. "Seamless tileable texture, top-down, even lighting..." is added for you (change it under Advanced).</div>
@@ -372,6 +398,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
       <div><label for="matsize">Size</label><select id="matsize"><option>1024x1024</option><option>768x768</option><option>512x512</option></select></div>
     </div>
     <label for="matseed">Seed</label><input type="number" id="matseed" value="-1">
+    </div>
     <div class="pipebox" data-pipe="mat"></div>
     <label class="inline"><input type="checkbox" id="matfront"> Put at the top of the queue</label>
     <button class="go" id="matgo">Add to queue</button>
@@ -461,6 +488,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 <script src="boards.js"></script>
 <script src="folders.js"></script>
 <script src="export.js"></script>
+<script src="crop.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -470,6 +498,10 @@ const api = async (url, body, isForm) => {
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m } catch {} ; throw new Error(m) }
   return r.json();
 };
+// the studio's clock is often UTC (Docker) while yours isn't: show times in your own time zone
+const when = x => { if (!x) return ""; const off = S?.utc_offset ?? 0, here = off === -new Date().getTimezoneOffset();
+  const d = here ? new Date(x) : new Date(Date.parse(x + "Z") - off * 60000); return isNaN(d) ? "" : d.toLocaleString(undefined, {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"}) };
+const madeAt = o => { const t = when(o.made || o.job?.finished || o.job?.created); return t ? `<br><time title="When it was made">${t}</time>` : "" };
 const fileUrl = p => "file?path=" + encodeURIComponent(p);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 // act = {label, fn}: a button in the toast (e.g. Undo), shown a little longer
@@ -536,7 +568,7 @@ $("#ago").onclick = async () => {
 };
 let lastAudioKey = "", audioBuilt = false;
 const audioCard = o => `<div class="card audiocard">
-      <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${o.seconds}s</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${o.seconds}s${madeAt(o)}</div>
       <div class="hint" style="margin:4px 0">${esc((o.job.params.prompt || "").slice(0, 160))}</div>
       <audio controls preload="none" src="${fileUrl(o.path)}"></audio>
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .wav</a>${fileBtns(o)}</div></div>`;
@@ -622,6 +654,7 @@ function buildTex() {
 const picks = group => $$(`.texchecks[data-group="${group}"] input:checked`).map(c => c.value);
 function describe(j) {
   if (j.kind === "t2i") return (j.params.edit ? "edit: " : "") + (j.params.style ? `[${esc(j.params.style)}] ` : "") + (j.params.character ? esc(j.params.character.name) + ": " : "") + esc(j.params.prompt);
+  if (j.kind === "material") return j.params.photo ? "from the picture " + esc(j.params.photo) : esc(j.params.prompt);
   if (j.kind === "update") return esc(j.result || (j.params.what === "check" ? "looks for a new version" : "looks for a new version and installs it") + (j.params.auto ? " (automatic)" : ""));
   if (j.kind === "export") return `${count(j.params.items.length, "asset")} into ${esc(j.params.pack)}.zip`;
   if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split(/[\\/]/).pop());
@@ -665,6 +698,7 @@ function jobCard(j) {
         ${!run && mine ? `<button class="btn s" data-act="remove" title="Remove from the list (its results are kept)">✕</button>` : ""}
       </span>
       <span class="d">${statusText(j)}</span>
+      ${!q && !run && j.finished ? `<time class="d t" title="${j.started ? "Started " + when(j.started) : ""}">${when(j.finished)}</time>` : ""}
       ${run ? `<div class="bar"><i style="width:${Math.max(3, j.overall ?? 0)}%"></i></div>` : ""}
       ${run || j.status === "failed" ? `<details class="log"><summary>log</summary><pre>${esc((j.log || []).slice(-15).join("\n"))}</pre></details>` : ""}
     </div>`;
@@ -722,11 +756,12 @@ const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}
   (myFile(o) ? `<button class="btn s del" data-del="${esc(o.path)}" title="Delete this file" aria-label="Delete">✕</button>` : "");
 const imageCard = o => `<div class="card">
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
-      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : esc(o.model) + (o.map ? " · " + esc(o.map) : ` · seed ${o.seed} · ${o.seconds}s`)}</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `seed ${o.seed} · ${o.seconds}s`)}${madeAt(o)}</div>
       <div class="acts">
         <button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
         ${(S.edit_models || []).length ? `<button class="btn s" data-edit-img="${esc(o.path)}" title="Change this picture with a prompt (the original is kept)">Edit</button>` : ""}
+        ${S.me?.can?.["gen.3d.material"] && !o.map ? `<button class="btn s" data-mat-img="${esc(o.path)}" title="Make a tiling material from part of this picture">Material</button>` : ""}
         ${S.characters?.models.length ? `<button class="btn s" data-char-img="${esc(o.path)}" title="Keep this character to draw it again in other pictures (klein 4B and 9B)">Save character</button>` : ""}
         ${o.job.kind === "t2i" ? `<button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>` : ""}
         ${WS === "home" && canFolder(folderOf(F)) && folderOf(F).cover !== o.path ? `<button class="btn s" data-cover="${esc(o.path)}" title="Show this image on the folder">Set as cover</button>` : ""}
@@ -734,7 +769,7 @@ const imageCard = o => `<div class="card">
       </div></div>`;
 const modelCard = o => `<div class="card">
       <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
-      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${o.seconds}s` : ""}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.material ? "material preview" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${o.seconds}s` : ""}${madeAt(o)}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         ${o.rigged ? !o.joints ? "" : `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>
@@ -745,7 +780,7 @@ const modelCard = o => `<div class="card">
     </div>`;
 const packCard = o => `<div class="card">
       <div class="noimg fico" aria-hidden="true">🗜</div>
-      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}${madeAt(o)}</div>
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .zip</a>${fileBtns(o)}</div></div>`;
 const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "licence not known", no: "not for commercial use"};
 // a model in the big viewer, with a button per animation
@@ -797,6 +832,7 @@ function bindCards() {
     try { ripGo((await api("api/boards", fd, true)).id) } catch (e) { toast(e.message); b.disabled = false } });
   $$("[data-edit-img]").forEach(b => b.onclick = () => {
     showEdit(); editSet(0, b.dataset.editImg); $("#editprompt").focus({preventScroll: true}) });
+  $$("[data-mat-img]").forEach(b => b.onclick = () => { setWs("visual"); showTab("mat"); $('[data-matmode="photo"]').click(); matSet(b.dataset.matImg); window.scrollTo({top: 0, behavior: "smooth"}) });
   $$("[data-char-img]").forEach(b => b.onclick = () => { setWs("visual"); showTab("t2i"); charOpen(b.dataset.charImg); $("#charname").focus() });
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
@@ -997,8 +1033,7 @@ $("#t2iclear").onclick = () => {
 $("#adjcancel").onclick = () => { endAdjust(true); toast("Adjust cancelled: form restored") };
 async function showHistory(id) {
   let t; try { t = await (await fetch(`api/jobs/${id}/history`)).json() } catch (e) { return toast("history: " + e.message) }
-  const when = x => x ? x.replace("T", " ").slice(5, 16) : "";
-  const what = n => ["rig", "export", "import", "remesh"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
+  const what = n => ["rig", "export", "import", "remesh", "material"].includes(n.kind) ? describe(n) : n.kind === "update" ? "studio update" : n.kind === "t2i" ? esc((n.params.prompt || "").slice(0, 140)) :
     n.kind === "texture" ? "texture: " + esc((n.params.texture || []).join(", ")) + " on " + esc((n.params.mesh || "").split(/[\\/]/).pop()) :
     n.kind === "rip" ? (n.params.mode === "upscale" ? "upscaled with " : "ripped out and cleaned up with ") + esc(n.params.model) :
     n.kind === "3dmv" ? "view set: " + Object.keys(n.inputs).join(", ") :
@@ -1035,7 +1070,7 @@ function bindDelete() {
     };
   });
 }
-function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.add("on"); m.scrollTop = 0; document.body.classList.add("modal-open") }
+function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.remove("snapping"); m.classList.add("on"); m.scrollTop = 0; document.body.classList.add("modal-open") }
 function closeModal() { const m = $("#modal"); m.classList.remove("on"); m.innerHTML = ""; document.body.classList.remove("modal-open") }
 $("#modal").onclick = e => { if (e.target.id === "modal" && !e.target.querySelector(".keep")) closeModal() };
 
@@ -1074,6 +1109,7 @@ const imageModels = () => $$("#models input:checked").map(c => c.value);
 let TUNE = null;             // GET /api/tuning: every setting that can be tuned, with its value now
 // the models this pipeline would run, as [section, profile, heading]; finish and gpu have no profile
 function stagesOf(P, which, kind = kindNow()) {
+  if (which === "mat" && matMode === "photo") return [["material", null, "Material maps"]];
   if (which === "mat") return [...$$("#matmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]), ["material", null, "Material maps"]];
   if (which === "edit") return $$("#editmodels input:checked").map(c => ["t2i", c.value, "Image · " + c.value]);
   if (which === "audio") return $$("#aprofiles input:checked").map(c => ["audio", c.value, "Audio · " + c.value]);
@@ -1326,7 +1362,27 @@ $("#editgo").onclick = async () => {
     seed: $("#editseed").value.trim() || -1, size: $("#editsize").value, front: $("#editfront").checked ? "1" : "", consistency: $("#editlora").checked && !$("#editlorabox").hidden ? "1" : "", tune: JSON.stringify(tuneOf(PIPE.edit, "edit"))})) fd.append(k, v);
   try { const j = await api("api/edit", fd, true); toast(`Queued edit: ${j.name}`); refresh() } catch (e) { toast(e.message) }
 };
+// a material from a photo: an uploaded file, or the studio path of a picture made here
+let matMode = "prompt", matPic = null, matCrop = null;
+tabs("matmode", t => { matMode = t; $("#mat-photo").hidden = t !== "photo"; $("#mat-prompt").hidden = t !== "prompt"; pipeSum() });
+function matSet(pic) {
+  matPic = pic; matCrop = cropper($("#matcrop"), typeof pic === "string" ? fileUrl(pic) : URL.createObjectURL(pic), 1, "The part used for the material");
+  $("#matdrop").hidden = true; $("#matother").hidden = false; $("#matpname").value = "";
+}
+const matAccept = files => { const f = [...files].find(f => f.type.startsWith("image/")); f ? matSet(f) : toast("That isn't a picture") };
+$("#matdrop").onclick = $("#matother button").onclick = () => chooseFiles(false, matAccept);
+$("#mat-photo").ondragover = e => { if (dragId) return; e.preventDefault(); $("#matdrop").classList.add("over") };
+$("#mat-photo").ondragleave = () => $("#matdrop").classList.remove("over");
+$("#mat-photo").ondrop = e => { e.preventDefault(); $("#matdrop").classList.remove("over"); if (e.dataTransfer.files.length) matAccept(e.dataTransfer.files) };
 $("#matgo").onclick = async () => {
+  if (matMode === "photo") {
+    const a = matCrop?.area(); if (!matPic || !a) return toast("Choose a photo first");
+    const fd = new FormData(); fd.append(typeof matPic === "string" ? "path" : "file", matPic);
+    for (const [k, v] of Object.entries({folder: target(), area: [a.x, a.y, a.w, a.h].map(v => v.toFixed(5)).join(","), size: $("#matpsize").value, tile: $("#mattile").checked ? "1" : "0", even: $("#mateven").checked ? "1" : "0",
+      name: $("#matpname").value, front: $("#matfront").checked ? "1" : "", tune: JSON.stringify(tuneOf(PIPE.mat, "mat"))})) fd.append(k, v);
+    try { const j = await api("api/material/photo", fd, true); toast(`Queued material: ${j.name}`); refresh() } catch (e) { toast(e.message) }
+    return;
+  }
   const [w, h] = $("#matsize").value.split("x").map(Number);
   const models = $$("#matmodels input:checked").map(c => c.value);
   if (!models.length) return toast("Pick at least one model");
@@ -1438,6 +1494,7 @@ document.addEventListener("drop", e => {
   if (ripOn()) return ripDropped([...e.dataTransfer.files].filter(f => f.type.startsWith("image/")));
   if (!F) return toast("Open a project first");
   const own = [...e.dataTransfer.files].find(isModelFile); if (own) return canMesh() ? uploadDialog(own) : toast("You may not upload models");
+  if (WS === "visual" && !$("#tab-mat").hidden && matMode === "photo") return matAccept(e.dataTransfer.files);
   if (WS === "visual" && !$("#tab-edit").hidden) return editAccept(e.dataTransfer.files, Math.max(0, editPics.indexOf(null)));
   setWs("visual"); showTab("i3d");
   const files = [...e.dataTransfer.files];

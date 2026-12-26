@@ -12,7 +12,8 @@ Folders are kept with the job list (system/queue.json). Boards keep their own li
 """
 import copy, os, re, shutil, uuid
 import plat
-from fastapi import HTTPException
+from fastapi import File, HTTPException, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 import auth, boards
 
@@ -88,6 +89,15 @@ def home(j, o):
     """The folder on disk a job's finished file belongs in."""
     return disk(next((f for f in places(j, o) if get(f)), None))
 
+def covers(): return os.path.join(S.ROOT, "covers")
+
+def set_cover(f, path):
+    """A new cover; one made for this folder (cropped, or a snapshot) is deleted when it's no longer used."""
+    old = f.get("cover"); f["cover"] = path; f["own_cover"] = bool(path) and plat.under(path, covers())
+    if old and old != path and plat.under(old, covers()):
+        try: os.remove(old)
+        except OSError: pass
+
 def find(path):
     """(job, output) of a finished file."""
     for j in S.state["jobs"]:
@@ -139,7 +149,7 @@ def duplicate(j, o, fid):
     if o.get("type") == "model" and o.get("method"):           # repainting starts from the bare mesh
         mesh = S.bare_mesh(j, o)
         if mesh: params["mesh"] = mesh
-    return new_copy(j["kind"], j["name"], copy.deepcopy(o), o["path"], fid, params=params, inputs=dict(j["inputs"]), dir=j.get("dir"), parent=j["id"])
+    return new_copy(j["kind"], j["name"], {"made": j.get("finished")} | copy.deepcopy(o), o["path"], fid, params=params, inputs=dict(j["inputs"]), dir=j.get("dir"), parent=j["id"])
 
 class FolderReq(BaseModel):
     name: str | None = None
@@ -204,13 +214,30 @@ def mount(app, server):
             if parent in under(fid): raise HTTPException(400, "a folder can't go inside itself")
             if r.cover is not None:
                 if r.cover and find(r.cover)[1].get("type") != "image": raise HTTPException(400, "the cover has to be an image")
-                f["cover"] = r.cover or None
+                set_cover(f, r.cover or None)
             if (name, parent) != (f["name"], f.get("parent")):
                 d = dir_name(name, parent); new = os.path.join(disk(parent) if parent else root(), d)
                 if os.path.isdir(old): shutil.move(old, new)
                 else: os.makedirs(new)
                 f.update(name=name, parent=parent, dir=d); moved(old, new)
             S.save()
+        return f
+
+    @app.post("/api/folders/{fid}/cover")
+    def folder_cover(fid: str, file: UploadFile = File(...)):
+        """A picture made for the cover: a crop, or a snapshot of a model."""
+        with S.lock: mine(fid)
+        try:
+            im = Image.open(file.file)
+            if im.width * im.height > boards.MAX_PIXELS: raise ValueError
+            im = ImageOps.exif_transpose(im).convert("RGB")
+        except Exception: raise HTTPException(400, "not a picture the studio can read (use JPEG, PNG or WebP)")
+        im.thumbnail((1600, 1600), Image.LANCZOS); os.makedirs(covers(), exist_ok=True)
+        path = os.path.join(covers(), f"{fid}_{uuid.uuid4().hex[:8]}.png"); im.save(path)
+        with S.lock:
+            try: f = mine(fid)
+            except HTTPException: os.remove(path); raise
+            set_cover(f, path); S.save()
         return f
 
     @app.delete("/api/folders/{fid}")
@@ -230,6 +257,7 @@ def mount(app, server):
                 for o in j["outputs"]:
                     if any(plat.under(o["path"], d) for d in dirs): settle(j, o)
             boards.folders_gone(gone, left)
+            for x in gone: set_cover(get(x), None)
             S.state["folders"] = [x for x in folders() if x["id"] not in gone]; S.save()
             for d in dirs:                       # files someone else put there keep their folder
                 try: os.rmdir(d)

@@ -61,7 +61,7 @@ function drawHome() {
   lastHome = html; homeBox().innerHTML = html; bindHome();
 }
 function coverOf(id) {
-  const f = folderOf(id), all = assets().filter(o => o.type === "image"); if (f?.cover && all.some(o => o.path === f.cover)) return f.cover;
+  const f = folderOf(id), all = assets().filter(o => o.type === "image"); if (f?.cover && f.own_cover) return f.cover; if (f?.cover && all.some(o => o.path === f.cover)) return f.cover;
   const ids = id === "unsorted" ? null : folderTree(id), hit = p => ids ? p.some(x => ids.includes(x)) : !p.length;
   return all.find(o => hit(placesOf(o)))?.path || boardList.find(b => hit(b.folders.filter(folderOf)))?.cover;
 }
@@ -104,7 +104,7 @@ function folderHtml() {
   return `<div class="fhead"><h1>${esc(f?.name || "Unsorted")}</h1>
       ${packable().length ? `<button class="btn s" id="fpack" title="Everything here as one .zip for a game project">Export pack…</button>` : ""}
       ${canMesh() ? `<button class="btn s" id="fup" title="Your own .glb, .obj, .stl… to texture, clean up, rig or export">⇧ Upload a model</button>` : ""}
-      ${f ? `<button class="btn s" id="fnew">+ New folder</button>${edit ? `<button class="btn s" id="fren">Rename</button><button class="btn s" id="fmove">Move…</button><button class="btn s del" id="fdel">Delete ${kind}</button>` : ""}` : ""}</div>
+      ${f ? `<button class="btn s" id="fnew">+ New folder</button>${edit ? `<button class="btn s" id="fcover" title="A picture, or a snapshot of a 3D model, to show on this ${kind}'s card">Pick cover photo…</button><button class="btn s" id="fren">Rename</button><button class="btn s" id="fmove">Move…</button><button class="btn s del" id="fdel">Delete ${kind}</button>` : ""}` : ""}</div>
     ${f ? "" : `<div class="hint">Everything that isn't in a project yet, such as jobs from the inbox folders or an agent. Use Move on anything here to file it.</div>`}
     ${empty ? `<div class="starters">${CAN.filter(([w]) => w !== "rip" || canRip()).map(([w, t, d]) => `<button data-start="${w}"><b>${t}</b>${d}</button>`).join("")}</div>` : ""}
     ${part("Folders", subs.map(s => folderCard(s.id, s.name, s.user)), "folders")}
@@ -142,7 +142,7 @@ function bindHome() {
   const pf = $("#projform");
   if (pf) { $("#projname").focus({preventScroll: true});
     pf.onsubmit = async e => { e.preventDefault(); const b = pf.querySelector("button"); b.disabled = true; if (!await makeFolder($("#projname").value, "", true)) b.disabled = false } }
-  on("fpack", packDialog); on("fup", () => uploadDialog());
+  on("fpack", packDialog); on("fcover", coverDialog); on("fup", () => uploadDialog());
   on("fnew", () => ask("New folder", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required>`, "Create", () => makeFolder($("#fname").value, F, true)));
   on("fren", () => ask("Rename", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required value="${esc(f.name)}">`, "Save", () => folderDo(() => api(`api/folders/${f.id}`, {name: $("#fname").value}))));
   on("fmove", () => pickFolder(`Move ${f.name}`, {yes: "Move", none: "Top level (its own project)", hide: folderTree(f.id), at: f.parent || ""}, to => folderDo(() => api(`api/folders/${f.id}`, {parent: to}))));

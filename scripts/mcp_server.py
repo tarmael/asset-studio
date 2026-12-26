@@ -366,6 +366,25 @@ async def generate_material(ctx: Context, prompt: str, models: list[str] | None 
 
 
 @mcp.tool()
+async def material_from_photo(ctx: Context, image: str = "", image_base64: str = "", area: list[float] | None = None, size: int = 0,
+                              tile: bool = True, even_light: bool = True, name: str = "", folder: str = "", tune: dict | None = None) -> dict:
+    """Queue a seamless material from a photo's own pixels, with height, normal, roughness and AO maps. No image model is used.
+    image: a picture's studio path, or (local server only) a file on this computer; image_base64: a picture of your own.
+    area: the square to use, [x, y, width, height] as shares of the picture from 0 to 1 (empty = the largest square in the middle);
+    choose a flat part seen straight on. size: 512, 1024 or 2048 (0 = what suits it). tile: false when it already tiles.
+    even_light: take out shading across the photo. Check the _tiled.png result for a visible join."""
+    form = {"area": ",".join(str(v) for v in area or []), "size": str(size), "tile": "1" if tile else "0", "even": "1" if even_light else "0",
+            "name": name, "folder": folder, "tune": json.dumps(tune or {})}
+    files = None
+    if image_base64: files = [("file", (f"{name or 'photo'}.png", _decode("image_base64", image_base64)))]
+    elif not EMBEDDED and os.path.isfile(image):
+        with open(image, "rb") as f: files = [("file", (os.path.basename(image), f.read()))]
+    elif image: form["path"] = image
+    else: raise StudioError("give image or image_base64")
+    return summary((await call(ctx, "POST", "/api/material/photo", data=form, files=files)).json())
+
+
+@mcp.tool()
 async def generate_audio(ctx: Context, profile: str, prompt: str, lyrics: str = "", seconds: float | None = None,
                          voice: str = "", count: int = 1, seed: int = -1, name: str = "",
                          tune: dict | None = None) -> dict:

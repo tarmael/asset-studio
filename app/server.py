@@ -94,6 +94,9 @@ def save():
     """Write the queue. A full or broken disk must not stop the studio: it goes on from memory, and the watcher
     tries again until it works."""
     with lock:
+        for j in state["jobs"]:                 # when each file was made: results are saved the moment they are there
+            if j["status"] == "running":
+                for o in j["outputs"]: o.setdefault("made", now())
         tmp = os.path.join(DATA, "queue.json.tmp")
         try:
             with open(tmp, "w") as f: json.dump(state, f, indent=1)
@@ -532,8 +535,31 @@ def views_to_3d(job, model, views, params):
     return add_job("3dmv", name, params, inputs, source=f"pipeline:{job['id']}", after=job["id"],
                    parent=job["id"], folder=d)
 
+def material_maps(job, base, prefix, mc, model=None):
+    """The other maps, worked out from a tiling colour image. Returns the exit code."""
+    t0 = time.time()
+    rc = run_logged(job, ["python", here("material.py"), base, prefix, "--normal-strength", str(mc["normal_strength"]), "--roughness", str(mc["roughness"])],
+                    prefix + "_maps.log")
+    if rc != 0: return rc
+    by = {"model": model} if model else {}
+    with lock:
+        for m in ("height", "normal", "roughness", "ao", "tiled"):
+            if os.path.exists(f"{prefix}_{m}.png"): job["outputs"].append({"type": "image", "path": f"{prefix}_{m}.png", "map": m} | by)
+        if os.path.exists(prefix + "_preview.glb"):
+            job["outputs"].append({"type": "model", "path": prefix + "_preview.glb", "material": True, "seconds": round(time.time() - t0)} | by)
+        save()
+    return 0
+
 def run_material(job):
-    p = job["params"]; mc = {**material_cfg(), **job_tune(job, "material")}
+    p = job["params"]; mc = {**material_cfg(), **{k: p[k] for k in ("normal_strength",) if p.get(k)}, **job_tune(job, "material")}
+    if p.get("photo"):                          # the colour image is a picture someone chose, made to tile (tile.py): no image model
+        prefix = os.path.join(job["dir"], job["name"]); out = prefix + "_basecolor.png"; set_stage(job, "making it tile" if p.get("tile") else "colour")
+        rc = run_logged(job, ["python", here("tile.py"), job["inputs"]["image"], out, "--size", str(p.get("size") or 0)] + ([] if p.get("even") else ["--no-even"]) + ([] if p.get("tile") else ["--no-tile"]), prefix + "_tile.log")
+        if rc == 0 and os.path.exists(out):
+            with lock: job["outputs"].append({"type": "image", "path": out, "map": "basecolor"}); save()
+            set_stage(job, "maps"); rc = material_maps(job, out, prefix, mc)
+        if rc != 0 and not job.get("cancel"): raise RuntimeError(f"failed (exit {rc}), see the log")
+        return
     cfg, models = t2i_models({"models": p.get("models") or [mc["model"]]})
     failures = []
     for model in models:
@@ -551,17 +577,8 @@ def run_material(job):
             failures.append(f"{model} (exit {rc})"); continue
         set_stage(job, f"{model} maps")
         prefix = os.path.join(job["dir"], stem)
-        rc = run_logged(job, ["python", here("material.py"), out, prefix, "--normal-strength",
-                              str(job_tune(job, "material").get("normal_strength") or p.get("normal_strength") or mc["normal_strength"]), "--roughness", str(mc["roughness"])],
-                        prefix + "_maps.log")
-        if rc != 0: failures.append(f"{model} maps (exit {rc})"); continue
-        with lock:
-            for m in ("height", "normal", "roughness", "ao", "tiled"):
-                if os.path.exists(f"{prefix}_{m}.png"):
-                    job["outputs"].append({"type": "image", "path": f"{prefix}_{m}.png", "model": model, "map": m})
-            if os.path.exists(prefix + "_preview.glb"):
-                job["outputs"].append({"type": "model", "path": prefix + "_preview.glb", "model": model, "material": True})
-            save()
+        rc = material_maps(job, out, prefix, mc, model)
+        if rc != 0: failures.append(f"{model} maps (exit {rc})")
     if failures: raise RuntimeError("failed: " + ", ".join(failures))
 
 def run_t2i(job):
@@ -1445,6 +1462,8 @@ def script(name): return FileResponse(here("static", name), media_type="text/jav
 def boards_js(): return script("boards.js")
 @app.get("/folders.js")
 def folders_js(): return script("folders.js")
+@app.get("/crop.js")
+def crop_js(): return script("crop.js")
 @app.get("/export.js")
 def export_js(): return script("export.js")
 
@@ -1703,7 +1722,7 @@ def api_state():
                       "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
-        return {"jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
+        return {"utc_offset": int(datetime.now().astimezone().utcoffset().total_seconds() // 60), "jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
                 "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
@@ -1839,6 +1858,53 @@ def api_material(r: MaterialReq):
     name, d = new_project("material", safe_name(r.name or " ".join(r.prompt.split()[:4]), "material"))
     open(os.path.join(d, name + ".txt"), "w").write(r.prompt.strip() + "\n")
     return add_job("material", name, params, front=r.front, folder=d, place=place)
+
+@app.post("/api/material/photo")
+def api_material_photo(file: UploadFile | None = File(None), path: str = Form(""), area: str = Form(""), size: int = Form(0), tile: str = Form("1"),
+                       even: str = Form("1"), name: str = Form(""), front: str = Form(""), tune: str = Form(""), folder: str = Form("")):
+    """A material from a photo or a picture made here: `file`, or `path` of a picture in the studio. The colour image is the picture's own pixels.
+    area: the square to use, "x,y,w,h" in shares of the upright picture from 0 to 1 (empty = the largest square in the middle).
+    size: 512, 1024 or 2048 pixels (0 = what suits the picture). tile: "0" when it already tiles. even: "0" keeps the light as it is."""
+    need_gen(material=True)
+    if bool(file) == bool(path): raise HTTPException(400, "give a picture: a file or the path of one in the studio")
+    if path and not (readable(path) and os.path.isfile(path)): raise HTTPException(400, "that image is gone")
+    if size not in (0, 512, 1024, 2048): raise HTTPException(400, "size is 512, 1024 or 2048 (0 = what suits the picture)")
+    try: tuned = json.loads(tune) if tune.strip() else {}
+    except json.JSONDecodeError: raise HTTPException(400, "tune must be JSON")
+    place = library.where(folder, path) if path else library.check(folder)
+    label = os.path.basename(path) if path else os.path.basename((file.filename or "photo").replace("\\", "/"))
+    im = square_of(path or file.file, label, area)
+    params = {"photo": label, "size": size, "tile": tile == "1", "even": even == "1", "models": []} | tune_params(tuned, "material")
+    pname, d = new_project("material", safe_name(name or os.path.splitext(label)[0], "material"))
+    try:
+        im.save(inp := os.path.join(d, "photo.png"))
+        j = add_job("material", pname, params, {"image": inp}, front=front == "1" and auth.can("queue"), parent=path and job_that_made(path) or None, folder=d, place=place)
+    except Exception: shutil.rmtree(d, ignore_errors=True); raise
+    if path and (ref := boards.ref_of(path)):
+        with lock: j["board"] = ref; save()
+    return j
+
+def square_of(src, name, area):
+    """The chosen square of a picture, upright, at most 4096 pixels wide."""
+    try:
+        im = Image.open(src)
+        if im.width * im.height > boards.MAX_PIXELS: raise HTTPException(400, f"{name}: over {boards.MAX_PIXELS // 10**6} megapixels")
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+    except HTTPException: raise
+    except Exception: raise HTTPException(400, f"{name}: not a picture the studio can read (use JPEG, PNG or WebP)")
+    W, H = im.size
+    if area.strip():
+        try: x, y, w, h = (float(v) for v in area.split(","))
+        except ValueError: raise HTTPException(400, 'area must look like "0.1,0.2,0.5,0.5": x, y, width, height')
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1 and x + w <= 1.001 and y + h <= 1.001): raise HTTPException(400, "that area is outside the picture")
+        if abs(w * W - h * H) > 0.02 * max(w * W, h * H) + 2: raise HTTPException(400, "the area has to be square")
+        side = min(round(w * W), W, H); left, top = min(round(x * W), W - side), min(round(y * H), H - side)
+    else: side = min(W, H); left, top = (W - side) // 2, (H - side) // 2
+    if side < 128: raise HTTPException(400, f"that area is only {side} pixels wide: choose at least 128")
+    im = im.crop((left, top, left + side, top + side))
+    if im.getextrema()[3][0] < 250: raise HTTPException(400, "part of that area is see-through: choose an area inside the object")
+    im = im.convert("RGB")
+    return im.resize((4096, 4096), Image.LANCZOS) if side > 4096 else im
 
 @app.post("/api/3d")
 async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), name: str = Form(""),

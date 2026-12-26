@@ -27,7 +27,7 @@ A local web app with one GPU queue for game assets:
   of detail, collision shapes and textures, plus thumbnails, a manifest and the licence of every model that was used
 - **Bones and animation**: gives a standing two-legged character a skeleton and the clips idle, walk, run and wave
 - **Styles and batches**: one look for a whole set, and a list of prompts queued in one go
-- **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps
+- **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps, from a prompt or from part of a photo (its own pixels, made to tile; no AI model needed)
 - Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
   discrete Radeons
 
@@ -247,6 +247,7 @@ asset-studio/
   library/    finished files, in the same projects and folders as in the app: library/<project>/<folder>/
               (Unsorted/ holds what isn't in a project)
   inbox/      drop files here and they join the queue: images/, models/, textures/
+  covers/     pictures made for project covers
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
               (kinds: images, models, textures, materials, audio, rips, rigs, packs, updates)
