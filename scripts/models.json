@@ -103,6 +103,18 @@
       "files": ["Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/model_index.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/feature_extractor/preprocessor_config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/scheduler/scheduler_config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/text_encoder/config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/text_encoder/pytorch_model.bin", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/tokenizer/merges.txt", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/tokenizer/special_tokens_map.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/tokenizer/tokenizer_config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/tokenizer/vocab.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/image_encoder/config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/image_encoder/model.safetensors", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/unet/config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/unet/diffusion_pytorch_model.bin", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/unet/model.py", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/unet/modules.py", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/unet/attn_processor.py", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/vae/config.json", "Hunyuan/Hunyuan3D-2.1/hunyuan3d-paintpbr-v2-1/vae/diffusion_pytorch_model.bin", "Hunyuan/dinov2-giant/config.json", "Hunyuan/dinov2-giant/preprocessor_config.json", "Hunyuan/dinov2-giant/model.safetensors"],
       "profiles": {"m2t": {"hunyuan21": {"description": "Hunyuan3D-2.1 Paint, PBR (colour plus metal/roughness), 30 steps, ~40 min on an 8 GB card. Your front picture is baked over the front (keeps faces exact); back and sides are Paint's own clean colour.", "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12, "steps": 30, "use_refs": "front"}, "hunyuan21-own": {"description": "Hunyuan3D-2.1 Paint, PBR, 30 steps, ~40 min on an 8 GB card. Paint's own clean colour everywhere: brightest, no baked-in shading, but a looser redraw of your picture (faces hidden in hair or fur can get lost).", "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12, "steps": 30, "use_refs": "none"}}}
     },
+    "find-outlines": {
+      "title": "Segment Anything, large (finds and outlines the assets in a photo)",
+      "kind": "tool",
+      "licence": {"name": "Apache-2.0", "sell": "yes", "note": ""},
+      "files": ["find/sam-vit-large/config.json", "find/sam-vit-large/preprocessor_config.json", "find/sam-vit-large/model.safetensors"]
+    },
+    "find-names": {
+      "title": "Grounding DINO, base (finds assets by name)",
+      "kind": "tool",
+      "licence": {"name": "Apache-2.0", "sell": "yes", "note": ""},
+      "files": ["find/grounding-dino-base/config.json", "find/grounding-dino-base/preprocessor_config.json", "find/grounding-dino-base/special_tokens_map.json", "find/grounding-dino-base/tokenizer.json", "find/grounding-dino-base/tokenizer_config.json", "find/grounding-dino-base/vocab.txt", "find/grounding-dino-base/model.safetensors"]
+    },
     "upscaler": {
       "title": "RealESRGAN x4",
       "kind": "tool",
@@ -378,6 +390,16 @@
     "Qwen-Image-2.1/qwen-image-2.1-turbo-Q4_K_M.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-Q4_K_M.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 4199565120, "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"},
     "Qwen-Image-2.1/qwen-image-2.1-turbo-Q5_K_M.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-Q5_K_M.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 5390223168, "sha256": "37c51ff446f4db2e131a9d12c003f0c0e824c8b8ba4dcd8c6cd5753f13457f5f"},
     "Qwen-Image-2.1/qwen-image-2.1-turbo-F16.gguf": {"repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "file": "qwen-image-2.1-turbo-F16.gguf", "rev": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "size": 14230275904, "sha256": "4f2241cb2cccb6ce874ebcdd99138a10f96da9c40e4ff1ea0560111511e3e80f"},
-    "FLUX2-klein-9B/Flux2-Klein-9B-consistency-V2.safetensors": {"repo": "dx8152/Flux2-Klein-9B-Consistency", "file": "Flux2-Klein-9B-consistency-V2.safetensors", "rev": "8df0c7338cf68cfcd89ca7e461fe679905634607", "size": 331379608, "sha256": "61db2017ce420b97bd5ef11984e5a894c90003a6bbf0dc9473f8d7b9ebb3ff93"}
+    "FLUX2-klein-9B/Flux2-Klein-9B-consistency-V2.safetensors": {"repo": "dx8152/Flux2-Klein-9B-Consistency", "file": "Flux2-Klein-9B-consistency-V2.safetensors", "rev": "8df0c7338cf68cfcd89ca7e461fe679905634607", "size": 331379608, "sha256": "61db2017ce420b97bd5ef11984e5a894c90003a6bbf0dc9473f8d7b9ebb3ff93"},
+    "find/sam-vit-large/config.json": {"repo": "facebook/sam-vit-large", "file": "config.json", "rev": "6851e0441005b0fb96f2cc4dfac472f3d1b14af1", "size": 6570, "git": "dfcc46262a8a8301a0ed49a4daf598e2c06dda42"},
+    "find/sam-vit-large/preprocessor_config.json": {"repo": "facebook/sam-vit-large", "file": "preprocessor_config.json", "rev": "6851e0441005b0fb96f2cc4dfac472f3d1b14af1", "size": 466, "git": "732fbaf0c512b97d8d9161f51bc157bfb2873d12"},
+    "find/sam-vit-large/model.safetensors": {"repo": "facebook/sam-vit-large", "file": "model.safetensors", "rev": "6851e0441005b0fb96f2cc4dfac472f3d1b14af1", "size": 1249428136, "sha256": "a57e1b13cd1545938dfcbc9fb26df7f60de6650237a9383382a874a623564b81"},
+    "find/grounding-dino-base/config.json": {"repo": "IDEA-Research/grounding-dino-base", "file": "config.json", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 1737, "git": "5a7f6206a1e488c54316e1f594311dd47a03a41b"},
+    "find/grounding-dino-base/preprocessor_config.json": {"repo": "IDEA-Research/grounding-dino-base", "file": "preprocessor_config.json", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 457, "git": "5cb45d963917ed130ce46a93204b349cbec21131"},
+    "find/grounding-dino-base/special_tokens_map.json": {"repo": "IDEA-Research/grounding-dino-base", "file": "special_tokens_map.json", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 125, "git": "a8b3208c2884c4efb86e49300fdd3dc877220cdf"},
+    "find/grounding-dino-base/tokenizer.json": {"repo": "IDEA-Research/grounding-dino-base", "file": "tokenizer.json", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 711396, "git": "688882a79f44442ddc1f60d70334a7ff5df0fb47"},
+    "find/grounding-dino-base/tokenizer_config.json": {"repo": "IDEA-Research/grounding-dino-base", "file": "tokenizer_config.json", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 1237, "git": "ed97a84add5f9b2091e756765ad3ba087a345e17"},
+    "find/grounding-dino-base/vocab.txt": {"repo": "IDEA-Research/grounding-dino-base", "file": "vocab.txt", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 231508, "git": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"},
+    "find/grounding-dino-base/model.safetensors": {"repo": "IDEA-Research/grounding-dino-base", "file": "model.safetensors", "rev": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb", "size": 933400872, "sha256": "5548f844c928c4b6f411fa8cbcc2bfa8dbbba437cb1d513975519f93c2a9ed21"}
   }
 }

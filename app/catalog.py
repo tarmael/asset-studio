@@ -65,6 +65,10 @@ def _gone(rel):
     want = FILES.get(rel, {}).get("size", 0)
     return n == 0 or want > 2**20 and n != want
 
+def here(m):
+    """Are all files of this model (its name in models.json) here? Like `missing`, it doesn't check without a models folder."""
+    return not os.path.isdir(ROOT) or not any(_gone(f) for f in MODELS[m]["files"])
+
 def missing(sec, name, cfg):
     """The files a profile needs that aren't here. Without a models folder at all (tests, a dry run) nothing is checked."""
     if not os.path.isdir(ROOT): return []

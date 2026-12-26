@@ -128,7 +128,9 @@ def space():
     return shutil.disk_usage(d).free
 
 def still_to_get(dests):
-    part = lambda d: os.path.getsize(at(d) + ".part") if os.path.exists(at(d) + ".part") else 0
+    def part(d):
+        try: return os.path.getsize(at(d) + ".part")
+        except OSError: return os.path.getsize(at(d)) if os.path.isfile(at(d)) else 0      # not started, or finished this moment
     return sum(max(0, FILES[d]["size"] - part(d)) for d in dests)
 
 def get(names, gb, which=None, setup=True):

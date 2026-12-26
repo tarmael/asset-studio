@@ -8,7 +8,8 @@
              another take of the same piece ("from") and keep its outline, so it can still be ripped again
 
 Each board is a folder, <studio>/boards/<id>/, with board.json next to its images: nothing here depends on the
-job list. A board lists the library folders it is in ("folders"), and so does a photo or piece that is shared
+job list. Find assets (app/find.py, a job) outlines what is in a photo or piece; what it found waits in found_<item>.json until
+the user picks what to rip. A board lists the library folders it is in ("folders"), and so does a photo or piece that is shared
 with one. An Exact rip runs straight away on the CPU (app/rip.py); everything else is a job in the queue, because
 it needs the graphics card. server.py calls mount() once and hands over itself for the queue and the helpers.
 """
@@ -49,6 +50,13 @@ def cfg(): return {**DEFAULT_RIP, **S.config().get("rip", {})}
 def root(): return os.path.join(S.ROOT, "boards")
 def new_id(): return uuid.uuid4().hex[:10]
 def user(): return auth.current.get()
+def found_file(bid, iid): return os.path.join(bdir(bid), f"found_{iid}.json")
+
+def finders():
+    """What Find assets can do with the models that are here."""
+    here = S.catalog.here
+    look = not S.plat.NO_3D and here("find-outlines")
+    return {"all": look, "names": look and here("find-names"), "why": "" if look else "Finding assets needs PyTorch for a graphics card, which this install doesn't have: outline them by hand" if S.plat.NO_3D else f"Finding assets needs a model that isn't downloaded: get it under Settings → Models, or run  {S.catalog.GET} find-outlines find-names"}
 
 # ---------------------------------------------------------------- storage
 def bdir(bid):
@@ -145,8 +153,13 @@ def view(b):
     pics = lambda f: {"path": path(f), "thumb": path(thumb_name(f))}
     with S.lock: jobs = {j["id"]: (j["status"], j.get("error")) for j in S.state["jobs"]}
     cov = cover_file(b); out = {k: b.get(k) for k in ("id", "name", "user", "created", "updated")}
+    def found(x):
+        f = x.get("found")
+        if not f: return {}
+        st, err = ("done", None) if f.get("count") is not None else jobs.get(f["job"], ("failed", "its job was removed from the list"))
+        return {"found": f | {"status": "failed" if st == "done" and f.get("count") is None else st, "error": err}}
     out |= {"folders": b.get("folders") or [], "can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
-            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | {"folders": s.get("folders") or []} | pics(s["file"]) for s in b["sources"]], "pieces": []}
+            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | {"folders": s.get("folders") or []} | found(s) | pics(s["file"]) for s in b["sources"]], "pieces": []}
     use = {p["id"]: (picked(p) or {}).get("id") for p in b["pieces"]}
     for p in b["pieces"]:
         takes = []
@@ -158,7 +171,7 @@ def view(b):
                 v |= {"status": "running" if st == "done" else st, "error": err}
             takes.append(v)
         now = take_of(p, use[p["id"]])
-        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | {"folders": p.get("folders") or [], "takes": takes, "pick": use[p["id"]],
+        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | found(p) | {"folders": p.get("folders") or [], "takes": takes, "pick": use[p["id"]],
             "older": bool(now and p["parent"] in use and now.get("parent_take") != use[p["parent"]])})
     return out
 
@@ -193,7 +206,7 @@ def place(bid, iid, action, to, frm):
         shutil.copytree(src, bdir(b["id"]), ignore=shutil.ignore_patterns("work_*", "up_*", "board.json*"))
         for p in b["pieces"]: p["takes"] = [t for t in p["takes"] if t.get("file")]       # nothing that is still being made
         b["pieces"] = [p for p in b["pieces"] if p["takes"]]
-        for x in b["sources"] + b["pieces"]: x.pop("folders", None)
+        for x in b["sources"] + b["pieces"]: x.pop("folders", None); (x.get("found") or {"count": 1}).get("count") is None and x.pop("found")
         b.update(name=f"{b['name']} copy"[:80], user=user(), created=S.now(), folders=[to] if to else []); write(b)
         return {"board": b["id"]}
     b = mine(bid); b["folders"] = library.relist([f for f in b.get("folders") or [] if library.get(f)], action, to, frm); write(b)
@@ -260,8 +273,8 @@ def run_rip(job):
     Redraw and Regenerate do the same with a whole take. Focus repaints only the outlined part of a take. Upscale
     enlarges a take without an image model."""
     p, d = job["params"], job["dir"]; at = lambda n: os.path.join(d, n)
-    cf = S.profiles(); model = p["model"]; c = cfg()
-    if p.get("mode") != "upscale" and model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
+    cf = S.profiles(); model = p.get("model"); c = cfg()
+    if p.get("mode") not in ("upscale", "find") and model not in cf["profiles"]: raise RuntimeError(f"no image model named {model} in config.json")
     src, outline, t0 = job["inputs"]["image"], at("outline.json"), [time.time()]
     def step(log, *args):
         with cutting: rc = S.run_logged(job, list(args), at(log + ".log"))
@@ -280,8 +293,17 @@ def run_rip(job):
     mode = p.get("mode", "clean"); note = p.get("note", "").strip(); note = note and note.rstrip(".") + "."
     def words(key, note): return " ".join(c[key].replace("{name}", p.get("what") or "an object").replace("{note}", note).split())
     try:
-        S.set_stage(job, f"{model} {MADE[mode]}")
+        S.set_stage(job, "finding assets" if mode == "find" else f"{model} {MADE[mode]}")
         with Image.open(src) as im: im.verify()
+        if mode == "find":
+            step("find", sys.executable, S.here("find.py"), src, at("found.json"), "--names", p.get("names", ""))
+            got = json.load(open(at("found.json"), encoding="utf-8"))
+            with S.lock:
+                try: b = read(p["board"]); x = item(b, p["item"])
+                except HTTPException: return                 # deleted meanwhile
+                if (x.get("found") or {}).get("job") != job["id"]: return        # asked again since
+                shutil.copyfile(at("found.json"), found_file(p["board"], p["item"])); x["found"]["count"] = len(got["found"]); write(b)
+            return
         if mode == "upscale":
             got = step("upscale", *helper("upscale", src, at("piece.png"), "--factor", str(p["factor"])))
             return keep(p, at("piece.png"), got.get("note", ""))
@@ -418,6 +440,76 @@ def rip(bid, r):
         except Exception: shutil.rmtree(folder, ignore_errors=True); raise
     return {"piece": pid, "take": take["id"], "board": view(read(bid))}
 
+class FindReq(BaseModel):
+    names: str = ""                   # "barrel, sword": only these; empty = everything
+    take: str = ""                    # of a piece (empty = the one in use)
+
+class Pick(BaseModel):
+    name: str = ""
+    loops: list[dict]
+
+class RipManyReq(BaseModel):
+    parent: str
+    parent_take: str = ""
+    picks: list[Pick]
+    mode: str = "exact"               # exact | clean (a job for each)
+    note: str = ""
+    model: str = ""
+
+def find(bid, iid, r):
+    """Queue a look for the assets in a photo or piece. Goes to the front: it takes seconds and someone is waiting."""
+    can = finders(); names = ", ".join(n.strip() for n in r.names.split(",") if n.strip())[:300]
+    if not can["all"]: raise HTTPException(400, can["why"])
+    if names and not can["names"]: raise HTTPException(400, f"Finding by name needs one more model: get it under Settings → Models, or run  {S.catalog.GET} find-names")
+    with S.lock:
+        b = mine(bid); x = item(b, iid); file, tid = picture(b, iid, r.take); old = (x.get("found") or {}).get("job")
+        pname, folder = S.new_project("rip", S.safe_name(f"Find-in-{x['name']}", "find"))
+        try: j = S.add_job("rip", pname, {"board": bid, "item": iid, "mode": "find", "names": names}, {"image": os.path.join(bdir(bid), file)}, folder=folder, front=True, place=None)
+        except Exception: shutil.rmtree(folder, ignore_errors=True); raise
+        x["found"] = {"job": j["id"], "take": tid, "names": names}; write(b); stop_find(old)
+    return view(read(bid))
+
+def stop_find(jid):
+    """Call with the lock held."""
+    j = jid and next((j for j in S.state["jobs"] if j["id"] == jid), None)
+    if j and j["status"] in ("queued", "running"):
+        try: S.api_cancel(jid)
+        except HTTPException: pass
+
+def rip_many(bid, r):
+    """Rip several outlined things out of one picture. Exact: all at once, now. Clean up: a job for each."""
+    if r.mode not in ("exact", "clean"): raise HTTPException(400, "mode is exact or clean")
+    if not 0 < len(r.picks) <= 150: raise HTTPException(400, "pick between 1 and 150 things")
+    picks = [(" ".join(k.name.split())[:80], clean_loops(k.loops)) for k in r.picks]
+    with S.lock:
+        b = mine(bid); file, ptake = picture(b, r.parent, r.parent_take); taken = {p["name"] for p in b["pieces"]}; names = []; n = len(b["pieces"]) + 1
+    for name, _ in picks:                               # flower, flower 2, ...
+        base, k = name, 2
+        if not name:
+            while f"Piece {n}" in taken: n += 1
+            name = f"Piece {n}"
+        while name in taken: name = f"{base[:74]} {k}"; k += 1
+        taken.add(name); names.append(name)
+    if r.mode == "clean":
+        for name, (given, loops) in zip(names, picks):
+            rip(bid, RipReq(parent=r.parent, parent_take=ptake or "", name=name if given else "", loops=loops, mode="clean", edge="line", note=r.note, model=r.model))
+        return {"ripped": len(picks), "missed": [], "board": view(read(bid))}
+    d = bdir(bid); work = os.path.join(d, "work_" + new_id()); os.makedirs(work); missed = []
+    try:
+        json.dump([{"loops": l} for _, l in picks], open(os.path.join(work, "picks.json"), "w"))
+        run_now("cutmany", os.path.join(d, file), os.path.join(work, "picks.json"), work); todo = []
+        with S.lock:
+            b = mine(bid); item(b, r.parent)
+            for i, (name, (_, loops)) in enumerate(zip(names, picks)):
+                if not os.path.isfile(os.path.join(work, f"{i}.png")): missed.append(name); continue
+                pid, tid = new_id(), new_id(); todo.append((pid, tid, os.path.join(work, f"{i}.png")))
+                b["pieces"].append({"id": pid, "name": name, "parent": r.parent, "created": S.now(), "pick": None,
+                                    "takes": [{"id": tid, "mode": "exact", "edge": "line", "loops": loops, "parent_take": ptake, "created": S.now()}]})
+            write(b)
+            for t in todo: finish_take(bid, *t)
+    finally: shutil.rmtree(work, ignore_errors=True)
+    return {"ripped": len(todo), "missed": missed, "board": view(read(bid))}
+
 def remake(bid, iid, r):
     """Queue a new take of a piece, made from one of its takes."""
     if r.mode not in ("redraw", "regenerate", "focus", "upscale"): raise HTTPException(400, "mode is redraw, regenerate, focus or upscale")
@@ -538,6 +630,18 @@ def mount(app, server):
     @app.post("/api/boards/{bid}/rip")
     def board_rip(bid: str, r: RipReq): return rip(bid, r)
 
+    @app.post("/api/boards/{bid}/ripmany")
+    def board_rip_many(bid: str, r: RipManyReq): return rip_many(bid, r)
+
+    @app.post("/api/boards/{bid}/items/{iid}/find")
+    def item_find(bid: str, iid: str, r: FindReq): return find(bid, iid, r)
+
+    @app.get("/api/boards/{bid}/items/{iid}/found")
+    def item_found(bid: str, iid: str):
+        x = item(read(bid), iid)
+        if (x.get("found") or {}).get("count") is None: raise HTTPException(404, "nothing has been found here yet")
+        return json.load(open(found_file(bid, iid), encoding="utf-8")) | {k: x["found"].get(k) for k in ("take", "names")}
+
     @app.post("/api/boards/{bid}/items/{iid}/remake")
     def item_remake(bid: str, iid: str, r: RemakeReq): return remake(bid, iid, r)
 
@@ -553,7 +657,7 @@ def mount(app, server):
     @app.delete("/api/boards/{bid}")
     def board_delete(bid: str):
         with S.lock:
-            b = mine(bid); forget(b, [t for p in b["pieces"] for t in p["takes"]]); shutil.rmtree(bdir(bid))
+            b = mine(bid); forget(b, [t for p in b["pieces"] for t in p["takes"]]); [stop_find((x.get("found") or {}).get("job")) for x in b["sources"] + b["pieces"]]; shutil.rmtree(bdir(bid))
         S.log(f"board '{b['name']}' deleted by {user()}")
         return {"ok": True}
 
@@ -566,6 +670,9 @@ def mount(app, server):
             ids = {iid, *under(b, iid)}
             forget(b, [t for p in b["pieces"] if p["id"] in ids for t in p["takes"]])
             if x in b["sources"]: drop_file(bdir(bid), x["file"]); b["sources"].remove(x)
+            for y in [x] + [p for p in b["pieces"] if p["id"] in ids]:
+                stop_find((y.get("found") or {}).get("job"))
+                if os.path.exists(found_file(bid, y["id"])): os.remove(found_file(bid, y["id"]))
             b["pieces"] = [p for p in b["pieces"] if p["id"] not in ids]; write(b)
         return view(b)
 

@@ -4,8 +4,8 @@
   python tests/webui.py --show            # watch it
   python tests/webui.py --python PATH     # run the studio with another Python, e.g. native/venv/bin/python
 
-It starts the studio without a container, in a temporary folder. Two things are stand-ins: sd-cli (draws a red shape on
-white) and the background remover (anything colourful is the subject). Pictures of a failed step go into tests/webui-failed/.
+It starts the studio without a container, in a temporary folder. Three things are stand-ins: sd-cli (draws a red shape on
+white), the background remover (anything colourful is the subject) and the asset finder (things by their colour). Pictures of a failed step go into tests/webui-failed/.
 """
 import argparse, json, math, os, runpy, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); FAILED = os.path.join(HERE, "webui-failed")
@@ -26,11 +26,24 @@ def remove(img, session=None, only_mask=False, **k):
     out = img.convert("RGBA"); out.putalpha(m); return out
 '''
 
+FIND = '''import json, sys
+import cv2, numpy as np
+from PIL import Image
+a = np.asarray(Image.open(sys.argv[1]).convert("RGB")).astype(int); H, W = a.shape[:2]; found = []
+for i, (part, m) in enumerate(((None, a[..., 0] - a[..., 2] > 60), (None, a[..., 2] - a[..., 0] > 60), (0, a[..., 1] > 180))):
+    if not m.any(): continue
+    c = max(cv2.findContours(m.astype("uint8"), 0, 2)[0], key=len)[:, 0]
+    found.append({"id": i, "name": "", "score": 1, "area": float(m.mean()), "part_of": part, "backdrop": False, "box": [0, 0, 1, 1], "loops": [{"erase": False, "points": [[x / W, y / H] for x, y in c.tolist()]}]})
+json.dump({"found": found, "w": W, "h": H}, open(sys.argv[2], "w"))
+'''
+
 def serve():
     """The studio itself, with its calls to sd-cli sent to the stand-in (Windows can't start a script by its name)."""
     real = subprocess.Popen
     class Popen(real):
-        def __init__(self, cmd, *a, **k): super().__init__([sys.executable, os.environ["FAKE_SD"], *cmd[1:]] if isinstance(cmd, list) and cmd[0] == "sd-cli" else cmd, *a, **k)
+        def __init__(self, cmd, *a, **k):
+            fake = os.path.dirname(os.environ["FAKE_SD"]); isl = isinstance(cmd, list)
+            super().__init__([sys.executable, os.environ["FAKE_SD"], *cmd[1:]] if isl and cmd[0] == "sd-cli" else [sys.executable, fake + "/find.py", *cmd[2:]] if isl and len(cmd) > 1 and cmd[1].endswith("find.py") else cmd, *a, **k)
     subprocess.Popen = Popen; app = os.path.join(ROOT, "app"); sys.path.insert(0, app); os.chdir(app)
     runpy.run_path(os.path.join(app, "server.py"), run_name="__main__")
 
@@ -45,7 +58,7 @@ def make_inputs(T):
 def start(T, py):
     with socket.socket() as k: k.bind(("127.0.0.1", 0)); port = k.getsockname()[1]
     os.makedirs(T + "/fake/rembg"); os.makedirs(T + "/data"); os.makedirs(T + "/bin")
-    for f, s in (("sd.py", SD), ("rembg/__init__.py", REMBG)): open(f"{T}/fake/{f}", "w").write(s)
+    for f, s in (("sd.py", SD), ("find.py", FIND), ("rembg/__init__.py", REMBG)): open(f"{T}/fake/{f}", "w").write(s)
     sd = T + "/bin/sd-cli" + (".exe" if os.name == "nt" else ""); open(sd, "w").close(); os.chmod(sd, 0o755)
     shutil.copy(os.path.join(ROOT, "config", "config.json"), T + "/config.json")
     env = {**os.environ, "DATA": T + "/data", "STUDIO": T + "/studio", "CONFIG": T + "/config.json", "GPU_SYSFS": T + "/nogpu", "MODELS_ROOT": T + "/models", "HOST": "127.0.0.1", "PORT": str(port),
@@ -116,7 +129,13 @@ def scenario(me):
         p.locator(".ws-visual [data-adjust]").first.click(); p.wait_for_function("document.querySelector('#t2igoal').value === 'turnset'"); assert "kobold" in p.locator("#prompt").input_value()
         p.locator("#t2iclear").click(); assert p.locator("#t2igoal").input_value() == "images"
     def board():
-        tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#ripnew"); p.wait_for_function("document.querySelector('#ripimg')?.naturalWidth === 900")
+        tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#fdlist .fdrow"); assert p.locator("#fdlist .fdrow").count() == 2, "two things found, the lid is a part"
+        p.locator("#fdparts").check(); assert p.locator("#fdlist .fdrow").count() == 3; p.locator('[data-fm="join"]').click(); b = p.locator("#fdc").bounding_box(); s = min(b["width"] / 900, b["height"] / 600)
+        at = lambda x, y: p.mouse.click(b["x"] + b["width"] / 2 + (x - 450) * s, b["y"] + b["height"] / 2 + (y - 300) * s)
+        at(150, 180); at(680, 300); p.locator("#fdgo", has_text="Rip 1 piece").wait_for(); p.locator("#fdundo").click(); p.locator("#fdgo", has_text="Rip 2 pieces").wait_for()
+        p.locator('[data-fm="pick"]').click(); at(680, 300); p.locator("#fdgo", has_text="Rip 1 piece").wait_for(); at(680, 300); p.locator("#fdgo", has_text="Rip 2 pieces").wait_for()
+        p.locator("#fdlist input[type=text]").nth(0).fill("Box"); p.locator("#fdgo").click(); modal.wait_for(state="hidden"); p.locator('#rip .card b[title="Box"]').wait_for(); assert p.locator("#rip .card").count() == 2
+        p.locator("#findpick").wait_for(); p.wait_for_function("document.querySelector('#ripimg')?.naturalWidth === 900")
     def exact():
         p.locator("#ripnew").click(); p.wait_for_timeout(400); assert p.locator("#olgo").is_disabled(), "nothing outlined yet"
         me.loop(.29, .5, .24, .38); p.locator("#olundo").click(); assert p.locator("#olgo").is_disabled(), "undo takes the loop away"
@@ -163,7 +182,7 @@ def scenario(me):
         for ws in ("home", "visual", "rip"):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
-                     ("put a photo on a board", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
+                     ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
                      ("pick a cover photo", cover), ("share a result with a folder", share), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)): me.step(what, fn)
 

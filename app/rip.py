@@ -5,6 +5,7 @@
         auto: find the object's edge inside the outline (rembg); line: cut along the outline itself.
         A picture that is already cut out is always cut along the outline: its background is gone.
         --left also writes IMAGE without that part.
+  cutmany IMAGE PICKS.json OUTDIR         many parts at once, along outlines the computer found: [{"loops": [...]}, ...] -> 0.png, 1.png, ...
   ref   IMAGE OUTLINE.json OUT.png        the outlined part on white, sized for an image model to redraw
         --shape SHAPE.png also writes where the part itself is solid
   key   DRAWN.png OUT.png                 a redrawn picture (plain background) -> transparent
@@ -156,6 +157,35 @@ def cut(a):
         if (rest > 0.5).sum() < 16: sys.exit("nothing would be left: the outline covers the whole picture")
         save(with_alpha(img, rest), a.left)
     return {"note": note}
+
+def sharpen_edge(rgb, mask):
+    """An outline the computer found is a few pixels loose. Within that rim, let the colours just inside and just outside decide."""
+    import cv2
+    m = (mask > 0.5).astype(np.uint8); r = max(2, min(6, round(min(m.shape) * 0.006))); k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    core, wide = cv2.erode(m, k), cv2.dilate(m, k)
+    if core.sum() < 30 or (1 - wide).sum() < 30: return mask
+    a = mask.astype(np.float32)
+    guide = cv2.GaussianBlur(rgb.astype(np.float32) / 255, (0, 0), 0.6)
+    try: a = cv2.ximgproc.guidedFilter(guide, a, r, 1e-4)
+    except AttributeError:                              # (opencv without its extra modules)
+        box = lambda x: cv2.blur(x, (2 * r + 1, 2 * r + 1)); g = guide.mean(2); mg, ma = box(g), box(a); k1 = (box(g * a) - mg * ma) / (box(g * g) - mg * mg + 1e-4); a = box(k1) * g + box(ma - k1 * mg)
+    a = np.clip((a - 0.25) / 0.5, 0, 1); a[core > 0] = 1; a[wide == 0] = 0
+    return a
+
+def cutmany(a):
+    """Every pick of PICKS.json cut along its outline: 0.png, 1.png, ... in OUTDIR."""
+    img = load(a.image); W, H = img.size; picks = json.load(open(a.picks)); notes = []
+    for i, p in enumerate(picks):
+        pts = [q for l in p["loops"] if not l.get("erase") for q in l["points"]]; m = 14
+        x0, y0 = max(0, int(min(q[0] for q in pts) * W) - m), max(0, int(min(q[1] for q in pts) * H) - m)
+        x1, y1 = min(W, int(max(q[0] for q in pts) * W) + m), min(H, int(max(q[1] for q in pts) * H) + m)
+        part = img.crop((x0, y0, x1, y1)); w, h = part.size
+        mask = outline_mask((w, h), [{**l, "points": [((x * W - x0) / w, (y * H - y0) / h) for x, y in l["points"]]} for l in p["loops"]])
+        alpha = sharpen_edge(np.asarray(part)[..., :3], mask) * np.asarray(part.getchannel("A"), np.float32) / 255
+        if (alpha > 0.5).sum() < 16: notes.append("there is nothing inside the outline"); continue
+        save(with_alpha(part, alpha).crop(tuple(int(v) for v in bounds(alpha))), os.path.join(a.outdir, f"{i}.png")); notes.append("")
+        print("@@" + json.dumps({"stage": "cutting", "n": i + 1, "of": len(picks)}), flush=True)
+    return {"notes": notes}
 
 def drop_specks(alpha):
     """Without the loose crumbs (under 0.1% of the largest part) that a cut leaves behind."""
@@ -339,6 +369,7 @@ if __name__ == "__main__":
         for n in names: p.add_argument(n)
         return p
     p = cmd("cut", cut, "image", "outline", "out"); p.add_argument("--edge", choices=["auto", "line"], default="auto"); p.add_argument("--left")
+    cmd("cutmany", cutmany, "image", "picks", "outdir")
     cmd("ref", ref, "image", "outline", "out").add_argument("--shape")
     cmd("key", key, "image", "out").add_argument("--shape")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")

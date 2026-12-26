@@ -248,6 +248,9 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 .bad{color:var(--bad)}
 .card .acts a.btn{text-decoration:none}
 .areawrap canvas{flex:1 1 520px;min-width:0;width:100%;height:min(74vh,700px);background:#0003;border-radius:8px;touch-action:none;outline-offset:-2px}
+.fdlist{display:flex;flex-direction:column;gap:4px;max-height:min(38vh,340px);overflow:auto}
+.fdrow{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:center;padding:2px 4px;border-radius:6px}.fdrow.at{background:var(--panel2)}
+.fdrow input[type=text]{margin:0;padding:5px 8px}.fdrow input[type=checkbox]{width:20px;height:20px;margin:0}
 .olbar{display:flex;gap:4px;flex-wrap:wrap}
 .btn:disabled,button.go:disabled{opacity:.45;cursor:default}
 .opts.two{grid-template-columns:1fr}
@@ -492,6 +495,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 <script src="folders.js"></script>
 <script src="export.js"></script>
 <script src="crop.js"></script>
+<script src="find.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -663,6 +667,7 @@ function describe(j) {
   if (j.kind === "rig") return "bones and animation for " + esc((j.params.from || j.params.mesh).split(/[\\/]/).pop());
   if (j.kind === "import") return "uploaded " + esc(j.params.file || "model");
   if (j.kind === "remesh") return `clean topology for ${esc(j.params.from.split(/[\\/]/).pop())}, about ${(+j.params.quads).toLocaleString()} quads`;
+  if (j.kind === "rip" && j.params.mode === "find") return "looking for " + (j.params.names ? esc(j.params.names) : "assets to rip");
   if (j.kind === "rip") return `${RIPMODE[j.params.mode || "clean"]} with ${esc(j.params.model)}${j.params.left ? ", and what's left" : ""}`;
   const tex = j.params.texture?.length ? " · texture: " + j.params.texture.join(", ") : "";
   if (j.kind === "texture") return "texturing " + esc(j.params.mesh.split(/[\\/]/).pop()) + " with " + esc(j.params.texture.join(", "));

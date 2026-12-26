@@ -15,8 +15,9 @@ A local web app with one GPU queue for game assets:
   same character. Stop there, or go on to one view-set model, straight away or after a look at the pictures
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
-- **Asset ripping** (its own tab): put photos on a board, outline things with a pencil and rip each into its own
-  picture (transparent and on white); rip pieces out of pieces, try again as a new take, optionally keep what's left,
+- **Asset ripping** (its own tab): drop a photo on a board and the assets in it are found and outlined (Segment Anything), or
+  only the ones you name, such as "barrel, sword" (Grounding DINO). Untick, join or name them and rip them all at once, each into its own
+  picture (transparent and on white). Outline anything else, or refine a piece, with a pencil; rip pieces out of pieces, try again as a new take, optionally keep what's left,
   and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it.
   *Redraw*, *Regenerate*, *Focus* (one outlined detail) and *Upscale* (2× or 4×, up to 4096 px) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with

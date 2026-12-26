@@ -871,7 +871,7 @@ def plan_steps(job):
             n = len(p.get("models") or config()["t2i"].get("default_models") or [1])
             return n * 3 if p.get("turnaround") else n * max(1, int(p.get("count") or 1))
         if k == "material": return 2 * max(1, len(p.get("models") or [1]))
-        if k == "rip": return 1 if p.get("mode") == "upscale" else 3 if p.get("left") else 2          # (Focus: repaint, join)
+        if k == "rip": return 1 if p.get("mode") in ("upscale", "find") else 3 if p.get("left") else 2          # (Focus: repaint, join)
         if k in ("rig", "remesh"): return 1
         if k == "export": return len(p["items"]) + 1
         if k == "update": return 1 if p.get("what") == "check" else 2
@@ -1475,6 +1475,9 @@ def boards_js(): return script("boards.js")
 def folders_js(): return script("folders.js")
 @app.get("/crop.js")
 def crop_js(): return script("crop.js")
+
+@app.get("/find.js")
+def find_js(): return script("find.js")
 @app.get("/export.js")
 def export_js(): return script("export.js")
 
@@ -1737,7 +1740,7 @@ def api_state():
                 "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
-                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh()}
+                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):

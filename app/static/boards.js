@@ -15,7 +15,7 @@ const deepKids = id => kidsOf(id).flatMap(k => [k, ...deepKids(k.id)]);
 const nowTake = p => p.takes?.find(t => t.id === p.pick);
 const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const ripGo = (board, item) => go(board ? `board/${board}${item ? "/" + item : ""}` : `folder/${target()}/rip`);
-const RIPMODE = {exact: "exact", clean: "clean up", redraw: "redraw", regenerate: "regenerate", focus: "focus", upscale: "upscale"};
+const RIPMODE = {exact: "exact", clean: "clean up", redraw: "redraw", regenerate: "regenerate", focus: "focus", upscale: "upscale", find: "finding assets"};
 
 async function ripLoad() {
   const m = location.hash.match(/^#board\/([0-9a-f]+)(?:\/([0-9a-f]+))?/), seq = ++ripSeq;
@@ -63,7 +63,7 @@ const boardCard = b => `<div class="card">
 function listHtml() {
   const list = boardList.filter(b => within(b.folders, F));
   return `<h2>Boards <span class="sp"></span></h2>
-    ${canRip() ? `<div class="drop ripdrop" id="boardNew" role="button" tabindex="0"><b>New board: drop one or more photos</b><span>or click to choose. Then outline the things you want ripped out of them.</span></div>`
+    ${canRip() ? `<div class="drop ripdrop" id="boardNew" role="button" tabindex="0"><b>New board: drop one or more photos</b><span>or click to choose. ${S.finders?.all ? "The assets in them are found for you: choose which to rip." : "Then outline the things you want ripped out of them."}</span></div>`
       : `<div class="hint">Your roles don't include asset ripping, so you can only look.</div>`}
     <div class="grid boards">${list.map(boardCard).join("")}</div>${list.length ? "" : `<div class="empty">No boards in this folder yet.</div>`}`;
 }
@@ -102,7 +102,7 @@ function itemHtml() {
         ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
         ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
         ${x.older ? `<div class="hint warn">Ripped from an older take of ${esc(itemOf(x.parent).name)} than the one now picked.</div>` : ""}
-        ${pic && edit ? `<button class="go" id="ripnew">✎ Rip ${src ? "a piece out" : "further"}</button>` : ""}
+        ${pic && edit ? findHtml(x, t) + `<button class="${S.finders?.all ? "btn s" : "go"}" id="ripnew" title="Draw round one thing yourself">✎ ${S.finders?.all ? "Outline by hand" : `Rip ${src ? "a piece out" : "further"}`}</button>` : ""}
         ${!src && edit && !x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and try again: a new take, this one is kept">↻ Re-rip</button>` : ""}
         ${pic && !src && edit && Object.keys(S.profiles || {}).length ? `<div class="two"><button class="btn s" data-remake="redraw" title="The same design, drawn cleanly: a new take">Redraw…</button>
           <button class="btn s" data-remake="regenerate" title="A new design in the same spirit: a new take">Regenerate…</button></div>
@@ -147,7 +147,7 @@ const sendPhotos = files => { const fd = new FormData(); fd.append("folder", tar
 async function newBoard(files) {
   files = files.filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
   toast("Uploading…");
-  try { const b = await bApi("", sendPhotos(files), true); toast(`Board made: ${b.name}`); ripGo(b.id) } catch (e) { toast(e.message) }
+  try { const b = await bApi("", sendPhotos(files), true); toast(`Board made: ${b.name}`); ripGo(b.id); if (S.finders?.all) for (const s of b.sources) await startFind(b.id, s.id) } catch (e) { toast(e.message) }
 }
 const addPhotos = files => { toast("Uploading…"); return ripTry(async () => { const b = await bApi(`/${B.id}/sources`, sendPhotos(files), true); toast(count(files.length, "photo") + " added"); return b }) };
 // photos dropped anywhere on this tab
@@ -168,7 +168,7 @@ function ripBind() {
   $$("#rip [data-pic]:not(#steps3d)").forEach(b => b.onclick = () => modal(`<img src="${fileUrl(b.dataset.pic)}">`));
   on("addPhotos", () => chooseFiles(true, addPhotos));
   on("ripimg", () => modal(`<img src="${$("#ripimg").src}">`));
-  on("ripnew", () => outlineDialog(x, t));
+  on("ripnew", () => outlineDialog(x, t)); findBind(x, t);
   $$("#rip [data-remake]").forEach(b => b.onclick = () => remakeDialog(x, t, b.dataset.remake));
   on("upscale", () => upscaleDialog(x, t));
   on("focus", () => outlineDialog(x, t, null, null, true));
