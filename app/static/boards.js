@@ -87,6 +87,7 @@ function pieceCard(p) {
     <div class="acts">${t ? `<button class="btn s" data-to3d="${esc(t.path)}" title="Make a 3D model from this">→ 3D</button>` : ""}
       <a class="btn s" href="#board/${B.id}/${p.id}">Open</a></div></div>`;
 }
+const grp = (title, html) => html.trim() ? `<div class="grp"><h4>${title}</h4>${html}</div>` : "";
 function itemHtml() {
   const x = itemOf(R.item), src = !x.takes, edit = B.can_edit;
   const t = src ? null : x.takes.find(t => t.id === R.take) || nowTake(x) || x.takes.at(-1), pic = src ? x : t.path ? t : null;
@@ -99,34 +100,34 @@ function itemHtml() {
     ${src ? `<div class="strip">${B.sources.map((s, i) => `<a href="#board/${B.id}/${s.id}" class="${s.id === x.id ? "on" : ""}" title="${esc(s.name)}">${picBox(s.thumb)}<span>${esc(s.name)} · ${count(kidsOf(s.id).length, "piece")}</span></a>`).join("")}
       ${edit ? `<button class="btn s" id="addPhotos" title="Add more photos of the same subject, such as other angles">+ Photos</button>` : ""}</div>` : ""}
     <div class="ripmain">
+<div class="ripleft">
       <div class="ripshow ${src || R.view === "white" ? "" : "check"}">${pic ? `<img src="${fileUrl(shown)}" id="ripimg" alt="${esc(x.name)}">` :
         `<div class="empty">${t.status === "failed" || t.status === "cancelled" ? `<span class="bad">This take ${esc(t.status)}.</span><br>${esc(t.error || "")}` : `<span data-job="${t.job}">${esc(j ? jobWords(j) : t.status)}</span>`}</div>`}</div>
+        ${pic && !src ? `<div class="tabs"><button data-rv="clear" class="${R.view === "white" ? "" : "on"}">Transparent</button><button data-rv="white" class="${R.view === "white" ? "on" : ""}">White</button></div>` : ""}</div>
       <div class="ripside">
         <div class="riphead"><b>${esc(x.name)}</b>${edit ? ` <button class="btn s" id="rename">Rename</button>` : ""}</div>
         ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.whole ? ", hidden parts finished" : ""}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
         ${t && t.path && x.pick && t.id !== x.pick ? `<div class="usebox" id="usebox"><span>You're looking at take ${nth(t.id)}. Take ${nth(x.pick)} is in use.</span>${edit ? `<button class="btn" id="usetake" title="Show this take on the piece's card and use it from now on">Use this take</button>` : ""}</div>` : ""}
         ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
         ${x.older ? `<div class="hint warn">Ripped from another take of ${esc(itemOf(x.parent).name)} than the one now in use.</div>` : ""}
-        ${pic && edit ? findHtml(x, t) + `<button class="${S.finders?.all ? "btn s" : "go"}" id="ripnew" title="Draw round one thing yourself">✎ ${S.finders?.all ? "Outline by hand" : `Rip ${src ? "a piece out" : "further"}`}</button>` : ""}
-        ${!src && edit && !x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and try again: a new take, this one is kept">↻ Re-rip</button>` : ""}
-        ${pic && !src && edit && Object.keys(S.profiles || {}).length ? `<div class="two"><button class="btn s" data-remake="redraw" title="The same design, drawn cleanly: a new take">Redraw…</button>
-          <button class="btn s" data-remake="regenerate" title="A new design in the same spirit: a new take">Regenerate…</button></div>
-          <button class="btn s" id="focus" title="Outline a detail that came out wrong and redo only that: a new take">◎ Focus on a part</button>` : ""}
-        ${pic && !src && edit && Math.max(pic.w, pic.h) * 1.25 <= 4096 ? `<button class="btn s" id="upscale" title="The same picture with more pixels, for small pieces: a new take">⤢ Upscale…</button>` : ""}
         ${x.left_of && itemOf(x.left_of) ? `<div class="hint">What's left after ripping out <a href="#board/${B.id}/${x.left_of}">${esc(itemOf(x.left_of).name)}</a>. Re-rip that piece with "Also make what's left" ticked for another take.</div>` : ""}
-        ${pic ? `<button class="btn s" data-to3d="${esc(pic.path)}">→ 3D</button>
-          <button class="btn s" id="steps3d" data-pic="${esc(pic.path)}" title="Choose the 3D models, textures and finishing, then add it to the queue">→ 3D, choose steps…</button>
-          ${canTurn() ? `<button class="btn s" data-turn="${esc(pic.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}` : ""}
-        ${pic && !src ? `<div class="tabs"><button data-rv="clear" class="${R.view === "white" ? "" : "on"}">Transparent</button><button data-rv="white" class="${R.view === "white" ? "on" : ""}">White</button></div>` : ""}
-        ${pic ? `<a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split(/[\\/]/).pop())}">⇩ Download</a>` : ""}
-        ${pic && canRip() ? placeBtns({board: B.id, item: x.id}, x.folders, x.name, [...(edit ? ["share"] : []), "duplicate"]) : ""}
-        ${pic && edit ? (B.cover_path === pic.path ? `<div class="hint">This is the board's cover.</div>` : `<button class="btn s" id="setcover">Set as cover</button>`) : ""}
-        ${edit ? `<button class="btn s" id="upcover">Upload a cover…</button>` : ""}
-        ${edit ? `<div class="ripdel">${!src && x.takes.length > 1 ? `<button class="btn s" id="deltake">Delete take</button>` : ""}
+        ${grp("Improve: makes a new take", src || !edit ? "" : `${pic && Object.keys(S.profiles || {}).length ? `<button class="btn s" data-remake="redraw" title="The same design, drawn cleanly">Redraw…</button>
+          <button class="btn s" data-remake="regenerate" title="A new design in the same spirit">Regenerate…</button>
+          <button class="btn s" id="focus" title="Outline a detail that came out wrong and redo only that">Fix a detail…</button>` : ""}
+          ${pic && Math.max(pic.w, pic.h) * 1.25 <= 4096 ? `<button class="btn s" id="upscale" title="The same picture with more pixels, for small pieces">Upscale…</button>` : ""}
+          ${!x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and rip it again">Re-rip…</button>` : ""}`)}
+        ${grp(src ? "Rip assets out of it" : "Split into parts", pic && edit ? findHtml(x, t) + `<button class="${S.finders?.all ? "btn s full" : "go"}" id="ripnew" title="Draw round one thing yourself">✎ ${S.finders?.all ? "Outline by hand" : `Rip ${src ? "a piece out" : "further"}`}</button>` : "")}
+        ${grp("Use it", pic ? `<button class="${src ? "btn s" : "go"}" data-to3d="${esc(pic.path)}" title="With the steps chosen last">→ 3D</button>
+          <button class="btn s" id="steps3d" data-pic="${esc(pic.path)}" title="Choose the 3D models, textures and finishing, then add it to the queue">3D steps…</button>
+          ${canTurn() ? `<button class="btn s" data-turn="${esc(pic.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
+          <a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split(/[\\/]/).pop())}">⇩ Download</a>` : "")}
+        <div class="grp">${more(`${pic && canRip() ? placeOnly({board: B.id, item: x.id}, x.folders, x.name, [...(edit ? ["share"] : []), "duplicate"]) : ""}<hr>
+          ${pic && edit && B.cover_path !== pic.path ? `<button class="btn s" id="setcover">Set as the board's cover</button>` : ""}${edit ? `<button class="btn s" id="upcover">Upload a cover…</button><hr>` : ""}
+          ${edit ? `${!src && x.takes.length > 1 ? `<button class="btn s del" id="deltake">Delete this take</button>` : ""}
           ${!src || B.sources.length > 1 ? `<button class="btn s del" id="delitem">Delete ${src ? "photo" : "piece"}</button>` : ""}
-          ${src ? `<button class="btn s del" id="delboard">Delete board</button>` : ""}</div>` : ""}
+          ${src ? `<button class="btn s del" id="delboard">Delete board</button>` : ""}` : ""}`, "full")}${alsoIn(x.folders)}</div>
       </div></div>
-    ${!src ? `<h3 class="riph">Takes</h3><div class="strip">${x.takes.map((k, i) => `<button class="tk ${k.id === t.id ? "on" : ""}" data-take="${k.id}" aria-pressed="${k.id === t.id}">
+    ${!src ? `<h3 class="riph">Takes${x.takes.filter(k => k.path).length > 1 ? `<button class="btn s" id="compare">Compare…</button>` : ""}</h3><div class="strip">${x.takes.map((k, i) => `<button class="tk ${k.id === t.id ? "on" : ""}" data-take="${k.id}" aria-pressed="${k.id === t.id}">
         <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? ` · <span class="use">in use</span>` : ""}${k.path ? "" : " · " + esc(k.status)}${k.created ? `<br><time>${when(k.created)}</time>` : ""}</span></button>`).join("")}</div>` : ""}
     ${turned.length ? `<h3 class="riph">Turnarounds</h3><div class="grid">${turned.flatMap(j => j.outputs.filter(o => o.view).map(o => ({...o, job: j}))).map(o => `<div class="card"><img src="${fileUrl(o.path)}" class="fit" loading="lazy" data-pic="${esc(o.path)}" alt="">
         <div class="meta"><b>${esc(o.job.name)}</b>${o.view === "left" ? "side" : esc(o.view)} · ${esc(o.model)}${madeAt(o)}</div>
@@ -167,6 +168,7 @@ function ripBind() {
   $$("#rip [data-rv]").forEach(b => b.onclick = () => { R.view = b.dataset.rv; ripDraw() });
   $$("#rip [data-take]").forEach(b => b.onclick = () => { showTake(b.dataset.take); ripDraw(); $(`#rip [data-take="${R.take}"]`)?.focus({preventScroll: true}) });
   on("usetake", () => ripTry(async () => { const b = await bApi(at(), {pick: t.id}); toast(`Take ${x.takes.indexOf(t) + 1} is now in use`); return b }));
+  on("compare", () => compareDialog(x, t));
   on("steps3d", () => openPipe("job", null, $("#steps3d").dataset.pic));
   $$("#rip [data-turn]").forEach(b => b.onclick = () => turnDialog(b.dataset.turn));
   $$("#rip [data-set3d]").forEach(b => b.onclick = () => set3d(b.dataset.set3d));
@@ -192,6 +194,32 @@ function ripBind() {
   on("delboard", () => ask(`Delete the board ${B.name}?`, `<div class="hint"><b>${count(B.sources.length, "photo")} and ${count(B.pieces.length, "piece")} go with it.</b> 3D models already made are kept. ${binWords()}</div>`, "Delete board",
     async () => { try { const n = B.name, r = await bDel("/" + B.id); ripGo(); binSaid(n, [r.bin]); return true } catch (e) { toast(e.message); return false } }, true));
   pickSync();
+}
+
+// two takes on top of each other with a line to drag, or next to each other
+let cmpSide = false;
+function compareDialog(x, t) {
+  const all = x.takes.filter(k => k.path), nth = k => x.takes.indexOf(k) + 1, has = id => all.find(k => k.id === id);
+  // what you look at on the right; on the left the one in use, else the one it was made from, else the one before it
+  let b = all.includes(t) ? t : nowTake(x) || all.at(-1), a = (x.pick !== b.id && has(x.pick)) || has(b.from) || all[all.indexOf(b) - 1] || all.find(k => k !== b);
+  const opts = on => all.map(k => `<option value="${k.id}"${k === on ? " selected" : ""}>Take ${nth(k)} · ${RIPMODE[k.mode]}${k.id === x.pick ? " · in use" : ""}</option>`).join("");
+  modal(`<div class="dialog cmp" role="dialog" aria-modal="true" aria-label="Compare takes"><h3>Compare takes of ${esc(x.name)} <span class="sp"></span><button class="btn s" data-close>Close</button></h3>
+    <div class="tabs"><button data-cm="line">Slider</button><button data-cm="side">Side by side</button></div>
+    <div class="cmpbox check"><img id="cmpa" alt="" draggable="false"><img id="cmpb" alt="" draggable="false"><div class="bar2"></div></div>
+    <input type="range" id="cmpr" min="0" max="100" value="50" aria-label="How much of the left take shows">
+    <div class="cmpends">${[["a", a, "Left"], ["b", b, "Right"]].map(([n, k, l]) => `<div><select data-cs="${n}" aria-label="${l} take">${opts(k)}</select><button class="btn s" data-cu="${n}"></button></div>`).join("")}</div></div>`);
+  const m = $("#modal"), box = m.querySelector(".cmpbox"), r = $("#cmpr"), of = n => n === "a" ? a : b;
+  const draw = () => {
+    m.querySelector(".cmp").classList.toggle("side", cmpSide); m.querySelectorAll("[data-cm]").forEach(e => { e.classList.toggle("on", (e.dataset.cm === "side") === cmpSide); e.setAttribute("aria-pressed", (e.dataset.cm === "side") === cmpSide) });
+    const p = cmpSide ? 50 : +r.value; $("#cmpa").style.clipPath = cmpSide ? "" : `inset(0 ${100 - p}% 0 0)`; $("#cmpb").style.clipPath = cmpSide ? "" : `inset(0 0 0 ${p}%)`; box.querySelector(".bar2").style.left = p + "%";
+    for (const n of ["a", "b"]) { const k = of(n), i = $("#cmp" + n), u = fileUrl(k.path), g = m.querySelector(`[data-cu="${n}"]`); if (i.getAttribute("src") !== u) i.src = u; i.alt = `Take ${nth(k)}`; g.hidden = !B.can_edit; g.disabled = k.id === x.pick; g.textContent = g.disabled ? "In use" : `Use take ${nth(k)}` }
+  };
+  m.querySelectorAll("[data-cm]").forEach(e => e.onclick = () => { cmpSide = e.dataset.cm === "side"; draw() });
+  m.querySelectorAll("[data-cs]").forEach(e => e.onchange = () => { const k = has(e.value); if (e.dataset.cs === "a") a = k; else b = k; draw() });
+  m.querySelectorAll("[data-cu]").forEach(e => e.onclick = () => ripTry(async () => { const k = of(e.dataset.cu), n = await bApi(`/${B.id}/items/${x.id}`, {pick: k.id}); if (R.item === x.id) showTake(k.id); toast(`Take ${nth(k)} is now in use`); closeModal(); return n }));
+  const drag = e => { const q = box.getBoundingClientRect(); r.value = (e.clientX - q.left) / q.width * 100; draw() };
+  box.onpointerdown = e => { if (cmpSide) return; e.preventDefault(); box.setPointerCapture(e.pointerId); drag(e); box.onpointermove = drag }; box.onpointerup = box.onpointercancel = () => box.onpointermove = null;
+  r.oninput = draw; m.querySelector("[data-close]").onclick = closeModal; draw(); r.focus({preventScroll: true});
 }
 
 // Redraw and Regenerate: a whole new take made from this one

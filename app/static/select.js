@@ -1,6 +1,22 @@
 // Ticking several cards and doing one thing with all of them, and the bin. Uses the helpers of index.html, folders.js, boards.js and export.js.
 const onBin = () => location.hash === "#bin";
 
+// ---------- "More ▾": the buttons a card has no room for. They sit next to it, hidden, and open as a list
+const more = (html, cls = "") => html.replace(/<hr>|<span class="placing">\s*<\/span>/g, "").trim() ? `<button class="btn s ${cls}" data-more aria-expanded="false">More ▾</button><div class="morebox" hidden>${html}</div>` : "";
+let openMore = null, moreAt = 0;
+function closeMore(focus) { if (!openMore) return; const b = openMore; openMore = null; b.nextElementSibling.hidden = true; b.setAttribute("aria-expanded", "false"); if (focus) b.focus() }
+document.addEventListener("click", e => {
+  const b = e.target.closest?.("[data-more]"), was = openMore; closeMore(); if (!b || b === was) return;
+  const box = b.nextElementSibling, r = b.getBoundingClientRect(); openMore = b; moreAt = r.top; b.setAttribute("aria-expanded", "true"); box.hidden = false;
+  const w = box.offsetWidth, h = box.offsetHeight; box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + "px"; box.style.top = Math.max(8, r.bottom + h + 8 > innerHeight ? r.top - h - 4 : r.bottom + 4) + "px";
+  box.querySelector(".btn")?.focus({preventScroll: true});
+});
+document.addEventListener("keydown", e => {
+  if (!openMore?.isConnected) return; const l = [...openMore.nextElementSibling.querySelectorAll(".btn")], i = l.indexOf(document.activeElement), to = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: l.length - 1}[e.key];
+  if (e.key === "Escape") { e.preventDefault(); closeMore(true) } else if (e.key === "Tab") closeMore(true); else if (to !== undefined) { e.preventDefault(); l[(to + l.length) % l.length].focus() }
+});
+addEventListener("scroll", e => { if (openMore && !e.target.closest?.(".morebox") && Math.abs(openMore.getBoundingClientRect().top - moreAt) > 4) closeMore() }, {passive: true, capture: true}); addEventListener("resize", () => closeMore());
+
 // ---------- ticks. A card's tick knows what it stands for: ref is {path}, {board}, {board, item} or {bin}
 const TICKS = {}, PICKED = new Set(); let lastTick = null;
 const tickKey = ref => ref.bin ? "bin/" + ref.bin : ref.path || `${ref.board}/${ref.item || ""}`;

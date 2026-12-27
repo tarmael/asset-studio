@@ -8,8 +8,8 @@ function findHtml(x, t) {
   if (!S.finders?.all) return "";
   const f = x.found && (!t || x.found.take === t.id) ? x.found : null, busy = f && ["queued", "running"].includes(f.status), j = busy && S.jobs.find(j => j.id === f.job);
   if (busy) return `<div class="hint" role="status">Looking for ${f.names ? esc(f.names) : "assets"}: <span data-job="${f.job}">${esc(j ? jobWords(j) : f.status)}</span></div>`;
-  return (f?.status === "done" && f.count ? `<button class="go" id="findpick">✨ Choose from ${count(f.count, "found asset")}</button><button class="btn s" id="findgo">Find again…</button>`
-    : `${f ? `<div class="hint warn">${f.status === "done" ? `Nothing found${f.names ? ` for ${esc(f.names)}` : ""}. Try other names, or outline it by hand.` : `Finding assets ${esc(f.status)}${f.error ? ": " + esc(f.error) : ""}`}</div>` : ""}<button class="go" id="findgo">✨ Find ${x.takes ? "its parts" : "assets"}${f ? " again…" : ""}</button>`);
+  return (f?.status === "done" && f.count ? `<button class="go" id="findpick">✨ Choose from ${count(f.count, "found asset")}</button><button class="btn s full" id="findgo">Find again…</button>`
+    : `${f ? `<div class="hint warn">${f.status === "done" ? `Nothing found${f.names ? ` for ${esc(f.names)}` : ""}. Try other names, or outline it by hand.` : `Finding assets ${esc(f.status)}${f.error ? ": " + esc(f.error) : ""}`}</div>` : ""}<button class="${x.takes ? "btn s full" : "go"}" id="findgo">✨ Find ${x.takes ? "its parts" : "assets"}${f ? " again…" : ""}</button>`);
 }
 function findBind(x, t) {
   const f = x?.found; if (!x) return;

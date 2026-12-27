@@ -29,7 +29,7 @@ function route() {
   else { F = null; WS = "home" }
   $$("[data-ws]").forEach(b => b.classList.toggle("on", b.dataset.ws === WS)); $(".tabs.ws").hidden = !F;
   for (const [w, sel] of [["home", ".ws-home"], ["visual", ".ws-visual"], ["audio", ".ws-audio"], ["rip", ".ws-rip"]]) $$(sel).forEach(e => e.hidden = w !== WS);
-  pickNone(); if (was !== WS) scrollTo(0, 0); if (WS !== "home") $("#jobsbox").hidden = false;
+  pickNone(); if (was !== WS) scrollTo(0, 0); $("main").dataset.page = WS; if (WS !== "home") $("#jobsbox").hidden = $("#histbox").hidden = false;
   lastHome = lastResKey = lastAudioKey = ""; drawPlace(); renderResults(); if (!dragId) renderQueue();
   if (WS === "rip") ripLoad(); else loadBoards();
   pipeSum();
@@ -53,9 +53,9 @@ function homeTick() {
 // ---------- the projects page, the splash and a folder's page
 const homeBox = () => $("#home");
 function drawHome() {
-  if (WS !== "home" || !boardList || !S.me) return; if (onBin()) { $("#jobsbox").hidden = false; homeBox().classList.remove("wide"); return drawBin() }
+  if (WS !== "home" || !boardList || !S.me) return; if (onBin()) { $("#jobsbox").hidden = $("#histbox").hidden = false; homeBox().classList.remove("wide"); return drawBin() }
   const mineToo = (S.folders || []).some(f => !f.parent && f.user === S.me.name), splash = !F && (location.hash === "#new" || !mineToo);
-  $("#jobsbox").hidden = splash; homeBox().classList.toggle("wide", splash);
+  $("#jobsbox").hidden = $("#histbox").hidden = splash; homeBox().classList.toggle("wide", splash);
   const html = F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
   if (html === lastHome || (splash && lastHome && $("#projname")?.value)) return;      // (never wipe a name being typed)
   lastHome = html; homeBox().innerHTML = html; bindHome();
@@ -94,7 +94,7 @@ function splashHtml(mineToo) {
 function sharedCard(b, x) {
   return `<div class="card">${tick({board: b.id, item: x.id}, x.name, {type: "image", own: b.can_edit, path: x.path, move: true, share: true, keep: true})}<a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>
-    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? placeBtns({board: b.id, item: x.id}, x.folders, x.name) : ""}</div></div>`;
+    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? more(placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
 }
 function folderHtml() {
   const f = folderOf(F), subs = f ? subFolders(F) : [], all = assetsHere(), of = t => all.filter(o => o.type === t), edit = canFolder(f);
@@ -161,13 +161,13 @@ async function makeFolder(name, parent, open) {
 // ---------- Move, Share and Duplicate, on every asset, board and ripped piece
 // ref: {path} or {board} or {board, item}; at: the folders it is in now
 const PLACE = {};             // button key -> what it is for (kept out of the HTML, names can hold anything)
-function placeBtns(ref, at, name, only) {
+const placeBtns = (ref, at, name, only) => placeOnly(ref, at, name, only) + alsoIn(at);
+const alsoIn = at => { const l = at.filter(x => x !== F && folderOf(x)).map(x => folderOf(x).name); return l.length ? `<span class="hint also">also in ${esc(l.join(", "))}</span>` : "" };
+function placeOnly(ref, at, name, only) {
   const key = ref.path || `${ref.board}/${ref.item || ""}`; PLACE[key] = {ref, at: at.filter(folderOf), name};
   const b = (act, label, tip) => !only || only.includes(act) ? `<button class="btn s" data-place="${act}" data-key="${esc(key)}" title="${tip}">${label}</button>` : "";
-  const elsewhere = PLACE[key].at.filter(x => x !== F).map(x => folderOf(x).name);
   return `<span class="placing">${b("move", "Move", "Move it to another folder")}${b("share", "Share", "Show it in another folder as well: still one asset, so a change shows in both")}${b("duplicate", "Duplicate", "Put a separate copy in a folder")}
-    ${PLACE[key].at.length > 1 && F && F !== "unsorted" && PLACE[key].at.includes(F) ? b("remove", "Remove from here", "Take it out of this folder only") : ""}</span>
-    ${elsewhere.length ? `<span class="hint also">also in ${esc(elsewhere.join(", "))}</span>` : ""}`;
+    ${PLACE[key].at.length > 1 && F && F !== "unsorted" && PLACE[key].at.includes(F) ? b("remove", "Remove from here", "Take it out of this folder only") : ""}</span>`;
 }
 document.addEventListener("click", e => {
   const b = e.target.closest?.("[data-place]"); if (!b) return;

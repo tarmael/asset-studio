@@ -120,14 +120,14 @@ def scenario(me):
         p.locator("#fnew").click(); p.locator("#fname").fill("Props"); p.get_by_role("button", name="Create").click(); p.locator("#place b", has_text="Props").wait_for()
         p.locator("#place a", has_text="Goblin Market").click(); p.locator("#place b", has_text="Goblin Market").wait_for()
     def draw():
-        tab("visual"); p.locator("#prompt").fill("a red clay pot"); me.queue(p.locator("#t2igo").click); shown("#queue .job.done time"); shown('.ws-visual [data-zoom]')
+        tab("visual"); p.locator("#prompt").fill("a red clay pot"); me.queue(p.locator("#t2igo").click); shown("#history .job.done time"); shown('.ws-visual [data-zoom]')
         p.locator(".ws-visual [data-zoom]").first.click(); modal.locator("img").wait_for(); p.keyboard.press("Escape"); modal.wait_for(state="hidden")
     def turnaround():
         p.locator("#prompt").fill("a stocky kobold scout"); p.locator("#t2igoal").select_option("turnset"); js = me.queue(p.locator("#t2igo").click); j = next(j for j in js if j["params"].get("turnaround")); views = [o.get("view") for o in j["outputs"]]
         assert views and views == ["front", "left", "back"] * (len(views) // 3), views; assert not any(o["type"] == "model" for o in j["outputs"])
         p.locator(".ws-visual [data-set3d]").first.wait_for()
     def adjust():
-        p.locator(".ws-visual [data-adjust]").first.click(); p.wait_for_function("document.querySelector('#t2igoal').value === 'turnset'"); assert "kobold" in p.locator("#prompt").input_value()
+        p.locator(".ws-visual .card", has=p.locator("[data-adjust]")).first.locator("[data-more]").click(); p.locator(".morebox:visible [data-adjust]").click(); p.wait_for_function("document.querySelector('#t2igoal').value === 'turnset'"); assert "kobold" in p.locator("#prompt").input_value()
         p.locator("#t2iclear").click(); assert p.locator("#t2igoal").input_value() == "images"
     def board():
         tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#fdlist .fdrow"); assert p.locator("#fdlist .fdrow").count() == 2, "two things found, the lid is a part"
@@ -160,12 +160,19 @@ def scenario(me):
         assert p.locator("[data-take] .use").count() == 1 and p.locator('[data-take][aria-pressed="true"] .use').count() == 0, "looking at a take doesn't pick it"
         p.reload(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for(); p.locator("#usebox", has_text="Take 3 is in use").wait_for()
         p.locator("#usetake").click(); p.locator('[data-take][aria-pressed="true"] .use').wait_for(); assert p.locator("#usebox").count() == 0
+    def compare():
+        p.locator("#compare").click(); box = modal.locator(".cmpbox"); box.wait_for(); clip = lambda: p.evaluate("document.querySelector('#cmpa').style.clipPath"); assert "50%" in clip()
+        for i in ("#cmpa", "#cmpb"): assert p.evaluate("i => { const a = document.querySelector(i).getBoundingClientRect(), b = document.querySelector('.cmpbox').getBoundingClientRect(); return Math.abs(a.width - b.width) + Math.abs(a.height - b.height) + Math.abs(a.left - b.left) }", i) < 3, "both takes fill the box, so the line is where they meet"
+        b = box.bounding_box(); p.mouse.move(b["x"] + b["width"] / 2, b["y"] + 50); p.mouse.down(); p.mouse.move(b["x"] + b["width"] * .2, b["y"] + 60, steps=4); p.mouse.move(b["x"] - 30, b["y"] + 60); p.mouse.move(b["x"] + b["width"] * .2, b["y"] + 60); p.mouse.up(); assert "80%" in clip(), clip()
+        p.locator("#cmpr").press("ArrowRight"); assert "79%" in clip(), clip(); modal.locator('[data-cs="b"]').select_option(index=2); modal.get_by_text("Side by side").click(); assert not clip(); modal.get_by_text("Slider").click()
+        modal.get_by_role("button", name="Use take 3").click(); modal.wait_for(state="hidden"); p.locator('[data-take][aria-pressed="true"] .use').wait_for(); assert p.locator('[data-take]').nth(2).get_attribute("aria-pressed") == "true"
+        p.locator("[data-take]").first.click(); p.locator("#usetake").click(); p.locator("[data-take]").first.locator(".use").wait_for()
     def links():
         p.locator("#place a").first.click(); p.locator("#home .folder").first.wait_for()
         me.queue(lambda: me.post("/api/t2i", {"prompt": "a blue jug", "name": "blue-jug", "models": ["klein"]})); n = p.locator("#notes .note", has_text="blue-jug"); n.wait_for()
         n.get_by_text("View").click(); p.locator("#place b, #place a", has_text="Unsorted").first.wait_for(); p.locator(".ws-visual .card.found", has_text="blue-jug").wait_for(); assert n.count() == 0, "the note goes once followed"
-        p.locator("#place a").first.click(); p.locator("#home .folder").first.wait_for(); j = p.locator("#queue .job.done", has_text="blue-jug"); assert j.locator(".jp img").evaluate("async i => { await i.decode(); return i.naturalWidth }") <= 96
-        p.locator("#queue .job.done", has_text="Crate").first.locator(".jl").click(); p.locator(".riphead b", has_text="Crate").wait_for()
+        p.locator("#place a").first.click(); p.locator("#home .folder").first.wait_for(); j = p.locator("#history .job.done", has_text="blue-jug"); assert j.locator(".jp img").evaluate("async i => { await i.decode(); return i.naturalWidth }") <= 96
+        p.locator("#history .job.done", has_text="Crate").first.locator(".jl").click(); p.locator(".riphead b", has_text="Crate").wait_for()
         p.evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true})"); me.queue(lambda: me.post("/api/t2i", {"prompt": "a green cup", "name": "green-cup", "models": ["klein"]}))
         p.wait_for_function("document.title.startsWith('(1 done)')"); p.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))"); assert p.title() == "Asset Studio", p.title()
         p.locator("#notes .note", has_text="green-cup").get_by_label("Dismiss").click()
@@ -177,13 +184,13 @@ def scenario(me):
         api("/api/t2i", {"prompt": "slow", "models": ["klein"]})           # keeps the queue busy, so the 3D job (which needs a graphics card) only waits
         p.locator("#steps3d").click(); modal.locator('[name="shape"]').first.wait_for(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
         q = p.locator("#queue .job.queued", has_text="Crate"); q.wait_for(); js = me.state()["jobs"]; assert len(js) == n + 2 and any(j["kind"] == "3d" and j["status"] == "queued" for j in js), "the 3D job is in the queue"
-        q.get_by_role("button", name="Cancel").click(); p.locator("#queue .job.cancelled", has_text="Crate").wait_for(); p.locator("#queue .job.running").get_by_role("button", name="Stop").click(); me.idle()
+        q.get_by_role("button", name="Cancel").click(); p.locator("#history .job.cancelled", has_text="Crate").wait_for(); p.locator("#queue .job.running").get_by_role("button", name="Stop").click(); me.idle()
     def material():
         tab("visual"); p.locator('[data-tab="mat"]').click(); p.locator('[data-matmode="photo"]').click(); choose(p.locator("#matdrop").click, T + "/scene.png"); shown("#matcrop img, #matcrop canvas"); p.wait_for_timeout(300)
         js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]
     def upload():
         tab("home"); p.locator("#fup").click(); p.locator("#upfile").set_input_files(T + "/crate.obj"); modal.get_by_role("button", name="Upload").click(); modal.wait_for(state="hidden", timeout=30000)
-        shown('#home [data-exmenu]'); p.locator("#queue .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
+        shown('#home [data-exmenu]'); p.locator("#history .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
         shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first; m.scroll_into_view_if_needed(); p.wait_for_timeout(500); m.click()
         slow = []; p.route("**/file?path=slow*", lambda r: slow.append(r))        # downloads that take for ever
         p.evaluate("""() => { const box = document.createElement('div'); box.id = 'slowbox'; box.style = 'position:fixed;top:0;left:0';
@@ -206,7 +213,7 @@ def scenario(me):
         assert len(zipfile.ZipFile(d.value.path()).namelist()) == 3 and d.value.suggested_filename == "Goblin-Market.zip", d.value.suggested_filename
         bar.get_by_role("button", name="Delete").click(); modal.get_by_role("button", name="Delete").click(); modal.wait_for(state="hidden"); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 3}"); assert bar.is_hidden()
         p.locator("#toast").get_by_role("button", name="Undo").click(); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n}")
-        cards.first.locator("[data-del]").click(); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 1}")        # one file: no question, Undo instead
+        m = cards.first.locator("[data-more]"); m.click(); p.keyboard.press("Escape"); assert p.locator(".morebox:visible").count() == 0 and m.evaluate("e => e === document.activeElement"), "Escape closes the list"; m.click(); cards.first.locator("[data-del]").click(); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 1}")        # one file: no question, Undo instead
         cards.first.locator("[data-pick]").check(); bar.get_by_text("Move").click(); modal.locator("label", has_text="Props").click(); p.locator("#pgo").click(); modal.wait_for(state="hidden"); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 2}")
     def bin_page():
         tab("rip"); p.locator("#rip .card a").first.click(); p.locator("#rip nav.trail").wait_for(); k = p.locator("#rip .card").count(); p.locator("#rip [data-pick]").first.check(); bar = p.locator("#selbar"); assert bar.get_by_text("Move").count() == 0, "a piece stays on its board"
@@ -218,13 +225,13 @@ def scenario(me):
         # made up jobs in the page: old ones and new ones, here and elsewhere (the page's own refresh is held back meanwhile)
         p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.wait_for(); st = me.state(); g = next(f for f in st["folders"] if f["name"] == "Goblin Market"); sub = next(f for f in st["folders"] if f["name"] == "Props")
         mk = lambda n, hours, folder, **k: {"id": n, "kind": "t2i", "name": n, "params": {"prompt": "x"}, "inputs": {}, "outputs": [], "log": [], "status": "done", "folder": folder, "ago": hours, **k}
-        jobs = [mk(f"old{i}", 20 + i, g["id"]) for i in range(8)] + [mk("else", 1, None), mk("sub", 13, sub["id"], status="failed", error="no")]; rows = lambda: p.locator("#queue .job .n").all_inner_texts()
+        jobs = [mk(f"old{i}", 20 + i, g["id"]) for i in range(8)] + [mk("else", 1, None), mk("sub", 13, sub["id"], status="failed", error="no")]; rows = lambda: p.locator("#history .job .n").all_inner_texts()
         show = """([jobs, f]) => { window.api0 ??= api; refresh = async () => {}; const t = Date.now() + (S.utc_offset || 0) * 6e4; S.jobs = jobs.map(j => ({...j, finished: new Date(t - j.ago * 36e5).toISOString().slice(0, 19)})); F = f; renderQueue() }"""
         p.evaluate(show, [jobs, g["id"]]); assert rows() == ["sub", "old0", "old1", "old2", "old3"], f"the latest 5 of the project and its folders: {rows()}"
         p.evaluate(show, [jobs + [mk(f"new{i}", i, g["id"]) for i in range(7)], sub["id"]]); assert rows() == [f"new{i}" for i in range(7)], f"everything of the last 12 hours: {rows()}"
         p.evaluate(show, [jobs, "unsorted"]); assert rows() == ["else"], rows(); p.evaluate(show, [jobs, None]); assert rows()[:2] == ["else", "sub"] and len(rows()) == 5, rows()
-        p.goto(me.url + "/#folder/" + g["id"]); p.reload(); p.locator("#queue .job.done", has_text="Crate").first.wait_for(); assert p.locator("#queue .job", has_text="blue-jug").count() == 0, "a job in Unsorted isn't this project's"
-        p.locator("#clear").click(); p.locator("#queue .empty", has_text="in this project yet").wait_for(); assert any(j["name"] == "blue-jug" and not j.get("cleared") for j in me.state()["jobs"]), "Clear finished leaves other projects alone"
+        p.goto(me.url + "/#folder/" + g["id"]); p.reload(); p.locator("#history .job.done", has_text="Crate").first.wait_for(); assert p.locator("#history .job", has_text="blue-jug").count() == 0, "a job in Unsorted isn't this project's"
+        p.locator("#clear").click(); p.locator("#history .empty", has_text="in this project yet").wait_for(); assert any(j["name"] == "blue-jug" and not j.get("cleared") for j in me.state()["jobs"]), "Clear finished leaves other projects alone"
     def back():
         p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
     def phone():
@@ -233,7 +240,7 @@ def scenario(me):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
-                     ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
+                     ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
                      ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
