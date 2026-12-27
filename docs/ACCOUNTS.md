@@ -77,6 +77,8 @@ Useful endpoints for scripts and agents (the full list is at `/docs`, machine-re
 | `GET /api/jobs/{id}/wait?timeout=120` | returns when the job finishes (or after the timeout): no polling loop |
 | `POST /api/t2i`, `/api/edit` (form: `prompt`, `files` and/or `paths`), `/api/3d`, `/api/texture`, `/api/audio`, `/api/material`, `/api/material/photo` (form: `file` or `path`, `area`, `size`, `tile`, `even`) | queue work |
 | `GET`/`POST /api/folders`, `POST /api/assets/place` | projects and folders; move, share or duplicate assets (`app/library.py`). The endpoints that queue work take a `folder` id; without one, results go to Unsorted or to the folder of the asset they are made from |
+| `POST /api/assets/delete` (`items`), `GET /api/bin`, `POST /api/bin/restore`, `/api/bin/delete` (`ids`, or `all`) | delete assets, boards or pieces into the bin; what is in it; put things back; delete them for good |
+| `POST /api/assets/zip` (`paths`) | several files as one .zip: the answer's `url` is the download |
 | `POST /api/boards/{id}/items/{piece}/remake` | redraw, regenerate, focus or upscale (`factor` 2 or 4): a new take of a ripped piece |
 | `GET /api/boards`, `GET`/`POST /api/boards/{id}`, `POST /api/boards/{id}/rip` | asset ripping boards (`app/boards.py`) |
 | `POST /api/batch` | like `/api/t2i`, with `prompts`: a list, one job each |

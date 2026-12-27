@@ -7,7 +7,7 @@
 It starts the studio without a container, in a temporary folder. Three things are stand-ins: sd-cli (draws a red shape on
 white), the background remover (anything colourful is the subject) and the asset finder (things by their colour). Pictures of a failed step go into tests/webui-failed/.
 """
-import argparse, json, math, os, runpy, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
+import argparse, json, math, os, runpy, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); FAILED = os.path.join(HERE, "webui-failed")
 
 SD = '''import json, os, sys, time
@@ -198,6 +198,33 @@ def scenario(me):
     def share():
         p.locator('#home [data-place="share"]').first.click(); modal.locator("label", has_text="Props").click(); p.locator("#pgo").click(); modal.wait_for(state="hidden")
         p.locator("#home a", has_text="Props").first.click(); p.locator("#place b", has_text="Props").wait_for(); shown("#home .card img")
+    def many():
+        p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click(); tab("visual"); p.locator('[data-res="images"]').click(); cards = p.locator("#res-images .card"); cards.first.wait_for(); n = cards.count(); assert n >= 4, n
+        cards.nth(0).locator("[data-pick]").check(); cards.nth(2).locator("[data-pick]").click(modifiers=["Shift"]); bar = p.locator("#selbar"); bar.get_by_text("3 selected").wait_for()
+        p.wait_for_timeout(2700); assert p.locator("#res-images .card.picked").count() == 3, "still selected after a refresh"
+        with p.expect_download(timeout=30000) as d: bar.get_by_role("button", name="Download").click()
+        assert len(zipfile.ZipFile(d.value.path()).namelist()) == 3 and d.value.suggested_filename == "Goblin-Market.zip", d.value.suggested_filename
+        bar.get_by_role("button", name="Delete").click(); modal.get_by_role("button", name="Delete").click(); modal.wait_for(state="hidden"); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 3}"); assert bar.is_hidden()
+        p.locator("#toast").get_by_role("button", name="Undo").click(); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n}")
+        cards.first.locator("[data-del]").click(); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 1}")        # one file: no question, Undo instead
+        cards.first.locator("[data-pick]").check(); bar.get_by_text("Move").click(); modal.locator("label", has_text="Props").click(); p.locator("#pgo").click(); modal.wait_for(state="hidden"); p.wait_for_function(f"document.querySelectorAll('#res-images .card').length === {n - 2}")
+    def bin_page():
+        tab("rip"); p.locator("#rip .card a").first.click(); p.locator("#rip nav.trail").wait_for(); k = p.locator("#rip .card").count(); p.locator("#rip [data-pick]").first.check(); bar = p.locator("#selbar"); assert bar.get_by_text("Move").count() == 0, "a piece stays on its board"
+        bar.get_by_text("Select all").click(); bar.get_by_text(f"{k} selected").wait_for(); bar.get_by_role("button", name="Delete").click(); modal.get_by_role("button", name="Delete").click(); p.locator("#rip .empty", has_text="None yet").wait_for()
+        p.locator("#place a").first.click(); p.locator("#home a", has_text="Bin (").click(); p.locator("#home h1", has_text="Bin").wait_for(); shown("#home .card"); assert p.locator("#home .card").count() == k + 1, "the pieces and one picture"
+        p.locator("#home .card", has_text="Crate").get_by_role("button", name="Put back").click(); p.wait_for_function(f"document.querySelectorAll('#home .card').length === {k}"); p.go_back(); p.go_back(); p.locator('#rip .card b[title="Crate"]').wait_for()
+        p.goto(me.url + "/#bin"); p.locator("#binall").click(); modal.get_by_role("button", name="Delete for good").click(); p.locator("#home .empty", has_text="empty").wait_for(); assert not os.listdir(T + "/studio/bin")
+    def history():
+        # made up jobs in the page: old ones and new ones, here and elsewhere (the page's own refresh is held back meanwhile)
+        p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.wait_for(); st = me.state(); g = next(f for f in st["folders"] if f["name"] == "Goblin Market"); sub = next(f for f in st["folders"] if f["name"] == "Props")
+        mk = lambda n, hours, folder, **k: {"id": n, "kind": "t2i", "name": n, "params": {"prompt": "x"}, "inputs": {}, "outputs": [], "log": [], "status": "done", "folder": folder, "ago": hours, **k}
+        jobs = [mk(f"old{i}", 20 + i, g["id"]) for i in range(8)] + [mk("else", 1, None), mk("sub", 13, sub["id"], status="failed", error="no")]; rows = lambda: p.locator("#queue .job .n").all_inner_texts()
+        show = """([jobs, f]) => { window.api0 ??= api; refresh = async () => {}; const t = Date.now() + (S.utc_offset || 0) * 6e4; S.jobs = jobs.map(j => ({...j, finished: new Date(t - j.ago * 36e5).toISOString().slice(0, 19)})); F = f; renderQueue() }"""
+        p.evaluate(show, [jobs, g["id"]]); assert rows() == ["sub", "old0", "old1", "old2", "old3"], f"the latest 5 of the project and its folders: {rows()}"
+        p.evaluate(show, [jobs + [mk(f"new{i}", i, g["id"]) for i in range(7)], sub["id"]]); assert rows() == [f"new{i}" for i in range(7)], f"everything of the last 12 hours: {rows()}"
+        p.evaluate(show, [jobs, "unsorted"]); assert rows() == ["else"], rows(); p.evaluate(show, [jobs, None]); assert rows()[:2] == ["else", "sub"] and len(rows()) == 5, rows()
+        p.goto(me.url + "/#folder/" + g["id"]); p.reload(); p.locator("#queue .job.done", has_text="Crate").first.wait_for(); assert p.locator("#queue .job", has_text="blue-jug").count() == 0, "a job in Unsorted isn't this project's"
+        p.locator("#clear").click(); p.locator("#queue .empty", has_text="in this project yet").wait_for(); assert any(j["name"] == "blue-jug" and not j.get("cleared") for j in me.state()["jobs"]), "Clear finished leaves other projects alone"
     def back():
         p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
     def phone():
@@ -207,7 +234,9 @@ def scenario(me):
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
-                     ("pick a cover photo", cover), ("share a result with a folder", share), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)): me.step(what, fn)
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
+        me.step(what, fn)
+        if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
 
 def main():
     a = argparse.ArgumentParser(); a.add_argument("--serve", action="store_true"); a.add_argument("--show", action="store_true"); a.add_argument("--python", default=sys.executable); a = a.parse_args()

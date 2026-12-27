@@ -141,7 +141,7 @@ try:
 
     # storage
     r = c.get("/api/storage").json(); check(r["leftovers"] == [], f"nothing in use counts as left over: {r['leftovers']}"); kept = snd["dir"]
-    p = nc["outputs"][0]["path"]; post("/api/delete-output", {"path": p}); post("/api/clear-finished"); r = c.get("/api/storage").json(); check(os.path.relpath(nc["dir"], T) in r["leftovers"] and os.path.relpath(kept, T) not in r["leftovers"], f"a deleted result's working folder does: {r['leftovers']}")
+    p = nc["outputs"][0]["path"]; post("/api/delete-output", {"path": p}); post("/api/clear-finished"); check(os.path.relpath(nc["dir"], T) not in c.get("/api/storage").json()["leftovers"], "a result in the bin keeps its working folder"); post("/api/bin/delete", {"all": True}); r = c.get("/api/storage").json(); check(os.path.relpath(nc["dir"], T) in r["leftovers"] and os.path.relpath(kept, T) not in r["leftovers"], f"a deleted result's working folder does: {r['leftovers']}")
     lib = {os.path.join(a, x) for a, _, b in os.walk(T + "/library") for x in b}; r = post("/api/storage/clean"); check(r["deleted"] >= 1 and not os.path.exists(nc["dir"]) and os.path.isdir(kept) and lib == {os.path.join(a, x) for a, _, b in os.walk(T + "/library") for x in b}, "cleaning removes it and nothing else")
 finally: shutil.rmtree(T, ignore_errors=True)
 print("\nFAILED: " + "; ".join(fails) if fails else "\nall good", flush=True); os._exit(bool(fails))

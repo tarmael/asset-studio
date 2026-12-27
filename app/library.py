@@ -10,10 +10,11 @@
 Folders are kept with the job list (system/queue.json). Boards keep their own list of folders in board.json
 (boards.py). server.py calls mount() once and hands over itself.
 """
-import copy, os, re, shutil, uuid
+import copy, os, re, secrets, shutil, time, uuid, zipfile
 import plat
 from fastapi import File, HTTPException, UploadFile
 from PIL import Image, ImageOps
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import auth, boards
 
@@ -188,6 +189,33 @@ def place(r):
         finally: S.save()
     return {"items": out}
 
+# ---------------------------------------------------------------- several files as one .zip
+ZIPS = {}                             # token -> (until, who, files, name): made while it downloads, nothing is stored
+
+class Pipe:
+    """Something zipfile can write to; what it wrote is taken out again piece by piece."""
+    def __init__(self): self.buf = bytearray()
+    def write(self, b): self.buf += b; return len(b)
+    def flush(self): pass
+    def take(self): b = bytes(self.buf); self.buf.clear(); return b
+
+def zipped(files):
+    out, taken = Pipe(), set()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        for f in files:
+            if not os.path.isfile(f): continue                     # deleted meanwhile
+            base, ext = os.path.splitext(os.path.basename(f)); n, i = base + ext, 2
+            while n.lower() in taken: n, i = f"{base}-{i}{ext}", i + 1
+            taken.add(n.lower()); info = zipfile.ZipInfo.from_file(f, n, strict_timestamps=False)
+            with open(f, "rb") as src, z.open(info, "w") as dst:
+                while chunk := src.read(1 << 20): dst.write(chunk); yield out.take()
+            yield out.take()
+    yield out.take()
+
+class ZipReq(BaseModel):
+    paths: list[str]
+    name: str = "assets"
+
 def mount(app, server):
     global S; S = server
 
@@ -264,6 +292,20 @@ def mount(app, server):
                 except OSError: pass
         S.log(f"folder '{f['name']}' deleted by {auth.current.get()}")
         return {"ok": True, "folder": to or UNSORTED}
+
+    @app.post("/api/assets/zip")
+    def assets_zip(r: ZipReq):
+        """A download address for several files as one .zip, for you, for an hour."""
+        if not r.paths or not all(S.readable(p) and os.path.isfile(p) for p in r.paths): raise HTTPException(404, "one of those files isn't there any more")
+        for k in [k for k, v in list(ZIPS.items()) if v[0] < time.time()]: ZIPS.pop(k, None)
+        t = secrets.token_urlsafe(18); ZIPS[t] = (time.time() + 3600, auth.current.get(), list(dict.fromkeys(r.paths)), S.safe_name(r.name, "assets") + ".zip")
+        return {"url": f"/api/assets/zip/{t}", "name": ZIPS[t][3]}
+
+    @app.get("/api/assets/zip/{token}")
+    def assets_zip_get(token: str):
+        until, who, files, name = ZIPS.get(token, (0, None, [], ""))
+        if until < time.time() or who != auth.current.get(): raise HTTPException(404, "this download has expired: ask for it again")
+        return StreamingResponse(zipped(files), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.post("/api/assets/place")
     def assets_place(r: PlaceReq): return place(r)

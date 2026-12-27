@@ -25,7 +25,7 @@ async function ripLoad() {
   if (!$("#rip").firstChild || (R.board && B?.id !== R.board)) $("#rip").innerHTML = `<div class="empty" role="status">Loading…</div>`;
   try {
     if (R.board) { const b = await bApi("/" + R.board); if (seq !== ripSeq) return; B = b;
-      if (!within(B.folders, F)) { F = B.folders.find(folderOf) || "unsorted"; drawPlace() } }
+      if (!within(B.folders, F)) { F = B.folders.find(folderOf) || "unsorted"; drawPlace(); renderQueue() } }
     else { const l = await bApi(""); if (seq !== ripSeq) return; boardList = l; B = null }
   } catch (e) {
     if (seq !== ripSeq) return;
@@ -60,7 +60,7 @@ function ripDraw() {
   }
   ripBind(); scrollTo(0, y);
 }
-const boardCard = b => `<div class="card">
+const boardCard = b => `<div class="card">${tick({board: b.id}, b.name, {type: "board", own: b.can_edit, move: true, share: true})}
       <a href="#board/${b.id}">${picBox(b.cover)}</a>
       <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>
       <div class="acts">${canRip() ? placeBtns({board: b.id}, b.folders, b.name, b.can_edit ? null : ["duplicate"]) : ""}</div></div>`;
@@ -80,7 +80,7 @@ function trail() {
 function pieceCard(p) {
   const t = nowTake(p), busy = p.takes.find(t => ["queued", "running"].includes(t.status)), kids = kidsOf(p.id).length;
   const j = busy && S.jobs.find(j => j.id === busy.job);
-  return `<div class="card"><a class="check" href="#board/${B.id}/${p.id}">${picBox(t?.thumb, "fit")}</a>
+  return `<div class="card">${tick({board: B.id, item: p.id}, p.name, {type: "image", own: B.can_edit, path: t?.path, share: true})}<a class="check" href="#board/${B.id}/${p.id}">${picBox(t?.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(p.name)}">${esc(p.name)}</b>${p.left_of ? "what's left · " : ""}${count(p.takes.length, "take")}${kids ? " · " + count(kids, "piece") : ""}
       ${busy ? `<div class="busy" data-job="${busy.job}">${esc(j ? jobWords(j) : busy.status)}</div>` : !t ? `<div class="bad">failed</div>` : ""}
       ${p.older ? `<div title="It was ripped from another take than the one now in use">from another take</div>` : ""}</div>
@@ -184,12 +184,14 @@ function ripBind() {
       return ripTry(async () => { let b = await bApi(at(), {name: n}); if (bn !== undefined && bn !== B.name) b = await bApi("/" + B.id, {name: bn}); return b }) }));
   on("setcover", () => ripTry(async () => { const b = await bApi("/" + B.id, {cover: (t || x).path}); toast("Cover changed"); return b }));
   on("upcover", () => chooseFiles(false, ([f]) => ripTry(async () => { const fd = new FormData(); fd.append("file", f); const b = await bApi(`/${B.id}/cover`, fd, true); toast("Cover changed"); return b })));
-  on("deltake", () => ask("Delete this take?", `<div class="hint">The other takes stay. This can't be undone.</div>`, "Delete", () => ripTry(async () => { const b = await bDel(`${at()}/takes/${t.id}`); showTake(null); return b }), true));
-  on("delitem", () => { const n = deepKids(x.id).length;
-    ask(`Delete ${x.name}?`, `<div class="hint">${n ? `<b>${count(n, "piece")} ripped out of it will be deleted too.</b> ` : ""}3D models already made are kept. This can't be undone.</div>`, "Delete",
-      async () => { const up = x.parent || null, id = B.id; try { await bDel(at()); ripGo(id, up); if (!up) { R.item = null; ripLoad() } return true } catch (e) { toast(e.message); return false } }, true) });
-  on("delboard", () => ask(`Delete the board ${B.name}?`, `<div class="hint"><b>${count(B.sources.length, "photo")} and ${count(B.pieces.length, "piece")} will be deleted.</b> 3D models already made are kept. This can't be undone.</div>`, "Delete board",
-    async () => { try { await bDel("/" + B.id); ripGo(); return true } catch (e) { toast(e.message); return false } }, true));
+  on("deltake", () => ripTry(async () => { const b = await bDel(`${at()}/takes/${t.id}`); if (R.item === x.id) showTake(null); binSaid(`Take ${x.takes.indexOf(t) + 1}`, b.bin && [b.bin]); return b }));
+  on("delitem", () => { const n = deepKids(x.id).length, up = x.parent || null, id = B.id;
+    const go_ = async () => { try { const r = await bDel(at()); ripGo(id, up); if (!up) { R.item = null; ripLoad() } binSaid(x.name, [r.bin]); return true } catch (e) { toast(e.message); return false } };
+    if (!n && up) return go_();
+    ask(`Delete ${x.name}?`, `<div class="hint">${n ? `<b>${count(n, "piece")} ripped out of it ${n === 1 ? "goes" : "go"} too.</b> ` : ""}3D models already made are kept. ${binWords()}</div>`, "Delete", go_, true) });
+  on("delboard", () => ask(`Delete the board ${B.name}?`, `<div class="hint"><b>${count(B.sources.length, "photo")} and ${count(B.pieces.length, "piece")} go with it.</b> 3D models already made are kept. ${binWords()}</div>`, "Delete board",
+    async () => { try { const n = B.name, r = await bDel("/" + B.id); ripGo(); binSaid(n, [r.bin]); return true } catch (e) { toast(e.message); return false } }, true));
+  pickSync();
 }
 
 // Redraw and Regenerate: a whole new take made from this one

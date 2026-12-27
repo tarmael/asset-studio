@@ -1,6 +1,6 @@
 // Projects and folders: the front of the studio. Uses the helpers of index.html ($, api, modal, toast, S...) and boards.js.
 // Where you are is in the address, so Back works:
-//   #projects   #new   #folder/<id>   #folder/<id>/visual|audio|rip   #board/<board>/<photo or piece>
+//   #projects   #new   #bin   #folder/<id>   #folder/<id>/visual|audio|rip   #board/<board>/<photo or piece>
 // F is the open folder: null on the projects page, "unsorted" for what is in no folder. New work goes into F.
 let F = null, WS = "home", lastHome = "";
 const folderOf = id => (S.folders || []).find(f => f.id === id);
@@ -29,16 +29,16 @@ function route() {
   else { F = null; WS = "home" }
   $$("[data-ws]").forEach(b => b.classList.toggle("on", b.dataset.ws === WS)); $(".tabs.ws").hidden = !F;
   for (const [w, sel] of [["home", ".ws-home"], ["visual", ".ws-visual"], ["audio", ".ws-audio"], ["rip", ".ws-rip"]]) $$(sel).forEach(e => e.hidden = w !== WS);
-  if (was !== WS) scrollTo(0, 0); if (WS !== "home") $("#jobsbox").hidden = false;
-  lastHome = lastResKey = lastAudioKey = ""; drawPlace(); renderResults();
+  pickNone(); if (was !== WS) scrollTo(0, 0); if (WS !== "home") $("#jobsbox").hidden = false;
+  lastHome = lastResKey = lastAudioKey = ""; drawPlace(); renderResults(); if (!dragId) renderQueue();
   if (WS === "rip") ripLoad(); else loadBoards();
   pipeSum();
 }
 addEventListener("hashchange", () => { closeModal(); route() });
 function drawPlace() {
-  const up = F === "unsorted" ? [{id: F, name: "Unsorted"}] : folderPath(F), html = `<a href="#projects">Projects</a>` + up.map((f, i) =>
+  const up = onBin() ? [{id: "", name: "Bin"}] : F === "unsorted" ? [{id: F, name: "Unsorted"}] : folderPath(F), html = `<a href="#projects">Projects</a>` + up.map((f, i) =>
     ` › ${i === up.length - 1 && WS === "home" ? `<b aria-current="page">${esc(f.name)}</b>` : `<a href="#folder/${f.id}">${esc(f.name)}</a>`}`).join("");
-  const el = $("#place"); el.hidden = !F; if (el.innerHTML !== html) el.innerHTML = html;
+  const el = $("#place"); el.hidden = !F && !onBin(); if (el.innerHTML !== html) el.innerHTML = html;
 }
 async function loadBoards() { try { boardList = await bApi("") } catch (e) { boardList ??= []; toast(e.message) } drawHome() }
 // called on every refresh of the studio's state
@@ -53,7 +53,7 @@ function homeTick() {
 // ---------- the projects page, the splash and a folder's page
 const homeBox = () => $("#home");
 function drawHome() {
-  if (WS !== "home" || !boardList || !S.me) return;
+  if (WS !== "home" || !boardList || !S.me) return; if (onBin()) { $("#jobsbox").hidden = false; homeBox().classList.remove("wide"); return drawBin() }
   const mineToo = (S.folders || []).some(f => !f.parent && f.user === S.me.name), splash = !F && (location.hash === "#new" || !mineToo);
   $("#jobsbox").hidden = splash; homeBox().classList.toggle("wide", splash);
   const html = F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
@@ -77,7 +77,7 @@ function folderCard(id, name, user) {
 }
 const unsortedCard = () => countsOf("unsorted") === "empty" ? "" : folderCard("unsorted", "Unsorted");
 function projectsHtml() {
-  return `<h2>Projects <span class="sp"></span><a class="btn" href="#new">+ New project</a></h2>
+  return `<h2>Projects <span class="sp"></span>${S.bin ? `<a class="btn s" href="#bin">🗑 Bin (${S.bin})</a>` : ""}<a class="btn" href="#new">+ New project</a></h2>
     <div class="grid folders">${subFolders(null).map(f => folderCard(f.id, f.name, f.user)).join("")}${unsortedCard()}</div>`;
 }
 const CAN = [["visual", "Images", "Describe something and get pictures of it."], ["visual/3d", "3D models", "Turn a picture into a textured, game-ready model."],
@@ -92,7 +92,7 @@ function splashHtml(mineToo) {
     ${!mineToo && (others.length || loose) ? `<h3 class="riph">Already in this studio</h3><div class="grid folders">${others.map(f => folderCard(f.id, f.name, f.user)).join("")}${loose}</div>` : ""}`;
 }
 function sharedCard(b, x) {
-  return `<div class="card"><a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
+  return `<div class="card">${tick({board: b.id, item: x.id}, x.name, {type: "image", own: b.can_edit, path: x.path, move: true, share: true, keep: true})}<a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>
     <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? placeBtns({board: b.id, item: x.id}, x.folders, x.name) : ""}</div></div>`;
 }

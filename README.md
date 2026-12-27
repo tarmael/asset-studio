@@ -229,6 +229,8 @@ bones keep them in the `.fbx` and in every level of detail.
   each failed try keeps its log as `….try1.log`. Steps that worked aren't repeated.
 - **The disk fills up**: the queue waits while less than 2 GB is free (`system.min_free_disk_gb`) and goes on by itself. Settings → Models and disk
   shows what takes the space and can delete working folders that nothing uses any more.
+- **Deleted by mistake**: what you delete in the app goes to the bin (on the Projects page), where it can be put back for 30 days (Settings → Limits
+  and retries → *Keep in the bin*, `system.bin_days`). Emptying the bin frees the disk space at once.
 - **Monitoring**: `GET /api/health` answers 503 if the queue has stopped for good, and lists passing problems under `warnings`.
 
 ## Accounts
@@ -252,6 +254,7 @@ asset-studio/
               (Unsorted/ holds what isn't in a project)
   inbox/      drop files here and they join the queue: images/, models/, textures/
   covers/     pictures made for project covers
+  bin/        what was deleted in the app, until it is put back or its days are over
   boards/     asset ripping: one folder per board, with its photos, pieces and board.json
   jobs/       working files: jobs/<kind>/processing|done|failed/<job>/
               (kinds: images, models, textures, materials, audio, rips, rigs, packs, updates)

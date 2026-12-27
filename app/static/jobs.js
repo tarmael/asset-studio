@@ -34,6 +34,21 @@ document.addEventListener("click", e => {
   e.preventDefault(); openJob(a.dataset.open); a.closest(".note")?.remove();
 });
 
+// ---------- history: the finished jobs of the open project, its folders included; all of them on the Projects page
+const ended = j => j.finished || j.started || j.created || "";
+let boardsAsked = false;
+function foldersOf(j) {
+  const id = j.params.board; if (!id) return [...(j.folder ? [j.folder] : []), ...j.outputs.flatMap(o => placesOf({...o, job: j}))].filter(folderOf);
+  const b = B?.id === id ? B : boardList?.find(b => b.id === id); return b ? b.folders.filter(folderOf) : null;      // null: its board is gone, or not known yet
+}
+function pastHere() {
+  // (a page opened straight on a board hasn't asked for the list of boards)
+  if (F && !boardList && !boardsAsked) { boardsAsked = true; bApi("").then(l => { boardList ??= l; renderQueue() }, () => boardsAsked = false) }
+  const ids = F && F !== "unsorted" ? folderTree(folderPath(F)[0]?.id) : null;
+  return S.jobs.filter(j => { if (j.cleared || ["running", "queued"].includes(j.status)) return false; if (!F) return true;
+    const at = foldersOf(j); return !!at && j.kind !== "update" && (ids ? at.some(x => ids.includes(x)) : !at.length) }).sort((a, b) => ended(b).localeCompare(ended(a)));
+}
+
 // ---------- word that a job is done: a note on the page, and the tab's title. Only for your own jobs
 const over = j => ["done", "failed"].includes(j.status);
 let known = null, unseen = 0;                 // id → status at the last look; how many ended while nobody was looking

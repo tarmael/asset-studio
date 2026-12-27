@@ -275,8 +275,9 @@ def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **config().get("turnaround",
 DEFAULT_SYSTEM = {
     "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel. "
              "max_attempts: how often each step of a job is tried before it counts as failed (2 = one retry, 1 = none); steps that worked aren't repeated. "
-             "min_free_disk_gb: the queue waits while less disk space than this is free. 0 = don't check.",
-    "free_ram_extra_gb": 0, "max_attempts": 2, "min_free_disk_gb": 2}
+             "min_free_disk_gb: the queue waits while less disk space than this is free. 0 = don't check. "
+             "bin_days: what is deleted in the app stays in the bin this many days. 0 = until someone empties it.",
+    "free_ram_extra_gb": 0, "max_attempts": 2, "min_free_disk_gb": 2, "bin_days": 30}
 
 def system_cfg(): return {**DEFAULT_SYSTEM, **config().get("system", {})}
 
@@ -1480,6 +1481,8 @@ def crop_js(): return script("crop.js")
 def find_js(): return script("find.js")
 @app.get("/jobs.js")
 def jobs_js(): return script("jobs.js")
+@app.get("/select.js")
+def select_js(): return script("select.js")
 @app.get("/export.js")
 def export_js(): return script("export.js")
 
@@ -1571,6 +1574,8 @@ def check_config(cfg):
                 errs.append(f"{where}.{k} must be one of {', '.join(map(str, ok))}")
     n = (cfg.get("system") or {}).get("max_attempts", 2)
     if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 10: errs.append("system.max_attempts must be a whole number from 1 to 10")
+    n = (cfg.get("system") or {}).get("bin_days", 30)
+    if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 3650: errs.append("system.bin_days must be a whole number of days, 0 to keep everything")
     least = (cfg.get("system") or {}).get("min_free_disk_gb", 0)
     if not isinstance(least, (int, float)) or isinstance(least, bool) or least < 0: errs.append("system.min_free_disk_gb must be a number, 0 or more")
     extra = (cfg.get("system") or {}).get("free_ram_extra_gb", 0)
@@ -1742,7 +1747,7 @@ def api_state():
                 "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
-                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders()}
+                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders(), "bin": len(trash.mine()), "bin_days": trash.days()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
@@ -2309,29 +2314,19 @@ def api_remove(jid: str):
 
 @app.post("/api/delete-output")
 def api_delete_output(r: DeleteReq):
-    """Delete one finished file from the library and drop it from its job's results, in every folder it is shared with.
-    The job's working copy in jobs/<kind>/done/ is kept."""
-    with lock:
-        owner = next((j for j in state["jobs"] if any(o.get("path") == r.path for o in j["outputs"])), None)
-    known = owner and owner["kind"] != "rip" or owner and owner.get("copy")
-    if not readable(r.path) or not os.path.isfile(r.path) or not (known or inside(r.path, [library.root()])): raise HTTPException(400, "not a file in the library")
-    if owner and owner["status"] in ("queued", "running"): raise HTTPException(400, "its job is still running")
-    if not (auth.can("queue") or (owner and may_touch(owner))): raise HTTPException(403, "not your file (needs Queue manager)")
-    os.remove(r.path)
-    with lock:
-        for j in state["jobs"]:
-            j["outputs"] = [o for o in j["outputs"] if o.get("path") != r.path]
-        state["jobs"] = [j for j in state["jobs"] if j["outputs"] or not j.get("cleared")]   # nothing left to keep it for
-        save()
-    log(f"deleted {r.path}")
-    return {"deleted": r.path}
+    """Delete one finished file from the library: it goes to the bin (trash.py), from every folder it is shared with."""
+    return {"deleted": r.path, "bin": trash.put_asset(r.path)["id"]}
+
+class ClearReq(BaseModel):
+    ids: list[str] | None = None                # only these jobs (the page sends the open project's)
 
 @app.post("/api/clear-finished")
-def api_clear():
+def api_clear(r: ClearReq | None = None):
     """Clears every finished job off the list for a Queue manager, otherwise only your own. Results stay."""
+    only = r and r.ids
     with lock:
         for j in list(state["jobs"]):
-            if j["status"] not in ("queued", "running") and may_touch(j): take_off_list(j)
+            if j["status"] not in ("queued", "running") and may_touch(j) and (only is None or j["id"] in only): take_off_list(j)
         save()
     return {"ok": True}
 
@@ -2373,16 +2368,16 @@ def api_file(path: str):
     return FileResponse(path, filename=os.path.basename(path) if path.endswith((".glb", ".zip")) else None)
 
 @functools.lru_cache(maxsize=512)
-def small(path, changed):
+def small(path, changed, px):
     with Image.open(path) as im:
-        im.draft("RGB", (192, 192)); im = im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"); im.thumbnail((96, 96)); out = io.BytesIO(); im.save(out, "WEBP", quality=80)
+        im.draft("RGB", (px * 2, px * 2)); im = im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"); im.thumbnail((px, px)); out = io.BytesIO(); im.save(out, "WEBP", quality=80)
     return out.getvalue()
 
 @app.get("/api/thumb")
-def api_thumb(path: str):
-    """A picture at most 96 px large, for lists."""
+def api_thumb(path: str, big: bool = False):
+    """A picture at most 96 px large, for lists, or 480 px (big)."""
     if not readable(path) or not os.path.isfile(path): raise HTTPException(404)
-    try: data = small(path, os.path.getmtime(path))
+    try: data = small(path, os.path.getmtime(path), 480 if big else 96)
     except (OSError, ValueError): raise HTTPException(415, "not a picture")
     return Response(data, media_type="image/webp", headers={"Cache-Control": "private, max-age=3600"})
 
@@ -2588,8 +2583,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, library, meshes, packs, storage, styles
-for m in (boards, characters, library, packs, meshes, storage, downloads, styles): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, library, meshes, packs, storage, styles, trash
+for m in (boards, characters, library, packs, meshes, storage, trash, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():
@@ -2644,7 +2639,7 @@ if __name__ == "__main__":
     log(f"GPU: {gpu.name} ({gpu.family}), fan control {'on' if gpu.fan_controllable else 'not available'}")
     for name, fn in (("worker", worker), ("watcher", watcher)):
         threads[name] = threading.Thread(target=fn, daemon=True, name=name); threads[name].start()
-    downloads.start()
+    downloads.start(); trash.start()
     updater.schedule(lambda: queue_update("now", auto=True))
     uvicorn.run(app, host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8190")), log_level="warning")
     # stopped: without a container around it, a running model would stay behind. Its job starts again next time.

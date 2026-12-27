@@ -17,7 +17,7 @@ import json, os, re, shutil, subprocess, sys, threading, time, uuid
 from fastapi import File, Form, HTTPException, UploadFile
 from PIL import Image, ImageOps
 from pydantic import BaseModel
-import auth, library
+import auth, library, trash
 
 S = None                       # server.py
 PERM = "gen.3d.rip"
@@ -562,13 +562,10 @@ def remake(bid, iid, r):
         p["takes"].append(take); write(b)
     return {"piece": iid, "take": take["id"], "board": view(read(bid))}
 
-def forget(b, takes):
-    """Remove takes' files and stop any job still making them. Call with the lock held."""
-    d = bdir(b["id"]); gone = set()
+def stop(b, takes):
+    """Stop any job still making these takes. Call with the lock held."""
     ids = {t["id"] for t in takes}
     for t in takes:
-        if t.get("file"): gone.add(os.path.join(d, t["file"]))
-        drop_file(d, t.get("file"))
         j = next((j for j in S.state["jobs"] if j["id"] == t.get("job")), None)
         if j and j["status"] in ("queued", "running"):
             # a job also making "what's left" goes on if that is being kept
@@ -576,8 +573,86 @@ def forget(b, takes):
             if wants <= ids:
                 try: S.api_cancel(j["id"])
                 except HTTPException: pass
-    for j in S.state["jobs"]: j["outputs"] = [o for o in j["outputs"] if o.get("path") not in gone]
-    S.state["jobs"] = [j for j in S.state["jobs"] if j["outputs"] or not j.get("cleared")]; S.save()
+
+def files_of(b, takes=(), sources=(), items=()):
+    """The files on disk of these takes, photos and things that were found: {path: name}"""
+    d = bdir(b["id"]); f = [x["file"] for x in (*takes, *sources) if x.get("file")]
+    names = [n for x in f for n in (x, os.path.splitext(x)[0] + "_white.png", thumb_name(x))] + [os.path.basename(found_file(b["id"], x["id"])) for x in items]
+    return {os.path.join(d, n): n for n in names if os.path.exists(os.path.join(d, n))}
+
+def shows(b, x):
+    """The small picture that stands for a photo or piece."""
+    f = x["file"] if "file" in x else (picked(x) or {}).get("file")
+    return thumb_name(f) if f else None
+
+def put_board(bid):
+    with S.lock:
+        b = mine(bid); stop(b, [t for p in b["pieces"] for t in p["takes"]]); [stop_find((x.get("found") or {}).get("job")) for x in b["sources"] + b["pieces"]]
+        d = bdir(bid); c = cover_file(b); outs = trash.detach({os.path.join(d, t["file"]) for p in b["pieces"] for t in p["takes"] if t.get("file")})
+        at = [f for f in b.get("folders") or [] if library.get(f)]
+        try: return trash.add("board", b["name"], {d: "board"}, outs, user=b.get("user"), board=bid, count=len(b["pieces"]), show=c and "board/" + thumb_name(c),
+                              where=" / ".join(f["name"] for f in library.chain(at[0])) if at else "Unsorted")
+        except OSError as e: trash.attach(outs); raise HTTPException(500, f"couldn't move it to the bin: {e.strerror or e}")
+        finally: S.save()
+
+def put_item(bid, iid):
+    """A photo or a piece, and every piece ripped out of it."""
+    with S.lock:
+        b = mine(bid); x = item(b, iid); photo = x in b["sources"]
+        if photo and len(b["sources"]) == 1: raise HTTPException(400, "a board needs at least one photo: delete the board instead")
+        ids = {iid, *under(b, iid)}; pieces = [(i, p) for i, p in enumerate(b["pieces"]) if p["id"] in ids]; takes = [t for _, p in pieces for t in p["takes"]]
+        stop(b, takes); [stop_find((y.get("found") or {}).get("job")) for y in [x] + [p for _, p in pieces]]
+        return put(b, "items", x["name"], takes, [x] if photo else [], [x] + [p for _, p in pieces], root=iid, type="photo" if photo else "piece", count=len(ids) - 1, show=shows(b, x),
+                   source=[b["sources"].index(x), x] if photo else None, pieces=pieces)
+
+def put(b, kind, name, takes, sources, items, **more):
+    d = bdir(b["id"]); outs = trash.detach({os.path.join(d, t["file"]) for t in takes if t.get("file")})
+    try: e = trash.add(kind, name, files_of(b, takes, sources, items), outs, user=b.get("user"), board=b["id"], where=f"the board {b['name']}", **more)
+    except OSError as x: trash.attach(outs); raise HTTPException(500, f"couldn't move it to the bin: {x.strerror or x}")
+    finally: S.save()
+    if kind == "items":
+        if more["source"]: b["sources"].remove(more["source"][1])
+        gone = {p["id"] for _, p in more["pieces"]}; b["pieces"] = [p for p in b["pieces"] if p["id"] not in gone]
+    else:
+        p = item(b, more["piece"]); p["takes"].remove(more["take"][1])
+        if more["picked"]: p["pick"] = None
+    write(b)
+    return e
+
+def put_back(e):
+    """Out of the bin again (trash.py). Call with the lock held."""
+    bid = e["board"]; box = trash.at(e["id"])
+    if e["kind"] == "board":
+        if os.path.exists(bdir(bid)): raise HTTPException(409, "that board is there already")
+        os.makedirs(root(), exist_ok=True); shutil.move(os.path.join(box, "board"), bdir(bid)); trash.attach(e["outs"]); S.save()
+        return {"board": bid}
+    need = e["piece"] if e["kind"] == "take" else None if e["source"] else next(p for _, p in e["pieces"] if p["id"] == e["root"])["parent"]
+    waiting = next((x for x in trash.ENTRIES.values() if x is not e and x.get("board") == bid and (x["kind"] == "board" or x["kind"] == "items" and need and need in [p["id"] for _, p in x["pieces"]] + [x["root"]])), None)
+    try: b = mine(bid)
+    except HTTPException as x:
+        if x.status_code != 404: raise
+        b = None
+    if not b or need and need not in [x["id"] for x in b["sources"] + b["pieces"]]:
+        if waiting: raise HTTPException(409, f"it belongs to {waiting['name']}, which is in the bin too: put that back first")
+        return {"path": loose(e, box)}
+    for n in os.listdir(box):
+        if n != "entry.json": shutil.move(os.path.join(box, n), os.path.join(bdir(bid), n))
+    if e["kind"] == "take":
+        p = item(b, need); p["takes"].insert(min(e["take"][0], len(p["takes"])), e["take"][1])
+        if e["picked"]: p["pick"] = e["take"][1]["id"]
+    else:
+        if e["source"]: b["sources"].insert(min(e["source"][0], len(b["sources"])), e["source"][1])
+        for i, p in e["pieces"]: b["pieces"].insert(min(i, len(b["pieces"])), p)
+    trash.attach(e["outs"]); write(b); S.save()
+    return {"board": bid, "item": e["piece"] if e["kind"] == "take" else e["root"]}
+
+def loose(e, box):
+    """Its board or the piece it came from is gone for good: the pictures become ordinary ones in Unsorted."""
+    pics = [(e["name"], e["take"][1])] if e["kind"] == "take" else ([(e["source"][1]["name"], e["source"][1])] if e["source"] else []) + [(p["name"], picked(p)) for _, p in e["pieces"]]
+    got = [library.new_copy("rip", n, {"type": "image", "as": S.safe_name(n, "piece") + os.path.splitext(t["file"])[1]}, os.path.join(box, t["file"]), None) for n, t in pics if t and os.path.isfile(os.path.join(box, t["file"]))]
+    S.save()
+    if not got: raise HTTPException(409, "its board is gone, and there is no finished picture of it to keep")
+    return got[0]
 
 # ---------------------------------------------------------------- API
 def mount(app, server):
@@ -675,27 +750,15 @@ def mount(app, server):
             write(b)
         return view(b)
 
+    # deleted things go to the bin (trash.py); "bin" in the answer is the entry, for Undo
     @app.delete("/api/boards/{bid}")
-    def board_delete(bid: str):
-        with S.lock:
-            b = mine(bid); forget(b, [t for p in b["pieces"] for t in p["takes"]]); [stop_find((x.get("found") or {}).get("job")) for x in b["sources"] + b["pieces"]]; shutil.rmtree(bdir(bid))
-        S.log(f"board '{b['name']}' deleted by {user()}")
-        return {"ok": True}
+    def board_delete(bid: str): return {"ok": True, "bin": put_board(bid)["id"]}
 
     @app.delete("/api/boards/{bid}/items/{iid}")
     def item_delete(bid: str, iid: str):
         """Deletes a photo or a piece, and every piece ripped out of it."""
-        with S.lock:
-            b = mine(bid); x = item(b, iid)
-            if x in b["sources"] and len(b["sources"]) == 1: raise HTTPException(400, "a board needs at least one photo: delete the board instead")
-            ids = {iid, *under(b, iid)}
-            forget(b, [t for p in b["pieces"] if p["id"] in ids for t in p["takes"]])
-            if x in b["sources"]: drop_file(bdir(bid), x["file"]); b["sources"].remove(x)
-            for y in [x] + [p for p in b["pieces"] if p["id"] in ids]:
-                stop_find((y.get("found") or {}).get("job"))
-                if os.path.exists(found_file(bid, y["id"])): os.remove(found_file(bid, y["id"]))
-            b["pieces"] = [p for p in b["pieces"] if p["id"] not in ids]; write(b)
-        return view(b)
+        e = put_item(bid, iid)
+        return view(read(bid)) | {"bin": e["id"]}
 
     @app.delete("/api/boards/{bid}/items/{iid}/takes/{tid}")
     def take_delete(bid: str, iid: str, tid: str):
@@ -705,7 +768,7 @@ def mount(app, server):
             used = [c["name"] for c in b["pieces"] if c["parent"] == iid and any(x.get("parent_take") == tid for x in c["takes"])]
             if used: raise HTTPException(400, f"{', '.join(used)} came from this take: delete {'it' if len(used) == 1 else 'them'} first")
             if len(p["takes"]) == 1: raise HTTPException(400, "this is the only take: delete the piece instead")
-            forget(b, [t]); p["takes"].remove(t)
-            if p.get("pick") == tid: p["pick"] = None
-            write(b)
-        return view(b)
+            n = p["takes"].index(t); stop(b, [t])
+            if t.get("file"): e = put(b, "take", f"{p['name']}, take {n + 1}", [t], [], [], piece=iid, take=[n, t], picked=p.get("pick") == tid, show=thumb_name(t["file"]))
+            else: e = {"id": None}; p["takes"].remove(t); write(b)         # nothing to keep
+        return view(b) | {"bin": e["id"]}

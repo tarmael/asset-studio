@@ -1,11 +1,11 @@
 """What takes up the disk, and clearing out working folders nothing uses any more.
 
-Every job leaves its working folder in jobs/<kind>/done or failed. As long as a result is in the library, or the job is
-on the list, that folder is needed (repainting, history, retry). Once both are gone it is only taking up space.
+Every job leaves its working folder in jobs/<kind>/done or failed. As long as a result is in the library, or in the bin, or the job is
+on the list, that folder is needed (repainting, history, retry). Once all three are gone it is only taking up space.
 """
 import os, shutil
 
-import plat
+import plat, trash
 
 S = None                       # server.py
 
@@ -18,8 +18,8 @@ def size(d):
     return n
 
 def used_paths():
-    """Every path in the job list, whatever it is for."""
-    out, todo = set(), [S.state["jobs"], S.state["folders"]]
+    """Every path in the job list and the bin, whatever it is for."""
+    out, todo = set(), [S.state["jobs"], S.state["folders"], [e["outs"] for e in trash.ENTRIES.values()]]
     while todo:
         x = todo.pop()
         if isinstance(x, dict): todo += x.values()
@@ -46,7 +46,7 @@ def mount(app, server):
     @app.get("/api/storage")
     def storage():
         S.require("system"); left = leftovers()
-        return S.disk_stats() | {"folders": {n: size(os.path.join(S.ROOT, n)) for n in ("library", "jobs", "boards", "inbox")},
+        return S.disk_stats() | {"folders": {n: size(os.path.join(S.ROOT, n)) for n in ("library", "jobs", "boards", "inbox", "bin")},
                                  "leftover_bytes": sum(map(size, left)), "leftovers": [os.path.relpath(d, S.ROOT) for d in left]}
 
     @app.post("/api/storage/clean")
