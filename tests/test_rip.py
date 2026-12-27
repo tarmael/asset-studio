@@ -82,6 +82,10 @@ f = focus("a.png", "foe", (False, box(-5, -5, 40, h + 5), w, h))
 check((f[..., 3] == a[..., 3]).all() and f[h // 2, 12, 1] > 150, "focus over the edge keeps the object's shape")
 f = focus("photo.png", "fop", (False, box(0, 0, 60, 60), W, H)); check(f[..., 3].min() == 255 and f[20, 20, 1] > 150, "focus in a picture's corner")
 z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"), shape=at("shape.png"), whole=False)); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
+Image.new("RGB", (60, 100), (200, 30, 30)).save(at("tiny.png")); Image.new("RGB", (600, 1000), (200, 30, 30)).save(at("big.png"))
+full = lambda w, h: outline("full.json", (False, box(0, 0, w, h), w, h))
+k = [rip.ref(NS(image=at(f), outline=full(w, h), out=at("x.png"), shape=None, whole=False))["scale"] for f, w, h in (("tiny.png", 60, 100), ("big.png", 600, 1000))]
+check(k[0] > 8 > k[1] and abs(k[0] / k[1] - 10) < .3, f"the reference says how much the piece was enlarged {k}")
 z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ctx.png"), shape=None, whole=True)); q = Image.open(at("ctx.png")); check(q.size == (z["width"], z["height"]) and z["width"] % 16 == z["height"] % 16 == 0 and np.asarray(q.convert("L")).min() < 200, "reference with its surroundings")
 for bad in ([], [(True, box(0, 0, 9, 9), W, H)]):
     try: rip.cut(NS(image=at("photo.png"), outline=outline("bad.json", *bad), out=at("x.png"), edge="line", left=None)); check(False, "empty outline refused")

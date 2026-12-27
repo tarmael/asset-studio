@@ -62,4 +62,6 @@ def q(**k):
     jid = c.post(f"{at}/rip", json={"parent": src, "mode": "clean", "model": "klein", "loops": sq(48, 48, 152, 152), **k}).json()["board"]["pieces"][-1]["takes"][-1]["job"]
     return next(j for j in server.state["jobs"] if j["id"] == jid)["params"]
 check(q(whole=True).get("whole") is True and "whole" not in q(), "finishing hidden parts is passed on to the job, only when asked for")
+import boards; w = boards.wording
+check((w("redraw", False, 5), w("redraw", False, 13), w("clean", False, 13), w("regenerate", False, 13), w("clean", True, 13)) == ("redraw_prompt", "redraw_small_prompt", "clean_prompt", "regenerate_prompt", "whole_prompt") and all(boards.DEFAULT_RIP[w(m, False, k)] for m in ("redraw", "clean", "regenerate") for k in (1, 13)), "a small piece is redrawn with its own wording")
 print(f"{fails} failed"); sys.stdout.flush(); os._exit(bool(fails))

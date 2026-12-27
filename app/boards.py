@@ -25,7 +25,7 @@ MAX_PIXELS = 100_000_000
 cutting = threading.Semaphore(1)
 
 DEFAULT_RIP = {
-    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). whole_prompt: the same when it also finishes cut-off and hidden parts. left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons.",
+    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). whole_prompt: the same when it also finishes cut-off and hidden parts. left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons. redraw_small_prompt: Redraw for a small piece.",
     "model": "klein",
     # no "photo" or "studio" in these: either word turns a painting into a photograph
     "clean_prompt": "Image 1 shows {name}, roughly cut out of a larger picture; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
@@ -41,15 +41,21 @@ DEFAULT_RIP = {
                     "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
                    "The same materials, colours, lighting and style as the rest of the picture. Add no new objects.",
-    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again as a clean, sharp, finished picture in the same medium and art style as image 1: "
-                     "the same line work, brushwork and surface texture, the same design, shapes, proportions, colours, materials and camera angle. "
-                     "Correct ragged edges, blur and smudged detail. {note} "
+    # "clean", "sharp" and "finished" in here make klein ink thick black outlines
+    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again in the same medium and art style as image 1: the same design, shapes, proportions, materials and camera angle. "
+                     "Every line keeps the thickness, softness and colour it has in image 1, and every colour keeps the same lightness and strength. The same brushwork and surface texture. "
+                     "Tidy ragged edges, blur and smudged detail. {note} "
                      "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
+    # a tiny piece is blurred by enlarging it: with the wording above the blur stays
+    "redraw_small_prompt": "Restore image 1, a picture of {name}. Keep the picture as it is: the same drawing, the same soft or hard lines in the same line colours, the same light and dark values, "
+                           "the same colours, brushwork and surface texture. Only repair ragged edges, blur and smudged detail. {note} "
+                           "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "regenerate_prompt": "Image 1 shows {name}. Design a new version of it: the same kind of object with the same purpose, medium, art style and overall colours, "
                          "but with its own shapes and details rather than a copy. {note} "
                          "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "focus_prompt": "This is a close-up of part of {name}, which image 1 shows whole. Repaint this part: {note} "
                     "Keep the camera angle, lighting, colours and style of the rest, and join up with what is around it. Plain white background where there is no object."}
+SMALL = 8        # a piece enlarged more than this for the image model is redrawn with redraw_small_prompt
 MADE = {"clean": "clean up", "redraw": "redraw", "regenerate": "regenerate", "focus": "focus", "upscale": "upscale"}     # takes made by a job
 
 def cfg(): return {**DEFAULT_RIP, **S.config().get("rip", {})}
@@ -274,6 +280,10 @@ def finish_take(bid, pid, tid, src, remark=""):
         write(b)
     return os.path.join(d, f)
 
+def wording(mode, whole=False, scale=1):
+    """Which prompt of config.json's `rip` a job uses. scale: how much the piece was enlarged for the image model."""
+    return "whole_prompt" if whole else "redraw_small_prompt" if mode == "redraw" and scale > SMALL else mode + "_prompt"
+
 def run_rip(job):
     """Clean up: an image model redraws the outlined part, then (optionally) paints the gap it leaves.
     Redraw and Regenerate do the same with a whole take. Focus repaints only the outlined part of a take. Upscale
@@ -322,9 +332,9 @@ def run_rip(job):
             return keep(p, at("piece.png"), got.get("note", ""))
         whole = mode == "clean" and p.get("whole")
         like = ["--shape"] if mode in ("clean", "redraw") and not whole else []       # a regenerated or finished piece has its own shape
-        step("outline", *helper("ref", src, outline, at("ref.png"), *like, *([at("shape.png")] if like else []), *(["--whole"] if whole else [])))
+        got = step("outline", *helper("ref", src, outline, at("ref.png"), *like, *([at("shape.png")] if like else []), *(["--whole"] if whole else [])))
         with Image.open(at("ref.png")) as im: size = im.size
-        draw("redraw", words("whole_prompt" if whole else mode + "_prompt", note), size, at("drawn.png"), [at("ref.png")])
+        draw("redraw", words(wording(mode, whole, got.get("scale", 1)), note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
         step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
         keep(p, at("piece.png"))

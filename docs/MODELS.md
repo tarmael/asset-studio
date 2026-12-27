@@ -84,7 +84,7 @@ Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder`
 - `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`.
 - `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
 
-- `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `whole_prompt` (Clean up that also finishes hidden parts), `left_prompt`, `redraw_prompt`,
+- `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `whole_prompt` (Clean up that also finishes hidden parts), `left_prompt`, `redraw_prompt`, `redraw_small_prompt` (Redraw for a small piece, one enlarged more than 8 times),
   `regenerate_prompt`, `focus_prompt`.
 
 All are optional in `config.json`; missing keys use the built-in defaults.

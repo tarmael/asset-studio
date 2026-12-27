@@ -220,7 +220,7 @@ def ref(a):
         solid = Image.fromarray((lift(img, loops, "auto")[1] * 255).astype(np.uint8)).crop(box).resize(part.size, Image.LANCZOS)
         shape = Image.new("L", (W, H), 0); shape.paste(solid, at); shape.save(a.shape)
     page.convert("RGB").save(a.out)
-    return {"width": W, "height": H}
+    return {"width": W, "height": H, "scale": round(k, 2)}
 
 def solid_inside(rgb, alpha):
     """On a plain page, what clearly isn't the page and isn't at an edge is solid: no half see-through skin."""
