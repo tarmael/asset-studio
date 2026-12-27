@@ -49,7 +49,7 @@ header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.3px}
 .tf.set label{color:var(--acc)}
 .tf.set input,.tf.set select{border-color:var(--acc)}
 .tf :invalid{border-color:var(--bad)!important}
-.fan{margin-left:auto;display:flex;align-items:center;gap:8px}
+.fan{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .fan input[type=range]{width:150px;accent-color:var(--acc)}
 .tabs.ws{margin:0}.tabs.ws button{font-size:14px;padding:6px 14px;white-space:nowrap}
 audio{width:100%;margin-top:6px}
@@ -233,12 +233,14 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 .strip a,.strip .tk{flex:none;width:112px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel2);color:var(--dim);font:12px system-ui;text-decoration:none;padding:0;cursor:pointer;text-align:left}
 .strip a.on,.strip .tk.on{border-color:var(--acc);color:var(--text)}
 .strip img,.strip .noimg{display:block;width:100%;height:78px;object-fit:cover}
+.riphead .btn{flex:none;overflow-wrap:normal;white-space:nowrap}
 .strip a>span,.strip .tk>span:last-child{display:block;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ripmain{display:flex;gap:14px;flex-wrap:wrap}
 .ripshow{flex:1 1 380px;min-width:0;min-height:240px;display:grid;place-items:center;border-radius:8px;background-color:#0003;overflow:hidden}
 .ripshow img{max-width:100%;max-height:62vh;display:block;cursor:zoom-in}
 .ripside{flex:0 1 230px;display:flex;flex-direction:column;gap:8px}
 .ripside .btn{text-align:center;text-decoration:none}
+.strip .tk>span:last-child{white-space:normal}
 .ripside .go{margin:0}
 .ripside .tabs{margin:0}
 .riphead{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:16px;overflow-wrap:anywhere}
@@ -257,6 +259,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 .areactl label.inline{margin:0}
 @media(max-width:1100px){.ws-rip,.ws-home,.ws-home.wide{grid-column:auto}}
 @media(max-width:700px){.tabs.ws{width:100%}.tabs.ws button{padding:7px 2px;font-size:13px}.grid,.grid.folders,.grid.boards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+@media(max-width:1000px){.areawrap canvas{height:min(52vh,700px)}}
 @media(max-width:700px){.areawrap canvas{flex-basis:100%;height:50vh}.ripside{flex-basis:100%}}
 .trouble{margin:10px 16px 0;padding:9px 13px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);font-size:14px}
 .clips{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:2}
@@ -510,6 +513,22 @@ const when = x => { if (!x) return ""; const off = S?.utc_offset ?? 0, here = of
   const d = here ? new Date(x) : new Date(Date.parse(x + "Z") - off * 60000); return isNaN(d) ? "" : d.toLocaleString(undefined, {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"}) };
 const madeAt = o => { const t = when(o.made || o.job?.finished || o.job?.created); return t ? `<br><time title="When it was made">${t}</time>` : "" };
 const fileUrl = p => "file?path=" + encodeURIComponent(p);
+// 3D previews (model-viewer data-src=...) are 10-30 MB each and a browser opens only 6 connections to a server, so they load
+// when they come into view, two at a time: the rest of the page never has to wait behind them
+const mvWant = new Set(), mvBusy = new Set();
+function mvNext() {
+  for (const set of [mvWant, mvBusy]) for (const el of set) if (!el.isConnected) set.delete(el);
+  for (const el of mvWant) {
+    if (mvBusy.size >= 2) return;
+    mvWant.delete(el); mvBusy.add(el); mvSeen.unobserve(el);
+    for (const e of ["load", "error"]) el.addEventListener(e, () => { mvBusy.delete(el); mvNext() }, {once: true});
+    el.setAttribute("loading", "eager"); el.setAttribute("src", el.dataset.src);
+  }
+}
+const mvSeen = new IntersectionObserver(list => { for (const x of list) x.isIntersecting ? mvWant.add(x.target) : mvWant.delete(x.target); mvNext() }, {rootMargin: "150px"});
+new MutationObserver(list => { let gone = false;
+  for (const m of list) { gone ||= m.removedNodes.length > 0; for (const n of m.addedNodes) if (n.querySelectorAll) for (const el of [n, ...n.querySelectorAll("model-viewer[data-src]")]) if (el.matches("model-viewer[data-src]")) mvSeen.observe(el) }
+  if (gone) mvNext() }).observe(document.documentElement, {childList: true, subtree: true});
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 // act = {label, fn}: a button in the toast (e.g. Undo), shown a little longer
 function toast(m, act) {
@@ -779,7 +798,7 @@ const imageCard = o => `<div class="card">
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
       </div></div>`;
 const modelCard = o => `<div class="card">
-      <model-viewer src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" loading="lazy" data-zoom3d="${esc(o.path)}"></model-viewer>
+      <model-viewer data-src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" data-zoom3d="${esc(o.path)}"></model-viewer>
       <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.material ? "material preview" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${o.seconds}s` : ""}${madeAt(o)}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         ${o.rigged ? !o.joints ? "" : `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `

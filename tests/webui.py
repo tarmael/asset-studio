@@ -148,7 +148,7 @@ def scenario(me):
         p.locator("#olgo", has_text="Rip next piece").wait_for(timeout=30000); modal.locator("[data-close]").click(); p.locator("#rip .card b", has_text="Lid").wait_for()
         me.piece("Lid"); p.locator("#rip nav a", has_text="Crate").click(); p.locator(".riphead b", has_text="Crate").wait_for()
     def cleanup():
-        p.locator("#rerip").click(); p.wait_for_timeout(400); modal.locator(".opts label", has_text="Clean up").click(); assert p.locator("#olwhole").is_checked(), "a piece of a photo gets its hidden parts"; js = me.queue(p.locator("#olgo").click); assert any(j["params"].get("whole") for j in js), "and the job knows"; modal.wait_for(state="hidden"); p.locator("[data-take]").nth(1).wait_for(); p.wait_for_function("document.querySelector('#ripimg')")
+        p.locator("#rerip").click(); p.wait_for_timeout(400); modal.locator(".opts label", has_text="Clean up").click(); assert p.locator("#olwhole").is_checked(), "a piece of a photo gets its hidden parts"; js = me.queue(p.locator("#olgo").click); assert any(j["params"].get("whole") for j in js), "and the job knows"; modal.wait_for(state="hidden"); p.locator("[data-take]").nth(1).wait_for(); p.locator(".ripside .hint", has_text="hidden parts finished").wait_for(); p.locator("#rerip").click(); assert p.locator("#olwhole").is_checked(), "ripping that take again keeps the setting"; modal.locator("[data-close]").click(); p.wait_for_function("document.querySelector('#ripimg')")
     def redraw():
         p.locator('[data-remake="redraw"]').click(); p.locator("#rmnote").fill("remove the rust"); me.queue(modal.get_by_role("button", name="Redraw").click); p.locator("[data-take]").nth(2).wait_for()
         p.locator("[data-take]").first.click(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for()
@@ -167,6 +167,11 @@ def scenario(me):
     def upload():
         tab("home"); p.locator("#fup").click(); p.locator("#upfile").set_input_files(T + "/crate.obj"); modal.get_by_role("button", name="Upload").click(); modal.wait_for(state="hidden", timeout=30000)
         shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first; m.scroll_into_view_if_needed(); p.wait_for_timeout(500); m.click()
+        slow = []; p.route("**/file?path=slow*", lambda r: slow.append(r))        # downloads that take for ever
+        p.evaluate("""() => { const box = document.createElement('div'); box.id = 'slowbox'; box.style = 'position:fixed;top:0;left:0';
+            box.innerHTML = [...Array(8).keys()].map(i => `<model-viewer data-src="file?path=slow${i}"></model-viewer>`).join(''); document.body.append(box) }"""); p.wait_for_timeout(500)
+        got = p.locator("#slowbox [src]").count(); assert got == 2, f"3D previews load two at a time, not {got}"
+        p.evaluate("document.querySelector('#slowbox').remove()"); [r.abort() for r in slow]; p.unroute("**/file?path=slow*")
         with p.expect_download(timeout=60000) as d: p.locator('.exmenu [data-to="godot"]').click()
         assert os.path.getsize(d.value.path()) > 500, d.value.suggested_filename
     def cover():

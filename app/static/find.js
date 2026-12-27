@@ -35,7 +35,7 @@ async function pickDialog(x, t) {
         <label class="inline" id="fdpartbox"><input type="checkbox" id="fdparts"> Show parts of things too</label>
         <div class="fdlist" id="fdlist"></div>
         <div class="opts two">${optCard("radio", "fdmode", "exact", true, "Exact", "Keeps the picture's own pixels. Takes seconds.")}
-          ${models.length ? optCard("radio", "fdmode", "clean", false, "Clean up", "An image model redraws each one, finishing hidden parts. A job for each.") : ""}</div>
+          ${models.length ? optCard("radio", "fdmode", "clean", false, "Clean up", "An image model redraws each one, clean and sharp. A job for each.") : ""}</div>
         <div id="fdclean" hidden>${wholeBox("fdwhole", !t, !!t)}<label for="fdmodel">Image model</label><select id="fdmodel">${modelOptions()}</select></div>
         <div class="areago-bar"><button class="go" id="fdgo"></button></div>
       </div></div></div>`);

@@ -170,7 +170,7 @@ def view(b):
     for p in b["pieces"]:
         takes = []
         for t in p["takes"]:
-            v = {k: t[k] for k in ("id", "mode", "edge", "note", "remark", "model", "seed", "loops", "parent_take", "from", "focus", "strength", "job", "created", "w", "h", "cut") if t.get(k) is not None}
+            v = {k: t[k] for k in ("id", "mode", "edge", "note", "remark", "model", "seed", "loops", "parent_take", "from", "focus", "strength", "whole", "job", "created", "w", "h", "cut") if t.get(k) is not None}
             if t.get("file"): v |= {"status": "done", "white": path(os.path.splitext(t["file"])[0] + "_white.png")} | pics(t["file"])
             else:
                 st, err = jobs.get(t.get("job"), ("failed", "its job was removed from the list"))

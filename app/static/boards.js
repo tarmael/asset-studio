@@ -21,6 +21,7 @@ async function ripLoad() {
   const m = location.hash.match(/^#board\/([0-9a-f]+)(?:\/([0-9a-f]+))?/), seq = ++ripSeq;
   const next = {board: m?.[1] || null, item: m?.[2] || null};
   if (next.board !== R.board || next.item !== R.item) R = {...R, ...next, take: null};
+  if (!$("#rip").firstChild || (R.board && B?.id !== R.board)) $("#rip").innerHTML = `<div class="empty" role="status">Loading…</div>`;
   try {
     if (R.board) { const b = await bApi("/" + R.board); if (seq !== ripSeq) return; B = b;
       if (!within(B.folders, F)) { F = B.folders.find(folderOf) || "unsorted"; drawPlace() } }
@@ -127,7 +128,7 @@ function itemHtml() {
         <div class="meta"><b>${esc(o.job.name)}</b>${o.view === "left" ? "side" : esc(o.view)} · ${esc(o.model)}${madeAt(o)}</div>
         <div class="acts">${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}">→ 3D from all views</button>` : ""}<a class="btn s" href="${fileUrl(o.path)}" download>⇩</a></div></div>`).join("")}</div>` : ""}
     ${made.length || making.length ? `<h3 class="riph">${made.length ? "3D models" : "Being made"}</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
-      <div class="grid">${made.map(o => `<div class="card"><model-viewer src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" loading="lazy"></model-viewer>
+      <div class="grid">${made.map(o => `<div class="card"><model-viewer data-src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none"></model-viewer>
         <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}${madeAt(o)}</div>
         <div class="acts"><button class="btn s" data-big="${esc(o.path)}">Enlarge</button><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div></div>`).join("")}</div>` : ""}
     <h3 class="riph">Pieces ripped out of this</h3>
@@ -206,7 +207,7 @@ const remake = (x, body) => ripTry(async () => { const r = await bApi(`/${B.id}/
 
 // ---------- the pencil: loose loops that close themselves; each loop adds to the selection or erases from it
 const wholeBox = (id, on, part) => `<label class="inline"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> Finish cut-off and hidden parts</label>
-  <div class="hint">Draws what the picture's edge or something in front hides. Those parts are invented. ${part ? "On a part of a piece it often draws the rest of the piece too, or loses its colours." : "Untick to keep the visible shape."}</div>`;
+  <div class="hint">Draws what the picture's edge or something in front hides. Those parts are invented. Without it, the piece keeps the shape you can see. ${part ? "On a part of a piece it often draws the rest of the piece too, or loses its colours." : ""}</div>`;
 function outlineDialog(parent, ptake, piece, from, focus) {        // focus: redo the outlined part of this take
   const pic = parent.takes ? ptake : parent;
   if (!pic?.path) return toast("The picture this was ripped from is gone");
@@ -224,7 +225,7 @@ function outlineDialog(parent, ptake, piece, from, focus) {        // focus: red
         <label for="olmodel">Image model</label><select id="olmodel">${modelOptions(ptake.model)}</select>
         <div class="areago-bar"><button class="go" id="olgo">Redo this part</button></div>` : `<label for="olname">Name</label><input type="text" id="olname" maxlength="80" placeholder="what it is, e.g. mechanised claw" value="${esc(piece?.name)}">
         <div class="opts two">${optCard("radio", "olmode", "exact", from?.mode !== "clean", "Exact", "Keeps the picture's own pixels. Takes seconds.")}
-          ${models.length ? optCard("radio", "olmode", "clean", from?.mode === "clean", "Clean up", "An image model redraws it, finishing hidden parts. Joins the queue; details can change.") : ""}</div>
+          ${models.length ? optCard("radio", "olmode", "clean", from?.mode === "clean", "Clean up", "An image model redraws it, clean and sharp. Joins the queue; details can change.") : ""}</div>
         <div id="olclean">${wholeBox("olwhole", from?.mode === "clean" ? !!from.whole : !parent.takes, !!parent.takes)}<label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.mode === "clean" ? from.note : "")}" placeholder="e.g. finish the hidden left side, remove the rust">
           <label for="olmodel">Image model</label><select id="olmodel">${modelOptions(from?.model)}</select></div>
         <label class="inline" id="olautobox"><input type="checkbox" id="olauto" ${from?.edge === "line" ? "" : "checked"}> Find the object's edge inside my outline</label>

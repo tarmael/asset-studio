@@ -35,7 +35,7 @@ function coverDialog() {
     <div class="hint">Choose a picture to crop, or a 3D model to take a snapshot of.</div>
     <div class="acts"><button class="btn s" id="covup">⇧ Upload a picture…</button>${f.cover ? `<button class="btn s" id="covauto" title="Go back to showing the newest picture">Use the newest picture</button>` : ""}<button class="btn s" data-close>Cancel</button></div>
     ${part("Images", pics.map(o => `<button class="card" data-covimg="${esc(o.path)}"><img src="${fileUrl(o.path)}" loading="lazy" alt=""><span class="meta"><b>${name(o.path)}</b></span></button>`))}
-    ${part("3D models", models.map(o => `<button class="card" data-cov3d="${esc(o.path)}"><model-viewer src="${fileUrl(o.path)}" interaction-prompt="none" loading="lazy"></model-viewer><span class="meta"><b>${name(o.path)}</b></span></button>`))}
+    ${part("3D models", models.map(o => `<button class="card" data-cov3d="${esc(o.path)}"><model-viewer data-src="${fileUrl(o.path)}" interaction-prompt="none"></model-viewer><span class="meta"><b>${name(o.path)}</b></span></button>`))}
     ${all.length ? "" : `<div class="empty">Nothing in this ${f.parent ? "folder" : "project"} yet. Upload a picture instead.</div>`}</div>`);
   const m = $("#modal"); m.querySelector("[data-close]").onclick = closeModal; m.querySelector("[data-close]").focus();
   $("#covup").onclick = () => chooseFiles(false, ([p]) => coverCrop(URL.createObjectURL(p)));
