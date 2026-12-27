@@ -89,7 +89,8 @@ r = c.post("/api/update/now"); u = c.get("/api/update").json()
 check(r.status_code == 200 and u["phase"] == "queued" and u["ahead"] == 2, f"an update waits behind the jobs before it: {u['phase']}, {u.get('ahead')} ahead")
 after = c.post("/api/t2i", json={"prompt": "slow after", "models": ["klein"]}).json()["id"]
 check(c.post("/api/update/check").status_code == 409, "only one update at a time")
-up = wait(r.json()["job"]); time.sleep(0.2)
+up = wait(r.json()["job"]); end = time.time() + 10
+while not restarts and time.time() < end: time.sleep(0.05)      # the worker lets uploads and the inbox finish first
 check(up["status"] == "done" and up["result"] == "v9.0.0 installed." and installed == ["v9.0.0"], "it installs when its turn comes")
 check(len(restarts) == 1 and restarts[0].count("queued") == 1 and "running" not in restarts[0], "it restarts before the next job, with nothing running")
 check(wait(after)["status"] == "done", "the jobs behind it carry on")
