@@ -94,6 +94,23 @@ button.go{width:100%;margin-top:14px}
 .job .n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .job .d{grid-column:1/-1;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .job .acts{display:flex;gap:4px}
+.job .jd{grid-column:1/-1;display:flex;gap:8px;align-items:center;min-width:0}
+.job .jd>div{min-width:0;flex:1}
+.job .jd .d{display:block}
+.job .jl{color:inherit;text-decoration:none}
+.job .jl:hover,.job .jl:focus-visible{color:var(--acc);text-decoration:underline}
+.job .jp{flex:none;line-height:0}
+.job .jp:empty{display:none}
+.job .jp img,.note img{width:44px;height:44px;object-fit:contain;border-radius:6px;background:var(--bg);flex:none}
+#notes{position:fixed;right:14px;bottom:14px;z-index:11;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 28px))}
+.note{display:flex;gap:10px;align-items:center;background:var(--panel2);border:1px solid var(--ok);border-radius:8px;padding:8px 10px;box-shadow:0 4px 16px #0008}
+.note.bad{border-color:var(--bad)}
+.note .nt{flex:1;min-width:0;font-size:13px}
+.note .nt b,.note .nt span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note .nt span{color:var(--dim);font-size:12px}
+.note.bad .nt span{color:var(--bad);white-space:normal;max-height:5em}
+.note .btn{flex:none;text-decoration:none}
+.card.found{outline:3px solid var(--acc);outline-offset:2px}
 .job.running{border-color:var(--acc)}
 .job.failed .d{color:var(--bad);white-space:normal}
 .bar{grid-column:1/-1;height:5px;background:var(--bg);border-radius:3px;overflow:hidden}
@@ -241,6 +258,8 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 .ripside{flex:0 1 230px;display:flex;flex-direction:column;gap:8px}
 .ripside .btn{text-align:center;text-decoration:none}
 .strip .tk>span:last-child{white-space:normal}
+.strip .tk .use{color:var(--ok);font-weight:700}
+.usebox{border:1px solid var(--acc);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;font-size:13px}
 .ripside .go{margin:0}
 .ripside .tabs{margin:0}
 .riphead{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:16px;overflow-wrap:anywhere}
@@ -495,12 +514,14 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 
 <div class="modal" id="modal"></div>
 <div id="toast"></div>
+<div id="notes" role="status" aria-live="polite"></div>
 
 <script src="boards.js"></script>
 <script src="folders.js"></script>
 <script src="export.js"></script>
 <script src="crop.js"></script>
 <script src="find.js"></script>
+<script src="jobs.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -595,7 +616,7 @@ $("#ago").onclick = async () => {
   } catch (e) { toast(e.message) }
 };
 let lastAudioKey = "", audioBuilt = false;
-const audioCard = o => `<div class="card audiocard">
+const audioCard = o => `<div class="card audiocard" data-card="${esc(o.path)}">
       <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${o.seconds}s${madeAt(o)}</div>
       <div class="hint" style="margin:4px 0">${esc((o.job.params.prompt || "").slice(0, 160))}</div>
       <audio controls preload="none" src="${fileUrl(o.path)}"></audio>
@@ -662,7 +683,7 @@ async function refresh() {
   buildTex();
   if (!dragId) renderQueue();
   if (!routed) { routed = true; route() }
-  renderResults(); ripTick(); homeTick();
+  renderResults(); ripTick(); homeTick(); jobsTick();
 }
 
 // ---------- queue
@@ -705,7 +726,7 @@ function renderQueue() {
   const keep = new Set(past.filter(j => j.status === "done").slice(0, 8));
   const history = past.filter(j => j.status !== "done" || keep.has(j));
   const shown = [...running, ...waiting, ...history];
-  const sig = [running, waiting, history].map(g => g.map(j => [j.id, j.status, j.error, j.outputs.length].join(":")).join("|")).join("#");
+  const sig = [running, waiting, history].map(g => g.map(j => [j.id, j.status, j.error, j.outputs.length, homeOf(j)?.hash].join(":")).join("|")).join("#");
   if (sig === lastQueueSig) return patchQueue(shown);
   lastQueueSig = sig;
   const group = (title, list, empty) => `<div class="qgroup"><h3>${title}${list.length ? ` <span class="cnt">${list.length}</span>` : ""}</h3>
@@ -719,15 +740,15 @@ function jobCard(j) {
     const q = j.status === "queued", run = j.status === "running", drag = q && me.can.queue;
     return `<div class="job ${j.status}" data-id="${j.id}" ${drag ? 'draggable="true"' : ""}>
       <span class="k ${j.kind}">${q ? '<span class="grip">⋮⋮</span>' : ""}${kindLabel[j.kind]}</span>
-      <span class="n" title="${esc(j.name)}${j.user ? " · queued by " + esc(j.user) : ""}">${esc(j.name)}${j.user && j.user !== me.name ? ` <span class="hm">${esc(j.user)}</span>` : ""}</span>
+      <span class="n" title="${esc(j.name)}${j.user ? " · queued by " + esc(j.user) : ""}">${jobLink(j, esc(j.name), "jl") || esc(j.name)}${j.user && j.user !== me.name ? ` <span class="hm">${esc(j.user)}</span>` : ""}</span>
       <span class="acts">
         ${(q || run) && mine ? `<button class="btn s" data-act="cancel">${run ? "Stop" : "Cancel"}</button>` : ""}
         ${["failed", "cancelled"].includes(j.status) && mine ? `<button class="btn s" data-act="retry">Retry</button>` : ""}
         ${!q ? `<button class="btn s" data-hist title="Everything this job came from and everything made from it">History</button>` : ""}
         ${!run && mine ? `<button class="btn s" data-act="remove" title="Remove from the list (its results are kept)">✕</button>` : ""}
       </span>
-      <span class="d">${statusText(j)}</span>
-      ${!q && !run && j.finished ? `<time class="d t" title="${j.started ? "Started " + when(j.started) : ""}">${when(j.finished)}</time>` : ""}
+      <div class="jd">${!q && !run && picOf(j) ? jobLink(j, jobPic(j), "jp") : ""}<div><span class="d">${statusText(j)}</span>
+      ${!q && !run && j.finished ? `<time class="d t" title="${j.started ? "Started " + when(j.started) : ""}">${when(j.finished)}</time>` : ""}</div></div>
       ${run ? `<div class="bar"><i style="width:${Math.max(3, j.overall ?? 0)}%"></i></div>` : ""}
       ${run || j.status === "failed" ? `<details class="log"><summary>log</summary><pre>${esc((j.log || []).slice(-15).join("\n"))}</pre></details>` : ""}
     </div>`;
@@ -785,7 +806,7 @@ const fileBtns = o => o.job.status === "running" ? "" : placeBtns({path: o.path}
   (myFile(o) ? `<button class="btn s del" data-del="${esc(o.path)}" title="Delete this file" aria-label="Delete">✕</button>` : "");
 const canTurn = () => (S.edit_models || []).length > 0;
 const viewSet = o => o.view && o.job.params.turnaround && o.job.status !== "running" && ["front", "back"].every(v => o.job.outputs.some(x => x.view === v && x.model === o.model));
-const imageCard = o => `<div class="card">
+const imageCard = o => `<div class="card" data-card="${esc(o.path)}">
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
       <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${o.seconds}s`)}${madeAt(o)}</div>
       <div class="acts">
@@ -799,7 +820,7 @@ const imageCard = o => `<div class="card">
         ${WS === "home" && canFolder(folderOf(F)) && folderOf(F).cover !== o.path ? `<button class="btn s" data-cover="${esc(o.path)}" title="Show this image on the folder">Set as cover</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>${fileBtns(o)}
       </div></div>`;
-const modelCard = o => `<div class="card">
+const modelCard = o => `<div class="card" data-card="${esc(o.path)}">
       <model-viewer data-src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" data-zoom3d="${esc(o.path)}"></model-viewer>
       <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.material ? "material preview" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${o.seconds}s` : ""}${madeAt(o)}</div>
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
@@ -810,7 +831,7 @@ const modelCard = o => `<div class="card">
         ${o.method ? `<button class="btn s" data-area="${esc(o.path)}" title="Brush over part of this model and repaint just that part with klein/qwen, guided by the reference images (new file, this one is kept)">Repaint area…</button>` : ""}
         ${o.material || o.job.status === "running" ? `<a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a>` : exportBtn(o.path)}${fileBtns(o)}</div>
     </div>`;
-const packCard = o => `<div class="card">
+const packCard = o => `<div class="card" data-card="${esc(o.path)}">
       <div class="noimg fico" aria-hidden="true">🗜</div>
       <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}${madeAt(o)}</div>
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .zip</a>${fileBtns(o)}</div></div>`;

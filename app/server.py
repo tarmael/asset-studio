@@ -3,10 +3,10 @@
 Jobs come from the web UI or from the inbox folders and run one at a time, top of the
 queue first. The queue is saved to /data/queue.json, so it survives restarts.
 """
-import hashlib, hmac, io, json, os, random, re, secrets, shutil, signal, subprocess, sys, threading, time, urllib.parse, uuid
+import functools, hashlib, hmac, io, json, os, random, re, secrets, shutil, signal, subprocess, sys, threading, time, urllib.parse, uuid
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
@@ -1478,6 +1478,8 @@ def crop_js(): return script("crop.js")
 
 @app.get("/find.js")
 def find_js(): return script("find.js")
+@app.get("/jobs.js")
+def jobs_js(): return script("jobs.js")
 @app.get("/export.js")
 def export_js(): return script("export.js")
 
@@ -2369,6 +2371,20 @@ def api_file(path: str):
     if not readable(path) or not os.path.isfile(path):
         raise HTTPException(404)
     return FileResponse(path, filename=os.path.basename(path) if path.endswith((".glb", ".zip")) else None)
+
+@functools.lru_cache(maxsize=512)
+def small(path, changed):
+    with Image.open(path) as im:
+        im.draft("RGB", (192, 192)); im = im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"); im.thumbnail((96, 96)); out = io.BytesIO(); im.save(out, "WEBP", quality=80)
+    return out.getvalue()
+
+@app.get("/api/thumb")
+def api_thumb(path: str):
+    """A picture at most 96 px large, for lists."""
+    if not readable(path) or not os.path.isfile(path): raise HTTPException(404)
+    try: data = small(path, os.path.getmtime(path))
+    except (OSError, ValueError): raise HTTPException(415, "not a picture")
+    return Response(data, media_type="image/webp", headers={"Cache-Control": "private, max-age=3600"})
 
 # ---------------------------------------------------------------- account endpoints
 def me():

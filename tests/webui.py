@@ -73,6 +73,7 @@ def start(T, py):
 class Person:
     def __init__(self, page, url, T): self.p, self.url, self.T, self.n, self.bad = page, url, T, 0, 0
     def state(self): return json.load(urllib.request.urlopen(self.url + "/api/state", timeout=20))
+    def post(self, path, body): return urllib.request.urlopen(urllib.request.Request(self.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}))
     def step(self, what, fn):
         t = time.time(); self.n += 1
         try: fn(); print(f"ok   {what}  ({time.time() - t:.1f}s)", flush=True)
@@ -138,7 +139,7 @@ def scenario(me):
         at = lambda x, y: p.mouse.click(b["x"] + b["width"] / 2 + (x - 450) * s, b["y"] + b["height"] / 2 + (y - 300) * s)
         at(150, 180); at(680, 300); p.locator("#fdgo", has_text="Rip 1 piece").wait_for(); p.locator("#fdundo").click(); p.locator("#fdgo", has_text="Rip 2 pieces").wait_for()
         p.locator('[data-fm="pick"]').click(); at(680, 300); p.locator("#fdgo", has_text="Rip 1 piece").wait_for(); at(680, 300); p.locator("#fdgo", has_text="Rip 2 pieces").wait_for()
-        p.locator("#fdlist input[type=text]").nth(0).fill("Box"); p.locator("#fdgo").click(); modal.wait_for(state="hidden"); p.locator('#rip .card b[title="Box"]').wait_for(); assert p.locator("#rip .card").count() == 2
+        p.locator("#fdlist input[type=text]").nth(0).fill("Box"); p.locator("#fdgo").click(); modal.wait_for(state="hidden"); p.locator('#rip .card b[title="Box"]').wait_for(); assert p.locator("#rip .card").count() == 2; assert p.locator("#notes .note", has_text="scene").count() == 0, "no note for what is already on the page"
         p.locator("#findpick").wait_for(); p.wait_for_function("document.querySelector('#ripimg')?.naturalWidth === 900")
     def exact():
         p.locator("#ripnew").click(); p.wait_for_timeout(400); assert p.locator("#olgo").is_disabled(), "nothing outlined yet"
@@ -156,6 +157,18 @@ def scenario(me):
     def redraw():
         p.locator('[data-remake="redraw"]').click(); p.locator("#rmnote").fill("remove the rust"); me.queue(modal.get_by_role("button", name="Redraw").click); p.locator("[data-take]").nth(2).wait_for()
         p.locator("[data-take]").first.click(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for()
+        assert p.locator("[data-take] .use").count() == 1 and p.locator('[data-take][aria-pressed="true"] .use').count() == 0, "looking at a take doesn't pick it"
+        p.reload(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for(); p.locator("#usebox", has_text="Take 3 is in use").wait_for()
+        p.locator("#usetake").click(); p.locator('[data-take][aria-pressed="true"] .use').wait_for(); assert p.locator("#usebox").count() == 0
+    def links():
+        p.locator("#place a").first.click(); p.locator("#home .folder").first.wait_for()
+        me.queue(lambda: me.post("/api/t2i", {"prompt": "a blue jug", "name": "blue-jug", "models": ["klein"]})); n = p.locator("#notes .note", has_text="blue-jug"); n.wait_for()
+        n.get_by_text("View").click(); p.locator("#place b, #place a", has_text="Unsorted").first.wait_for(); p.locator(".ws-visual .card.found", has_text="blue-jug").wait_for(); assert n.count() == 0, "the note goes once followed"
+        p.locator("#place a").first.click(); p.locator("#home .folder").first.wait_for(); j = p.locator("#queue .job.done", has_text="blue-jug"); assert j.locator(".jp img").evaluate("async i => { await i.decode(); return i.naturalWidth }") <= 96
+        p.locator("#queue .job.done", has_text="Crate").first.locator(".jl").click(); p.locator(".riphead b", has_text="Crate").wait_for()
+        p.evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true})"); me.queue(lambda: me.post("/api/t2i", {"prompt": "a green cup", "name": "green-cup", "models": ["klein"]}))
+        p.wait_for_function("document.title.startsWith('(1 done)')"); p.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))"); assert p.title() == "Asset Studio", p.title()
+        p.locator("#notes .note", has_text="green-cup").get_by_label("Dismiss").click()
     def turn_piece():
         p.locator("#rip [data-turn]").click(); me.queue(modal.get_by_role("button", name="Add to queue").click); modal.wait_for(state="hidden")
         p.locator("#rip h3", has_text="Turnarounds").wait_for(); p.locator("#rip [data-set3d]").nth(2).wait_for()
@@ -192,7 +205,7 @@ def scenario(me):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
-                     ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
+                     ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
                      ("pick a cover photo", cover), ("share a result with a folder", share), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)): me.step(what, fn)
 
 def main():

@@ -30,6 +30,8 @@ try:
     check(new("props", gob["id"])["dir"] == "props (2)" and new("Unsorted")["dir"] != "Unsorted" and new("../../x")["dir"].count("/") == 0, "names that clash or can't be a folder name")
     j = result("claw", folder=props["id"]); o = j["outputs"][0]
     check(rel(o["path"]) == "library/Goblin- game-/Props/claw.png" and "/jobs/images/done/claw/" in o["work"].replace(os.sep, "/"), f"a result lands in its folder: {rel(o['path'])}")
+    r = c.get("/api/thumb", params={"path": o["path"]}); check(r.status_code == 200 and r.headers["content-type"] == "image/webp", "a small picture for lists")
+    check(c.get("/api/thumb", params={"path": T + "/system/auth.json"}).status_code == 404 and c.get("/api/thumb", params={"path": "/etc/passwd"}).status_code == 404, "but not of files outside the library")
     u = result("loose"); check(rel(u["outputs"][0]["path"]) == "library/Unsorted/loose.png", "no folder: Unsorted")
 
     place("share", o["path"], other["id"]); check(library.places(j, o) == [props["id"], other["id"]] and "Props" in o["path"], "share: in both folders, one file")
