@@ -183,6 +183,7 @@ def scenario(me):
         js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]
     def upload():
         tab("home"); p.locator("#fup").click(); p.locator("#upfile").set_input_files(T + "/crate.obj"); modal.get_by_role("button", name="Upload").click(); modal.wait_for(state="hidden", timeout=30000)
+        shown('#home [data-exmenu]'); p.locator("#queue .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
         shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first; m.scroll_into_view_if_needed(); p.wait_for_timeout(500); m.click()
         slow = []; p.route("**/file?path=slow*", lambda r: slow.append(r))        # downloads that take for ever
         p.evaluate("""() => { const box = document.createElement('div'); box.id = 'slowbox'; box.style = 'position:fixed;top:0;left:0';

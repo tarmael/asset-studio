@@ -9,7 +9,7 @@ function homeOf(j) {
   if (j.kind === "rip" && p.board) return {hash: `board/${p.board}/${p.piece || p.item}${p.take ? "/" + p.take : ""}`};
   const o = mainOut(j); if (!o || j.status === "running") return null;
   const at = placesOf({...o, job: j}), f = at.includes(F) ? F : at[0] || "unsorted";
-  return {hash: `folder/${f}${{audio: "/audio", pack: ""}[o.type] ?? "/visual"}`, path: o.path};
+  return {hash: `folder/${f}${{audio: "/audio", pack: ""}[o.type] ?? "/visual"}`, path: o.path, list: {audio: '[data-ares="all"]', image: '[data-res="images"]', model: '[data-res="models"]'}[o.type]};
 }
 // a small picture for the job: its result, or for a model the picture it was made from
 function picOf(j) {
@@ -20,11 +20,12 @@ const jobPic = j => { const p = picOf(j); return p ? `<img src="${esc(thumbUrl(p
 const jobLink = (j, html, cls) => { const h = homeOf(j); return h ? `<a class="${cls}" href="#${h.hash}" data-open="${j.id}" title="${esc(j.name)}: open the result">${html}</a>` : "" };
 function openJob(id) {
   const j = S.jobs.find(j => j.id === id), h = j && homeOf(j); if (!h) return toast("Its result isn't there any more");
-  R.hash = ""; closeModal(); go(h.hash); if (h.path) reveal(h.path, "#" + h.hash);
+  R.hash = ""; closeModal(); if (h.list) $(h.list).click(); go(h.hash); if (h.path) reveal(h.path, "#" + h.hash);
 }
 // scroll to a result's card once its page is drawn, and light it up
 function reveal(path, hash, until = Date.now() + 5000) {
-  const c = location.hash === hash && [...document.querySelectorAll("[data-card]")].find(e => e.dataset.card === path && e.offsetParent);
+  const [, f, w = "home"] = hash.split("/");               // (the address changes before the page does)
+  const c = location.hash === hash && F === f && WS === w && [...document.querySelectorAll("[data-card]")].find(e => e.dataset.card === path && e.offsetParent);
   if (!c) return void (Date.now() < until && setTimeout(() => reveal(path, hash, until), 80));
   c.scrollIntoView({block: "center"}); c.tabIndex = -1; c.focus({preventScroll: true}); c.classList.add("found"); setTimeout(() => c.classList.remove("found"), 2500);
 }
