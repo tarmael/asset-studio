@@ -42,6 +42,15 @@ async function pickDialog(x, t) {
   const m = $("#modal"), cv = $("#fdc"), cx = cv.getContext("2d"), img = new Image(); let V = {s: 1, x: 0, y: 0}, W = 1, H = 1;
   const seen = () => items.filter(i => parts || i.on || i.part_of === null);
   const path = i => { const p = new Path2D(); for (const l of i.loops) { l.points.forEach(([a, b], k) => k ? p.lineTo(a * W, b * H) : p.moveTo(a * W, b * H)); p.closePath() } return p };
+  // the thing cut out along its outline, small: shows which row is which. Drawn once per thing
+  function thumb(i) {
+    if (i.thumb || !img.naturalWidth) return i.thumb;
+    const t = i.thumb = document.createElement("canvas"), c = t.getContext("2d"), pts = i.loops.flatMap(l => l.points), size = t.width = t.height = 88;
+    let x0 = 1, y0 = 1, x1 = 0, y1 = 0; for (const [a, b] of pts) { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, a); y1 = Math.max(y1, b) }
+    const w = Math.max(1, (x1 - x0) * W), h = Math.max(1, (y1 - y0) * H), s = (size - 6) / Math.max(w, h);
+    c.setTransform(s, 0, 0, s, (size - w * s) / 2 - x0 * W * s, (size - h * s) / 2 - y0 * H * s); c.clip(i.path ||= path(i), "evenodd"); c.drawImage(img, 0, 0, W, H);
+    t.setAttribute("aria-hidden", "true"); return t;
+  }
   function draw() {
     if (!cv.isConnected) return;
     const d = devicePixelRatio || 1, w = Math.round(cv.clientWidth * d), h = Math.round(cv.clientHeight * d); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
@@ -56,8 +65,8 @@ async function pickDialog(x, t) {
   const HINT = {pick: "Click a thing in the picture to tick or untick it.", join: "Click the first thing, then everything that belongs to it. They become one piece."};
   function list() {
     const L = $("#fdlist"), rows = seen().slice().sort((a, b) => b.on - a.on || b.area - a.area), top = L.scrollTop;
-    L.innerHTML = rows.map(i => `<div class="fdrow" data-id="${i.id}"><input type="checkbox" ${i.on ? "checked" : ""} aria-label="Rip this" style="accent-color:${hue(i.id)}"><input type="text" maxlength="80" value="${esc(i.name)}" placeholder="${i.backdrop ? "background" : "name (optional)"}" aria-label="Name"></div>`).join(""); L.scrollTop = top;
-    L.querySelectorAll(".fdrow").forEach(r => { const i = items.find(i => i.id === +r.dataset.id), [c, n] = r.querySelectorAll("input");
+    L.innerHTML = rows.map(i => `<div class="fdrow" data-id="${i.id}"><label style="--hue:${hue(i.id)}"><input type="checkbox" ${i.on ? "checked" : ""} aria-label="Rip this"></label><input type="text" maxlength="80" value="${esc(i.name)}" placeholder="${i.backdrop ? "background" : "name (optional)"}" aria-label="Name"></div>`).join(""); L.scrollTop = top;
+    L.querySelectorAll(".fdrow").forEach(r => { const i = items.find(i => i.id === +r.dataset.id), [c, n] = r.querySelectorAll("input"), pic = thumb(i); if (pic) c.after(pic);
       c.onchange = () => { keep(); i.on = c.checked; paint() }; n.oninput = () => i.name = n.value; r.onmouseenter = n.onfocus = () => { hot = i; draw() }; r.onmouseleave = n.onblur = () => { hot = null; draw() } });
     const k = items.filter(i => i.on).length, clean = modeNow() === "clean", go = $("#fdgo"); go.disabled = busy || !k; go.textContent = busy ? (clean ? "Adding…" : "Ripping…") : !k ? "Tick something to rip" : clean ? `Queue ${count(k, "clean-up")}` : `Rip ${count(k, "piece")}`;
     $("#fdundo").disabled = !past.length; $("#fdhint").textContent = HINT[tool];
@@ -70,7 +79,7 @@ async function pickDialog(x, t) {
   cv.onclick = e => { const i = under(e); if (busy || !i) return;
     if (tool === "pick") { keep(); i.on = !i.on; hot = null; paint(); $(`#fdlist [data-id="${i.id}"]`)?.scrollIntoView({block: "nearest"}); return }
     if (!base) { keep(); i.on = true; base = i; return paint() } if (i === base) return;
-    keep(); const [big, small] = base.area >= i.area ? [base, i] : [i, base], n = {...base, loops: [...big.loops, ...small.loops], area: big.area + small.area, name: base.name || i.name, on: true, part_of: null, backdrop: false, path: null};      // (the big one first: its hole may be where the small one goes)
+    keep(); const [big, small] = base.area >= i.area ? [base, i] : [i, base], n = {...base, loops: [...big.loops, ...small.loops], area: big.area + small.area, name: base.name || i.name, on: true, part_of: null, backdrop: false, path: null, thumb: null};      // (the big one first: its hole may be where the small one goes)
     items = items.filter(k => k !== i && k !== base).concat(n); items.forEach(k => { if (k.part_of === i.id) k.part_of = base.id }); base = n; hot = null; paint() };
   m.querySelectorAll("[data-fm]").forEach(b => b.onclick = () => { tool = b.dataset.fm; base = null; m.querySelectorAll("[data-fm]").forEach(o => o.classList.toggle("on", o === b)); paint() });
   const undo = () => { if (past.length) { items = past.pop(); base = hot = null; paint() } };
@@ -85,5 +94,5 @@ async function pickDialog(x, t) {
     try { const r = await bApi(`/${B.id}/ripmany`, {parent: x.id, parent_take: F0.take || "", mode: modeNow(), model: clean ? $("#fdmodel").value : "", whole: clean && $("#fdwhole").checked, picks: picks.map(i => ({name: i.name, loops: i.loops}))});
       ++ripSeq; B = r.board; busy = false; close(); ripDraw(); refresh(); toast(clean ? `${count(r.ripped, "clean-up")} added to the queue` : `Ripped out ${count(r.ripped, "piece")}${r.missed.length ? `; nothing to cut for ${r.missed.join(", ")}` : ""}`)
     } catch (e) { busy = false; toast(e.message); if (cv.isConnected) list() } };
-  img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; items.forEach(i => i.path = null); paint() }; img.onerror = () => toast("Couldn't load the picture"); img.src = fileUrl(pic.path); list();
+  img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; items.forEach(i => i.path = i.thumb = null); paint() }; img.onerror = () => toast("Couldn't load the picture"); img.src = fileUrl(pic.path); list();
 }

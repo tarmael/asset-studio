@@ -130,6 +130,8 @@ def scenario(me):
         p.locator("#t2iclear").click(); assert p.locator("#t2igoal").input_value() == "images"
     def board():
         tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#fdlist .fdrow"); assert p.locator("#fdlist .fdrow").count() == 2, "two things found, the lid is a part"
+        full = "[...document.querySelectorAll('#fdlist canvas')].map(c => c.getContext('2d').getImageData(0, 0, 88, 88).data.filter((v, i) => i % 4 === 3 && v > 200).length)"
+        p.wait_for_function("document.querySelectorAll('#fdlist .fdrow canvas').length === 2"); assert all(n > 1500 for n in p.evaluate(full)), "each row shows its thing"
         p.locator("#fdparts").check(); assert p.locator("#fdlist .fdrow").count() == 3; p.locator('[data-fm="join"]').click(); b = p.locator("#fdc").bounding_box(); s = min(b["width"] / 900, b["height"] / 600)
         at = lambda x, y: p.mouse.click(b["x"] + b["width"] / 2 + (x - 450) * s, b["y"] + b["height"] / 2 + (y - 300) * s)
         at(150, 180); at(680, 300); p.locator("#fdgo", has_text="Rip 1 piece").wait_for(); p.locator("#fdundo").click(); p.locator("#fdgo", has_text="Rip 2 pieces").wait_for()
