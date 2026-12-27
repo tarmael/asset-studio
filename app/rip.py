@@ -201,7 +201,15 @@ def model_size(w, h):
     return tuple(int(round(v / 16)) * 16 for v in ((AREA * r) ** 0.5, (AREA / r) ** 0.5))
 
 def ref(a):
-    img = load(a.image); loops = loops_of(a.outline); mask = outline_mask(img.size, loops); box = tuple(int(v) for v in bounds(mask))
+    img = load(a.image); loops = loops_of(a.outline); mask = outline_mask(img.size, loops)
+    if a.whole:                 # the part where it stands, its surroundings faded: an image model then sees what is hidden behind what
+        px = np.asarray(on_white(img).convert("RGB"), np.float32); m = (mask * np.asarray(img.getchannel("A"), np.float32) / 255)[..., None]
+        view = Image.fromarray((px * m + (255 - (255 - px) * 0.35) * (1 - m) + 0.5).astype(np.uint8)).crop(tuple(int(v) for v in bounds(mask, 0.25)))
+        W, H = model_size(*view.size); k = min(W / view.width, H / view.height)
+        view = view.resize((min(W, max(1, round(view.width * k))), min(H, max(1, round(view.height * k)))), Image.LANCZOS)
+        page = Image.new("RGB", (W, H), (255, 255, 255)); page.paste(view, ((W - view.width) // 2, (H - view.height) // 2)); page.save(a.out)
+        return {"width": W, "height": H}
+    box = tuple(int(v) for v in bounds(mask))
     part = with_alpha(img, mask * np.asarray(img.getchannel("A"), np.float32) / 255).crop(box)
     W, H = model_size(*part.size)
     k = min(W * 0.86 / part.width, H * 0.86 / part.height)
@@ -370,7 +378,7 @@ if __name__ == "__main__":
         return p
     p = cmd("cut", cut, "image", "outline", "out"); p.add_argument("--edge", choices=["auto", "line"], default="auto"); p.add_argument("--left")
     cmd("cutmany", cutmany, "image", "picks", "outdir")
-    cmd("ref", ref, "image", "outline", "out").add_argument("--shape")
+    p = cmd("ref", ref, "image", "outline", "out"); p.add_argument("--shape"); p.add_argument("--whole", action="store_true")
     cmd("key", key, "image", "out").add_argument("--shape")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
     cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")

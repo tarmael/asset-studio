@@ -148,7 +148,7 @@ def scenario(me):
         p.locator("#olgo", has_text="Rip next piece").wait_for(timeout=30000); modal.locator("[data-close]").click(); p.locator("#rip .card b", has_text="Lid").wait_for()
         me.piece("Lid"); p.locator("#rip nav a", has_text="Crate").click(); p.locator(".riphead b", has_text="Crate").wait_for()
     def cleanup():
-        p.locator("#rerip").click(); p.wait_for_timeout(400); modal.locator(".opts label", has_text="Clean up").click(); me.queue(p.locator("#olgo").click); modal.wait_for(state="hidden"); p.locator("[data-take]").nth(1).wait_for(); p.wait_for_function("document.querySelector('#ripimg')")
+        p.locator("#rerip").click(); p.wait_for_timeout(400); modal.locator(".opts label", has_text="Clean up").click(); assert p.locator("#olwhole").is_checked(), "a piece of a photo gets its hidden parts"; js = me.queue(p.locator("#olgo").click); assert any(j["params"].get("whole") for j in js), "and the job knows"; modal.wait_for(state="hidden"); p.locator("[data-take]").nth(1).wait_for(); p.wait_for_function("document.querySelector('#ripimg')")
     def redraw():
         p.locator('[data-remake="redraw"]').click(); p.locator("#rmnote").fill("remove the rust"); me.queue(modal.get_by_role("button", name="Redraw").click); p.locator("[data-take]").nth(2).wait_for()
         p.locator("[data-take]").first.click(); p.locator('[data-take][aria-pressed="true"]', has_text="Exact").wait_for()

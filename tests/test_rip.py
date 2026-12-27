@@ -81,7 +81,8 @@ check(moved[inner].max() <= 4, "focus: a crop that comes back unchanged lands ex
 f = focus("a.png", "foe", (False, box(-5, -5, 40, h + 5), w, h))
 check((f[..., 3] == a[..., 3]).all() and f[h // 2, 12, 1] > 150, "focus over the edge keeps the object's shape")
 f = focus("photo.png", "fop", (False, box(0, 0, 60, 60), W, H)); check(f[..., 3].min() == 255 and f[20, 20, 1] > 150, "focus in a picture's corner")
-z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"), shape=at("shape.png"))); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
+z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ref.png"), shape=at("shape.png"), whole=False)); check(z["width"] % 16 == 0 and z["width"] > z["height"], f"reference for the image model {z}")
+z = rip.ref(NS(image=at("photo.png"), outline=both, out=at("ctx.png"), shape=None, whole=True)); q = Image.open(at("ctx.png")); check(q.size == (z["width"], z["height"]) and z["width"] % 16 == z["height"] % 16 == 0 and np.asarray(q.convert("L")).min() < 200, "reference with its surroundings")
 for bad in ([], [(True, box(0, 0, 9, 9), W, H)]):
     try: rip.cut(NS(image=at("photo.png"), outline=outline("bad.json", *bad), out=at("x.png"), edge="line", left=None)); check(False, "empty outline refused")
     except SystemExit: check(True, "empty outline refused")

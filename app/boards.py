@@ -25,13 +25,19 @@ MAX_PIXELS = 100_000_000
 cutting = threading.Semaphore(1)
 
 DEFAULT_RIP = {
-    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons.",
+    "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). whole_prompt: the same when it also finishes cut-off and hidden parts. left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons.",
     "model": "klein",
     # no "photo" or "studio" in these: either word turns a painting into a photograph
     "clean_prompt": "Image 1 shows {name}, roughly cut out of a larger picture; parts of it may be missing or hidden, and bits of its surroundings may still be attached. "
                     "Draw exactly this one object again, complete and clean, in the same medium and art style as image 1: the same line work, brushwork and surface texture, "
                     "the same design, shapes, proportions, colours, materials, wear and camera angle. "
                     "Finish the missing parts so they fit the rest, and leave out everything that isn't part of the object. {note} "
+                    "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
+    "whole_prompt": "Image 1 is part of a larger picture. The {name} in full colour is the object; everything around it and in front of it is faded. "
+                    "Draw only that {name}, the whole object, complete and bare: the picture may cut it off at an edge, and other things may stand in front of it and hide parts of it. "
+                    "Draw those hidden parts too, continuing its shape and surface naturally until it ends in its own outline. No sliced edge, no notches, no holes where something stood in front of it. "
+                    "The same medium and art style as image 1: the same line work, brushwork, surface texture, colours, materials and camera angle. {note} "
+                    "Take away everything that stands in front of it, on it or beside it: nothing but the {name} itself. "
                     "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
     "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
                    "The same materials, colours, lighting and style as the rest of the picture. Add no new objects.",
@@ -291,7 +297,7 @@ def run_rip(job):
             with S.lock: job["outputs"].append({"type": "image", "path": out, "model": model, "seed": p["seed"], "seconds": round(time.time() - t0[0])}); S.save()
         t0[0] = time.time()
     mode = p.get("mode", "clean"); note = p.get("note", "").strip(); note = note and note.rstrip(".") + "."
-    def words(key, note): return " ".join(c[key].replace("{name}", p.get("what") or "an object").replace("{note}", note).split())
+    def words(key, note): return " ".join(c[key].replace("{name}", p.get("what") or ("object" if key == "whole_prompt" else "an object")).replace("{note}", note).split())
     try:
         S.set_stage(job, "finding assets" if mode == "find" else f"{model} {MADE[mode]}")
         with Image.open(src) as im: im.verify()
@@ -314,10 +320,11 @@ def run_rip(job):
             S.set_stage(job, "join")
             got = step("join", *helper("patch", src, outline, at("spot.json"), at("painted.png"), at("piece.png"), *(["--shape"] if p.get("shape") else [])))
             return keep(p, at("piece.png"), got.get("note", ""))
-        like = ["--shape"] if mode in ("clean", "redraw") else []       # a regenerated piece has its own shape
-        step("outline", *helper("ref", src, outline, at("ref.png"), *like, *([at("shape.png")] if like else [])))
+        whole = mode == "clean" and p.get("whole")
+        like = ["--shape"] if mode in ("clean", "redraw") and not whole else []       # a regenerated or finished piece has its own shape
+        step("outline", *helper("ref", src, outline, at("ref.png"), *like, *([at("shape.png")] if like else []), *(["--whole"] if whole else [])))
         with Image.open(at("ref.png")) as im: size = im.size
-        draw("redraw", words(mode + "_prompt", note), size, at("drawn.png"), [at("ref.png")])
+        draw("redraw", words("whole_prompt" if whole else mode + "_prompt", note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
         step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
         keep(p, at("piece.png"))
@@ -338,6 +345,7 @@ class RipReq(BaseModel):
     loops: list[dict]                 # [{"erase": false, "points": [[x, y], ...]}], x and y from 0 to 1
     mode: str = "exact"               # exact | clean
     edge: str = "auto"                # auto = find the object's edge inside the outline, line = cut along it
+    whole: bool = False               # clean: also draw the parts that are cut off or hidden behind something
     left: bool = False                # also make what's left
     note: str = ""                    # clean: extra words for the image model
     model: str = ""                   # clean: a t2i profile
@@ -388,6 +396,7 @@ def rip(bid, r):
     d = bdir(bid); src = os.path.join(d, file)
     take = {"id": new_id(), "mode": r.mode, "edge": r.edge, "loops": loops, "parent_take": ptake, "created": S.now(), "seed": seed if clean else None,
             "model": model, "note": r.note.strip()[:500] or None}
+    if clean and r.whole: take["whole"] = True
     pid = r.piece or new_id()
     names = {p["name"] for p in b["pieces"]}; n = len(b["pieces"]) + 1
     while f"Piece {n}" in names: n += 1
@@ -430,6 +439,7 @@ def rip(bid, r):
                 params = {"board": bid, "piece": pid, "take": take["id"], "what": name if r.name.strip() or again else "", "model": model,
                           "seed": seed, "edge": r.edge, "note": r.note.strip()[:500]}
                 lid = record()
+                if r.whole: params["whole"] = True
                 if left: params["left"] = {"piece": lid, "take": left["id"]}
                 j = S.add_job("rip", pname, params, {"image": src}, parent=S.job_that_made(src), folder=folder, place=None)
                 b = mine(bid)
@@ -453,6 +463,7 @@ class RipManyReq(BaseModel):
     parent_take: str = ""
     picks: list[Pick]
     mode: str = "exact"               # exact | clean (a job for each)
+    whole: bool = False               # clean: also draw the parts that are cut off or hidden
     note: str = ""
     model: str = ""
 
@@ -492,7 +503,7 @@ def rip_many(bid, r):
         taken.add(name); names.append(name)
     if r.mode == "clean":
         for name, (given, loops) in zip(names, picks):
-            rip(bid, RipReq(parent=r.parent, parent_take=ptake or "", name=name if given else "", loops=loops, mode="clean", edge="line", note=r.note, model=r.model))
+            rip(bid, RipReq(parent=r.parent, parent_take=ptake or "", name=name if given else "", loops=loops, mode="clean", edge="line", whole=r.whole, note=r.note, model=r.model))
         return {"ripped": len(picks), "missed": [], "board": view(read(bid))}
     d = bdir(bid); work = os.path.join(d, "work_" + new_id()); os.makedirs(work); missed = []
     try:

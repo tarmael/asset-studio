@@ -36,7 +36,7 @@ async function pickDialog(x, t) {
         <div class="fdlist" id="fdlist"></div>
         <div class="opts two">${optCard("radio", "fdmode", "exact", true, "Exact", "Keeps the picture's own pixels. Takes seconds.")}
           ${models.length ? optCard("radio", "fdmode", "clean", false, "Clean up", "An image model redraws each one, finishing hidden parts. A job for each.") : ""}</div>
-        <div id="fdclean" hidden><label for="fdmodel">Image model</label><select id="fdmodel">${modelOptions()}</select></div>
+        <div id="fdclean" hidden>${wholeBox("fdwhole", !t, !!t)}<label for="fdmodel">Image model</label><select id="fdmodel">${modelOptions()}</select></div>
         <div class="areago-bar"><button class="go" id="fdgo"></button></div>
       </div></div></div>`);
   const m = $("#modal"), cv = $("#fdc"), cx = cv.getContext("2d"), img = new Image(); let V = {s: 1, x: 0, y: 0}, W = 1, H = 1;
@@ -82,7 +82,7 @@ async function pickDialog(x, t) {
   const ro = new ResizeObserver(draw), close = () => { removeEventListener("keydown", keys, true); ro.disconnect(); closeModal() }; addEventListener("keydown", keys, true); ro.observe(cv);
   m.querySelector("[data-close]").onclick = () => { if (!busy) close() };
   $("#fdgo").onclick = async () => { const clean = modeNow() === "clean", picks = items.filter(i => i.on).sort((a, b) => b.area - a.area); busy = true; list();
-    try { const r = await bApi(`/${B.id}/ripmany`, {parent: x.id, parent_take: F0.take || "", mode: modeNow(), model: clean ? $("#fdmodel").value : "", picks: picks.map(i => ({name: i.name, loops: i.loops}))});
+    try { const r = await bApi(`/${B.id}/ripmany`, {parent: x.id, parent_take: F0.take || "", mode: modeNow(), model: clean ? $("#fdmodel").value : "", whole: clean && $("#fdwhole").checked, picks: picks.map(i => ({name: i.name, loops: i.loops}))});
       ++ripSeq; B = r.board; busy = false; close(); ripDraw(); refresh(); toast(clean ? `${count(r.ripped, "clean-up")} added to the queue` : `Ripped out ${count(r.ripped, "piece")}${r.missed.length ? `; nothing to cut for ${r.missed.join(", ")}` : ""}`)
     } catch (e) { busy = false; toast(e.message); if (cv.isConnected) list() } };
   img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; items.forEach(i => i.path = null); paint() }; img.onerror = () => toast("Couldn't load the picture"); img.src = fileUrl(pic.path); list();

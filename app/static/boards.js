@@ -99,7 +99,7 @@ function itemHtml() {
         `<div class="empty">${t.status === "failed" || t.status === "cancelled" ? `<span class="bad">This take ${esc(t.status)}.</span><br>${esc(t.error || "")}` : `<span data-job="${t.job}">${esc(j ? jobWords(j) : t.status)}</span>`}</div>`}</div>
       <div class="ripside">
         <div class="riphead"><b>${esc(x.name)}</b>${edit ? ` <button class="btn s" id="rename">Rename</button>` : ""}</div>
-        ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
+        ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.whole ? ", hidden parts finished" : ""}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
         ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
         ${x.older ? `<div class="hint warn">Ripped from an older take of ${esc(itemOf(x.parent).name)} than the one now picked.</div>` : ""}
         ${pic && edit ? findHtml(x, t) + `<button class="${S.finders?.all ? "btn s" : "go"}" id="ripnew" title="Draw round one thing yourself">✎ ${S.finders?.all ? "Outline by hand" : `Rip ${src ? "a piece out" : "further"}`}</button>` : ""}
@@ -205,6 +205,8 @@ const modelOptions = now => { const all = Object.keys(S.profiles || {}), on = al
 const remake = (x, body) => ripTry(async () => { const r = await bApi(`/${B.id}/items/${x.id}/remake`, body); toast(`${x.name}: added to the queue`); R.take = r.take; refresh(); return r.board });
 
 // ---------- the pencil: loose loops that close themselves; each loop adds to the selection or erases from it
+const wholeBox = (id, on, part) => `<label class="inline"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> Finish cut-off and hidden parts</label>
+  <div class="hint">Draws what the picture's edge or something in front hides. Those parts are invented. ${part ? "On a part of a piece it often draws the rest of the piece too, or loses its colours." : "Untick to keep the visible shape."}</div>`;
 function outlineDialog(parent, ptake, piece, from, focus) {        // focus: redo the outlined part of this take
   const pic = parent.takes ? ptake : parent;
   if (!pic?.path) return toast("The picture this was ripped from is gone");
@@ -223,7 +225,7 @@ function outlineDialog(parent, ptake, piece, from, focus) {        // focus: red
         <div class="areago-bar"><button class="go" id="olgo">Redo this part</button></div>` : `<label for="olname">Name</label><input type="text" id="olname" maxlength="80" placeholder="what it is, e.g. mechanised claw" value="${esc(piece?.name)}">
         <div class="opts two">${optCard("radio", "olmode", "exact", from?.mode !== "clean", "Exact", "Keeps the picture's own pixels. Takes seconds.")}
           ${models.length ? optCard("radio", "olmode", "clean", from?.mode === "clean", "Clean up", "An image model redraws it, finishing hidden parts. Joins the queue; details can change.") : ""}</div>
-        <div id="olclean"><label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.mode === "clean" ? from.note : "")}" placeholder="e.g. finish the hidden left side, remove the rust">
+        <div id="olclean">${wholeBox("olwhole", from?.mode === "clean" ? !!from.whole : !parent.takes, !!parent.takes)}<label for="olnote">Notes (optional)</label><input type="text" id="olnote" maxlength="500" value="${esc(from?.mode === "clean" ? from.note : "")}" placeholder="e.g. finish the hidden left side, remove the rust">
           <label for="olmodel">Image model</label><select id="olmodel">${modelOptions(from?.model)}</select></div>
         <label class="inline" id="olautobox"><input type="checkbox" id="olauto" ${from?.edge === "line" ? "" : "checked"}> Find the object's edge inside my outline</label>
         <label class="inline"><input type="checkbox" id="olleft"> Also make what's left</label>
@@ -325,7 +327,7 @@ function outlineDialog(parent, ptake, piece, from, focus) {        // focus: red
     const clean = modeNow() === "clean", go = $("#olgo"); busy = true; buttons(); go.textContent = clean ? "Adding…" : "Ripping…";
     try {
       const r = await bApi(`/${B.id}/rip`, {parent: parent.id, parent_take: ptake?.id || "", piece: piece?.id || "", name: $("#olname").value, loops, mode: modeNow(),
-        edge: $("#olauto").checked ? "auto" : "line", left: $("#olleft").checked, note: clean ? $("#olnote").value : "", model: clean ? $("#olmodel").value : ""});
+        edge: $("#olauto").checked ? "auto" : "line", left: $("#olleft").checked, whole: clean && $("#olwhole").checked, note: clean ? $("#olnote").value : "", model: clean ? $("#olmodel").value : ""});
       ++ripSeq; B = r.board; const p = itemOf(r.piece), t = p.takes.find(t => t.id === r.take);
       toast(clean ? `${p.name}: added to the queue` : t.remark || `Ripped out: ${p.name}`);
       if (!cv.isConnected) return ripDraw();

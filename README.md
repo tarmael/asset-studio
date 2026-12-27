@@ -18,7 +18,8 @@ A local web app with one GPU queue for game assets:
 - **Asset ripping** (its own tab): drop a photo on a board and the assets in it are found and outlined (Segment Anything), or
   only the ones you name, such as "barrel, sword" (Grounding DINO). Untick, join or name them and rip them all at once, each into its own
   picture (transparent and on white). Outline anything else, or refine a piece, with a pencil; rip pieces out of pieces, try again as a new take, optionally keep what's left,
-  and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it.
+  and send anything on to 3D. *Exact* keeps the photo's pixels; *Clean up* has an image model redraw it and, if you like,
+  finish what the edge of the photo or something in front hides.
   *Redraw*, *Regenerate*, *Focus* (one outlined detail) and *Upscale* (2× or 4×, up to 4096 px) make new takes of a piece
 - **Audio** (its own tab): music with ACE-Step 1.5, sound effects with Stable Audio 3 Small SFX, narration with
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)

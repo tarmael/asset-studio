@@ -58,4 +58,8 @@ check(a[..., 3][:, :1].max() < 200 or t["w"] <= 104, "nothing of the background 
 r = c.post(f"{at}/ripmany", json={"parent": src, "mode": "clean", "model": "klein", "picks": [{"name": "urn", "loops": sq(48, 48, 152, 152)}]}); check(r.status_code == 200 and any(p["name"] == "urn" and p["takes"][0]["job"] for p in r.json()["board"]["pieces"]), f"clean up queues a job {r.text[:120] if r.status_code != 200 else ''}")
 check(c.post(f"{at}/ripmany", json={"parent": src, "picks": []}).status_code == 400, "nothing picked is refused")
 c.post(f"{at}/items/{P[0]['id']}/find", json={}); c.delete(f"{at}/items/{P[0]['id']}"); check(not os.path.exists(server.boards.found_file(b["id"], P[0]["id"])), "deleting a piece takes what was found with it")
+def q(**k):
+    jid = c.post(f"{at}/rip", json={"parent": src, "mode": "clean", "model": "klein", "loops": sq(48, 48, 152, 152), **k}).json()["board"]["pieces"][-1]["takes"][-1]["job"]
+    return next(j for j in server.state["jobs"] if j["id"] == jid)["params"]
+check(q(whole=True).get("whole") is True and "whole" not in q(), "finishing hidden parts is passed on to the job, only when asked for")
 print(f"{fails} failed"); sys.stdout.flush(); os._exit(bool(fails))
