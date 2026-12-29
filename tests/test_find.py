@@ -26,6 +26,14 @@ check(floor[5] and not tree[5], "the ground is a backdrop, the thing standing on
 check(got[1][6] is None and [t[6] for t in flower] in ([1, None], [None, 1]), "a thing on the ground is a thing, one inside another is its part")
 ring = box(20, 20, 80, 80) > 0; ring[40:60, 40:60] = False; loops = find.loops_of(ring, W, H)
 check([l["erase"] for l in loops] == [False, True], "a hole erases")
+sh = Image.new("RGB", (600, 400), (20, 22, 40)); d = ImageDraw.Draw(sh); boxes = [(30 + 140 * i, 40, 130 + 140 * i, 140) for i in range(4)]; [d.rectangle(b, fill=(150, 90, 40 + 30 * i)) for i, b in enumerate(boxes)]
+d.rectangle((60, 143, 66, 147), fill=(150, 90, 40)); d.rectangle((60, 70, 90, 100), fill=(20, 22, 40)); sh.save(T + "/sheet.png"); ms = find.sheet(T + "/sheet.png")
+check(len(ms) == 4 and all(abs(int(m.sum()) - 101 * 101) < 250 for m in ms), f"an asset sheet: a thing each, dark paint is no hole, a crumb goes with its neighbour ({[int(m.sum()) for m in ms]})")
+cl = Image.new("RGBA", (600, 400)); d = ImageDraw.Draw(cl); [d.rectangle(b, fill=(150, 90, 40, 255)) for b in boxes]; d.rectangle((60, 70, 90, 100), fill=(0, 0, 0, 0)); cl.save(T + "/clear.png"); ms = find.sheet(T + "/clear.png")
+check(len(ms) == 4 and min(int(m.sum()) for m in ms) < 101 * 101 - 900, "on a see-through page a hole is a hole")
+noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (400, 600, 3), np.uint8)); noise.save(T + "/scene.png"); check(find.sheet(T + "/scene.png") == [], "an ordinary picture is not a sheet")
+half = [(np.pad(np.ones((h, w), bool), ((40, 400 - 40 - h), (x, 600 - x - w)))[::4, ::4], .9, "", 0, None, False, None) for h, w, x in ((101, 101, 30), (28, 28, 96), (101, 260, 30))]
+check(find.sort_in(ms, half) == {1: [i for i, m in enumerate(ms) if m[45, 35]][0]}, "of a sheet's thing only the parts are added, not itself or two at once")
 
 # ---- the board
 im = Image.new("RGB", (400, 300), (128, 128, 128)); d = ImageDraw.Draw(im); d.rectangle((50, 50, 149, 149), fill=(200, 40, 40)); d.ellipse((250, 100, 349, 199), fill=(40, 40, 200))

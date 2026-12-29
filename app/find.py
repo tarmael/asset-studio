@@ -3,7 +3,8 @@
   find.py IMAGE OUT.json [--names "barrel, sword"] [--most 120]
 
 Without names Segment Anything looks everywhere and keeps the whole objects; what lies inside another object is listed as
-its part. With names Grounding DINO finds those things first and Segment Anything outlines them.
+its part. On an asset sheet (separate things on a plain page) the page says where each thing ends, and Segment Anything only finds
+the parts. With names Grounding DINO finds those things first and Segment Anything outlines them.
 OUT.json: {"found": [{"id", "name", "score", "area", "box": [x0, y0, x1, y1], "part_of": id or null, "backdrop": sky or ground, "loops": [...]}]}, largest first;
 box and loops from 0 to 1, loops like an outline drawn by hand (rip.py). Uses the graphics card when it can, else the processor.
 """
@@ -111,15 +112,67 @@ def choose(got, words, area_min, area_max):
         out.append((*t, up))
     return out
 
+def sheet(path):
+    """An asset sheet: separate things on a plain or see-through page. There the page itself says where each one ends.
+    Returns a mask per thing (largest first), or [] when the picture is not a sheet."""
+    im = Image.open(path).convert("RGBA"); px = np.asarray(im, np.float32); H, W = px.shape[:2]; rgb, alpha = px[..., :3], px[..., 3]; u = max(W, H) / 1536
+    rim = np.zeros((H, W), bool); b = max(3, round(5 * u)); rim[:b] = rim[-b:] = True; rim[:, :b] = rim[:, -b:] = True
+    if (alpha < 16).mean() > .15 and (alpha[rim] < 16).mean() > .8: page = alpha <= 40; sure = page; dark = False
+    else:                                                  # a page may get lighter to one side: fit its colour, from the rim inwards
+        yy, xx = np.mgrid[-1:1:H * 1j, -1:1:W * 1j].astype(np.float32); T = np.stack([np.ones_like(xx), xx, yy, xx * yy, xx * xx, yy * yy], -1)
+        near = rim & (np.abs(rgb - np.median(rgb[rim], 0)).max(-1) < 40)
+        if near.sum() < .8 * rim.sum(): return []
+        for _ in range(4):
+            i = np.flatnonzero(near); i = i[::max(1, len(i) // 20000)]; c = np.linalg.lstsq(T.reshape(-1, 6)[i], rgb.reshape(-1, 3)[i], rcond=None)[0]; d = np.abs(rgb - T @ c).max(-1); near = d < 14
+        wide = max(14, min(26, 2.2 * float(np.percentile(d[rim], 90)))); page = d < wide; sure = d < wide * .6; dark = float(np.median(rgb[rim])) < 70
+    if page.mean() < .25 or page[rim].mean() < .85: return []
+    n, l = cv2.connectedComponents(page.astype(np.uint8), connectivity=4); out = np.unique(l[rim & page]); outside = np.isin(l, out[out > 0])
+    solid = cv2.morphologyEx((~outside).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    n, l, st, _ = cv2.connectedComponentsWithStats(solid, connectivity=8); least = max(30, 1.2e-5 * W * H); ids = [i for i in range(1, n) if st[i, 4] >= least]
+    ids.sort(key=lambda i: -st[i, 4]); group = {i: i for i in ids}; gap = max(2, round(7 * u))
+    for i in reversed(ids):                                # a pebble next to a bush, a spark over a lamp: goes with the bigger thing it nearly touches
+        x, y, w, h, a = st[i]
+        if a > 6e-4 * W * H: break
+        x0, y0 = max(0, x - gap), max(0, y - gap); cut = l[y0:y + h + gap, x0:x + w + gap]
+        reach = cv2.dilate((cut == i).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * gap + 1,) * 2)) > 0
+        by = [(int((cut[reach] == j).sum()), j) for j in np.unique(cut[reach]) if j in group and j != i and st[j, 4] > 6 * a]
+        if by: group[i] = max(by)[1]
+    def root(i):
+        while group[i] != i: i = group[i]
+        return i
+    things = {}
+    for i in ids: things.setdefault(root(i), []).append(i)
+    nh, lh, sh, _ = cv2.connectedComponentsWithStats((sure & ~outside).astype(np.uint8), connectivity=4)       # holes: the page seen through a fence
+    clear = [] if dark else [i for i in range(1, nh) if sh[i, 4] >= max(12, 1e-5 * W * H)]        # (on a dark page a hole looks like any shadow)
+    masks = [np.isin(l, v) & ~np.isin(lh, clear) for v in things.values()]; masks = sorted((m for m in masks if m.sum() > 2.5e-4 * W * H), key=lambda m: -m.sum())
+    return masks if len(masks) >= 4 and masks[0].mean() < .45 else []
+
+def sort_in(page, items):
+    """Put what Segment Anything found (as from choose) into the things of a sheet: {item: thing it is a part of}. What is
+    a whole thing again, or lies across several, is left out."""
+    out = {}
+    if not page or not items: return out
+    h, w = items[0][0].shape; low = [cv2.resize(m.astype(np.uint8), (w, h), interpolation=cv2.INTER_AREA) > 0 for m in page]
+    for i, t in enumerate(items):
+        m = t[0]; n = m.sum(); inside = [(m & l).sum() for l in low]; j = int(np.argmax(inside))
+        if inside[j] > .85 * n and n < .8 * low[j].sum(): out[i] = j
+    return out
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("image"); ap.add_argument("out"); ap.add_argument("--names", default=""); ap.add_argument("--most", type=int, default=120); a = ap.parse_args(); t0 = time.time()
     dev = os.environ.get("FIND_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
     img, alpha = flat(a.image); W, H = img.size; names = [n for n in (re.sub(r"[^\w\s'-]", " ", x).strip().lower() for x in a.names.split(",")) if n]
     say("reading the picture"); sam = Outliner(img, dev); print(f"picture read on {dev}, {time.time() - t0:.0f}s", flush=True)
     got = named(img, names, sam, dev) if names else everything(sam, W, H, alpha); print(f"{len(got)} candidates, {time.time() - t0:.0f}s", flush=True)
-    found, whole = [], set()
+    found, whole = [], set(); picked = choose(got, bool(names), .0004, .9 if names else .75)
+    page = [] if names else sheet(a.image)[:a.most]; parts = sort_in(page, picked); first = len(picked)
+    if page: print(f"an asset sheet: {len(page)} things", flush=True)
+    for i, m in enumerate(page):
+        ys, xs = np.nonzero(m); L = loops_of(m, W, H)
+        if L: found.append({"id": first + i, "name": "", "score": 1.0, "area": round(float(m.mean()), 5), "box": [round(v, 5) for v in (xs.min() / W, ys.min() / H, (xs.max() + 1) / W, (ys.max() + 1) / H)], "part_of": None, "backdrop": False, "loops": L})
     solid = (alpha > 128).mean() if alpha is not None else 0
-    for i, (m, score, word, area, logits, back, up) in enumerate(choose(got, bool(names), .0004, .9 if names else .75)):
+    for i, (m, score, word, area, logits, back, up) in enumerate(picked):
+        if page and i not in parts: continue
         if solid and area > .85 * solid: whole.add(i); continue             # a piece: all of it is no news, its parts are
         if len(found) >= a.most: break
         full = cv2.resize(logits, (W, H), interpolation=cv2.INTER_CUBIC) > 0; near = cv2.dilate(cv2.resize(m.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST), np.ones((5, 5), np.uint8)) > 0
@@ -127,7 +180,7 @@ def main():
         if alpha is not None: full &= alpha > 40
         if not full.any(): continue
         ys, xs = np.nonzero(full); L = loops_of(full, W, H)
-        if L: found.append({"id": i, "name": word, "score": round(score, 3), "area": round(float(area), 5), "box": [round(v, 5) for v in (xs.min() / W, ys.min() / H, (xs.max() + 1) / W, (ys.max() + 1) / H)], "part_of": up, "backdrop": back, "loops": L})
+        if L: found.append({"id": i, "name": word, "score": round(score, 3), "area": round(float(area), 5), "box": [round(v, 5) for v in (xs.min() / W, ys.min() / H, (xs.max() + 1) / W, (ys.max() + 1) / H)], "part_of": up if up in parts or not page else first + parts[i], "backdrop": back and not page, "loops": L})
     have = {f["id"] for f in found}
     for f in found: f["part_of"] = f["part_of"] if f["part_of"] in have else None
     json.dump({"found": found, "w": W, "h": H}, open(a.out, "w")); print("@@" + json.dumps({"found": len(found), "seconds": round(time.time() - t0), "on": dev}), flush=True)
