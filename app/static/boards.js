@@ -120,6 +120,7 @@ function itemHtml() {
         ${grp("Use it", pic ? `<button class="${src ? "btn s" : "go"}" data-to3d="${esc(pic.path)}" title="With the steps chosen last">→ 3D</button>
           <button class="btn s" id="steps3d" data-pic="${esc(pic.path)}" title="Choose the 3D models, textures and finishing, then add it to the queue">3D steps…</button>
           ${canTurn() ? `<button class="btn s" data-turn="${esc(pic.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
+          ${canExtend() ? `<button class="btn s" data-extend="${esc(pic.path)}" title="Make a bigger picture by drawing what is past its edges. It goes into Images; this one is kept">Extend…</button>` : ""}
           <a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split(/[\\/]/).pop())}">⇩ Download</a>` : "")}
         <div class="grp">${more(`${pic && canRip() ? placeOnly({board: B.id, item: x.id}, x.folders, x.name, [...(edit ? ["share"] : []), "duplicate"]) : ""}<hr>
           ${pic && edit && B.cover_path !== pic.path ? `<button class="btn s" id="setcover">Set as the board's cover</button>` : ""}${edit ? `<button class="btn s" id="upcover">Upload a cover…</button><hr>` : ""}
@@ -171,6 +172,7 @@ function ripBind() {
   on("compare", () => compareDialog(x, t));
   on("steps3d", () => openPipe("job", null, $("#steps3d").dataset.pic));
   $$("#rip [data-turn]").forEach(b => b.onclick = () => turnDialog(b.dataset.turn));
+  $$("#rip [data-extend]").forEach(b => b.onclick = () => extendDialog(b.dataset.extend));
   $$("#rip [data-set3d]").forEach(b => b.onclick = () => set3d(b.dataset.set3d));
   $$("#rip [data-pic]:not(#steps3d)").forEach(b => b.onclick = () => modal(`<img src="${fileUrl(b.dataset.pic)}">`));
   on("addPhotos", () => chooseFiles(true, addPhotos));

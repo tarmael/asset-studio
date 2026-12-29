@@ -95,6 +95,16 @@ check(tc["side"] == server.DEFAULT_TURNAROUND["side"] and tc["back"] == "From be
 im = Image.new("RGBA", (64, 64), (255, 255, 255, 240)); im.putpixel((5, 5), (0, 0, 0, 255)); q = T + "/q.png"; im.save(q); server.flatten(q)
 im = Image.new("RGBA", (64, 64), (9, 9, 9, 0)); im.putpixel((5, 5), (0, 0, 0, 255)); k = T + "/k.png"; im.save(k); server.flatten(k)
 check(Image.open(q).mode == "RGB" and Image.open(q).getpixel((0, 0)) == (255, 255, 255) and Image.open(k).mode == "RGBA", "a faint see-through layer goes, a real cut-out stays")
+import extend, numpy as np
+g = Image.fromarray(np.dstack([np.tile(np.linspace(20, 230, 300), (200, 1)), np.tile(np.linspace(30, 200, 200)[:, None], (1, 300)), np.full((200, 300), 90)]).astype(np.uint8)); src = server.library.disk(None) + "/scene.png"; g.save(src)
+n = len(calls()); e = wait(c.post("/api/extend", json={"path": src, "left": .5, "bottom": .25, "note": "a stone bridge.", "seed": 7})); x = calls()[n]; big = Image.open(e["outputs"][0]["path"])
+check(e["status"] == "done" and big.size == (450, 250) and e["outputs"][0]["meta"]["extend"]["left"] == .5, f"a picture is extended at its own size {big.size}")
+check(at(x, "-p") == "Fill the green spaces according to the image. a stone bridge.<lora:flux-outpaint-lora:1.1>" and "--lora-model-dir" in x and int(at(x, "-W")) % 32 == 0, "the outpainting LoRA and the words for the new part are used")
+check((np.asarray(big)[:180, 172:450] == np.asarray(g)[:180, 22:300]).all() and np.asarray(big)[240, 10, 0] > 150, "inside the join the picture's own pixels are untouched; the new part is what was drawn")
+check([c.post("/api/extend", json={"path": src, **b}).status_code for b in ({}, {"left": 2}, {"left": 1.2, "top": 1.2}, {"left": .5, "models": ["klein9b"]})] == [400] * 4, "nothing to extend, too much, and a model that can't are refused")
+import struct
+h = json.dumps({"base_model.model.a.lora_A.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}}).encode(); open(T + "/l.safetensors", "wb").write(struct.pack("<Q", len(h)) + h + b"\x01\x02"); out = open(extend.names(T + "/l.safetensors", T + "/o/l.safetensors"), "rb").read(); k = struct.unpack("<Q", out[:8])[0]
+check(list(json.loads(out[8:8 + k])) == ["diffusion_model.a.lora_A.weight"] and out[8 + k:] == b"\x01\x02", "the LoRA's parts are renamed for the engine, its weights aren't touched")
 pic = j["outputs"][0]["path"]; n = len(calls()); t = wait(turn(pic, prompt="a red cape", seed=5)); a = calls()[n:]
 check(len(a) == 2 and all(refs(x)[0].endswith("_front.png") for x in a) and "a red cape" in at(a[0], "-p"), "from a picture: only the side and back are drawn, with it as the reference")
 check([o["view"] for o in t["outputs"]] == ["front", "left", "back"] and all(os.path.isfile(o["path"]) for o in t["outputs"]) and not made, "the set has all three pictures")

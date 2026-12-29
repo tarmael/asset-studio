@@ -621,9 +621,54 @@ def run_material(job):
         if rc != 0: failures.append(f"{model} maps (exit {rc})")
     if failures: raise RuntimeError("failed: " + ", ".join(failures))
 
+def outpaint_lora(profile, cfg=None):
+    """(name in models.json, file) of the outpainting LoRA for a profile's model, or None."""
+    m = catalog.model_of("t2i", profile, cfg or config())
+    return next(((n, x["files"][0]) for n, x in catalog.MODELS.items() if m and x.get("outpaint_for") == m), None)
+
+def extend_models(cfg=None):
+    """(profiles that can extend a picture, name in models.json of a LoRA to download for one that can't yet)"""
+    have = [(k, x[0]) for k in (cfg or config())["t2i"]["profiles"] if (x := outpaint_lora(k, cfg))]
+    return [k for k, n in have if catalog.here(n)], next((n for k, n in have if not catalog.here(n)), "")
+
+def run_extend(job):
+    """Outpainting: green room round the picture, an image model that fills it, and the original back on top (extend.py)."""
+    p = job["params"]; cfg, models = t2i_models(p); by, src, failures = p["extend"], job["inputs"]["image"], []
+    at = lambda n: os.path.join(job["dir"], n)
+    rc = run_logged(job, ["python", here("extend.py"), "prep", src, at("green.png"), at("plan.json")] + [x for s in extend.SIDES for x in (f"--{s}", str(by[s]))], at("prep.log"))
+    if job.get("cancel"): return
+    if rc: raise RuntimeError("can't make room round that picture, see the log")
+    plan = json.load(open(at("plan.json"))); total, n = len(models) * p["count"], 0
+    note = p["prompt"].strip().rstrip("."); said = extend.PROMPT + (f". {note}." if note else "")
+    for model in models:
+        prof, s, seed = t2i_settings(cfg, model, {**p, "width": plan["work"][0], "height": plan["work"][1]})
+        f = outpaint_lora(model)[1]; real = os.path.join(catalog.ROOT, f); stem = os.path.splitext(os.path.basename(f))[0]
+        folder = os.path.dirname(extend.names(real, os.path.join(DATA, "lora", os.path.basename(f)))) if os.path.isfile(real) else "/models/" + os.path.dirname(f)
+        for i in range(p["count"]):
+            n += 1; set_stage(job, f"{model} {n}/{total}"); t0 = time.time()
+            name = f"{job['name']}_{model}_{seed + i}"; raw, out = at(name + "_raw.png"), at(name + ".png")
+            rc = run_logged(job, sd_cmd(prof, s, f"{said}<lora:{stem}:1.1>", raw, seed + i, [at("green.png")], ["--lora-model-dir", folder]), at(name + ".log"))
+            if job.get("cancel"): return
+            if rc or not os.path.exists(raw): failures.append(f"{model} seed {seed + i} (exit {rc})"); continue
+            flatten(raw); painted = raw; k = plan["full"][0] / plan["work"][0]
+            if k > 1.25 and catalog.here("upscaler"):           # the new part as sharp as a big original
+                run_logged(job, boards.helper("upscale", raw, at(name + "_big.png"), "--factor", "2" if k <= 2 else "4"), at(name + "_upscale.log"))
+                if job.get("cancel"): return
+                if os.path.exists(at(name + "_big.png")): painted = at(name + "_big.png")
+            set_stage(job, f"join {n}/{total}")
+            rc = run_logged(job, ["python", here("extend.py"), "join", at("plan.json"), painted, src, out], at(name + "_join.log"))
+            if job.get("cancel"): return
+            if rc or not os.path.exists(out): failures.append(f"{model} join (exit {rc})"); continue
+            meta = {"prompt": p["prompt"], "model": model, "seed": seed + i, "width": plan["full"][0], "height": plan["full"][1], "steps": s["steps"], "cfg": s["cfg"],
+                    "name": job["name"], "seconds": round(time.time() - t0), "extend": by}
+            json.dump(meta, open(at(name + ".json"), "w"), indent=1)
+            with lock: job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed + i, "seconds": meta["seconds"], "meta": meta}); save()
+    if failures: raise RuntimeError("failed: " + ", ".join(failures))
+
 def run_t2i(job):
     p = job["params"]
     if p.get("turnaround"): return run_turnaround(job)
+    if p.get("extend"): return run_extend(job)
     cfg, models = t2i_models(p)
     outdir = job["dir"]; os.makedirs(outdir, exist_ok=True)
     total = len(models) * int(p.get("count") or 1); n = 0; failures = []
@@ -1755,7 +1800,7 @@ def audio_info():
 def api_state():
     with lock:
         cfg, tex, shapes, err, repaint, gone = {}, {}, {}, None, [], {}
-        defaults, edits, dshape, fin = [], [], {}, {}
+        defaults, edits, dshape, fin, grow = [], [], {}, {}, {"models": [], "get": ""}
         try:
             c = config()
             f = finish_cfg(); fin = {"faces": f.get("faces"), "height": f.get("height")}
@@ -1766,6 +1811,7 @@ def api_state():
             cfg = {k: v.get("description", "") for k, v in c["t2i"]["profiles"].items() if ok("t2i", k)}
             defaults = [m for m in c["t2i"].get("default_models", list(cfg)) if m in cfg]
             edits = [m for m in edit_models() if m in cfg]
+            grow = extend_models(c); grow = {"models": [m for m in grow[0] if m in cfg], "get": grow[1]}
             chars = {"list": [characters.view(x) for x in characters.every()] if characters.can_use() else [], "models": [m for m in characters.models(c) if m in cfg], "lora": [m for m in characters.lora_models(c) if m in cfg]}
             tex = {k: v.get("description", "") for k, v in c["m2t"]["profiles"].items() if ok("m2t", k)}
             repaint = [k for k, v in c["m2t"]["profiles"].items() if v.get("method") == "repaint" and k in tex]
@@ -1776,7 +1822,7 @@ def api_state():
         except Exception as e:
             err = f"config.json: {e}"
         return {"utc_offset": int(datetime.now().astimezone().utcoffset().total_seconds() // 60), "jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
-                "default_models": defaults, "edit_models": edits, "characters": chars, "folder_texture": state.get("folder_texture", []),
+                "default_models": defaults, "edit_models": edits, "extend": grow, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
                 "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders(), "bin": len(trash.mine()), "bin_days": trash.days()}
@@ -1879,6 +1925,47 @@ def api_turnaround(r: TurnReq):
     if ref:
         with lock: j["board"] = ref; save()
     return j
+
+class ExtendReq(BaseModel):
+    path: str                                   # the picture to extend; it is kept
+    left: float = 0                             # how much to add on each side, as a share of the picture's width or height
+    right: float = 0
+    top: float = 0
+    bottom: float = 0
+    note: str = ""                              # what the new part shows (optional)
+    name: str = ""
+    models: list[str] = []
+    count: int = 1
+    seed: int = -1
+    front: bool = False
+    folder: str = ""
+
+@app.post("/api/extend")
+def api_extend(r: ExtendReq):
+    """Extend a picture past its edges (outpainting). The original's own pixels are kept, except for a thin strip at the join."""
+    if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "that image is gone")
+    can, get = extend_models(); models = r.models or can[:1]
+    if not can and get: raise HTTPException(409, f"extending pictures needs a small add-on that isn't downloaded: get {get} in Settings -> Models, or run  {catalog.GET} {get}")
+    if not can: raise HTTPException(400, "extending pictures needs FLUX.2 klein 4B")
+    if bad := [m for m in models if m not in can]: raise HTTPException(400, f"can't extend with {', '.join(bad)} (have: {', '.join(can)})")
+    by = {s: round(getattr(r, s), 4) for s in extend.SIDES}
+    if not all(0 <= v <= extend.MOST for v in by.values()): raise HTTPException(400, f"each side can grow by 0 to {extend.MOST:g} times the picture")
+    if max(by.values()) < 0.02: raise HTTPException(400, "choose at least one side to extend")
+    if (1 + by["left"] + by["right"]) * (1 + by["top"] + by["bottom"]) > extend.TIMES + 1e-3: raise HTTPException(400, f"that is more than {extend.TIMES:g} times the picture: extend it in steps")
+    need_gen(t2i=models); place = library.where(r.folder, r.path); ref = boards.ref_of(r.path)
+    name, d = new_project("t2i", safe_name(r.name or (ref["name"] if ref else os.path.splitext(os.path.basename(r.path))[0]) + "-extended", "extended"))
+    try:
+        im = extend.load(r.path)
+        if im.width * im.height > boards.MAX_PIXELS: raise HTTPException(400, f"over {boards.MAX_PIXELS // 10**6} megapixels")
+        if min(im.size) < 64: raise HTTPException(400, "that picture is too small to extend")
+        w, h = extend.plan(*im.size, by)["work"]
+        if max(w, h) > 3.2 * min(w, h): raise HTTPException(400, "the result would be too long and narrow for the image model")
+        f = os.path.join(d, "image.png"); im.save(f)
+        journal(d, "FILE TRANSFER", ["what:  picture to extend", f"from:  {r.path}", f"to:    {file_line(f)}"])
+        params = {"prompt": " ".join(r.note.split())[:500], "models": models, "count": max(1, min(16, r.count)), "seed": r.seed, "extend": by}
+        return add_job("t2i", name, params, {"image": f}, front=r.front and auth.can("queue"), parent=job_that_made(r.path), folder=d, place=place)
+    except HTTPException: shutil.rmtree(d, ignore_errors=True); raise
+    except Exception as e: shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, f"can't use that picture: {e}")
 
 class Turn3D(BaseModel):
     path: str                                   # any picture of the turnaround
@@ -2615,7 +2702,7 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, library, meshes, packs, storage, styles, trash
+import sys, boards, characters, downloads, extend, library, meshes, packs, storage, styles, trash
 for m in (boards, characters, library, packs, meshes, storage, trash, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp

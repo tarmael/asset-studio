@@ -11,6 +11,8 @@ A local web app with one GPU queue for game assets:
 - **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint
 - **Full pipeline**: one prompt → an image per model → a 3D model per image → textured `.glb` files
+- **Extend a picture** past its edges (outpainting): drag the edges out or pick a shape such as 16:9, and FLUX.2 klein 4B draws the
+  rest to match. The original's own pixels stay. Needs a 76 MB add-on (Apache-2.0), part of the usual download.
 - **Turnaround**: one prompt, or a picture you have (any image, or a ripped piece), → front, side and back views of the
   same character. Stop there, or go on to one view-set model, straight away or after a look at the pictures
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal

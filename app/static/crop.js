@@ -72,3 +72,50 @@ function coverCrop(src, back = coverDialog) {
     if (await folderDo(() => api(`api/folders/${f.id}/cover`, fd, true))) { closeModal(); toast("Cover changed") } else e.target.disabled = false;
   };
 }
+
+// ---------- extend a picture past its edges. again: the job to start from
+const canExtend = () => !!(S.extend?.models.length || S.extend?.get && S.me?.can?.system);
+const EXSIDES = ["left", "right", "top", "bottom"], EXMOST = 1.2, EXAREA = 3.2;
+function extendDialog(path, again) {
+  if (!S.extend.models.length) return toast("Extending pictures needs a small add-on (76 MB): Settings → Models and disk, Outpainting LoRA for klein 4B");
+  const v = again ? {...again.params.extend} : {left: .25, right: .25, top: 0, bottom: 0}, models = S.extend.models, usual = again?.params.models || models.slice(0, 1);
+  ask("Extend picture", `<div class="hint">Drag the edges out, or pick a shape. The new part is drawn to match; your own picture stays as it is, except for a thin strip at the join.</div>
+    <div class="exstage"><div class="expage"><img src="${fileUrl(path)}" alt="" draggable="false">${EXSIDES.map(s => `<i data-side="${s}"></i>`).join("")}</div></div>
+    <div class="hint" id="exsize" role="status"></div>
+    <div class="acts" id="exshapes">${[["16:9", 16 / 9], ["4:3", 4 / 3], ["1:1", 1], ["3:4", 3 / 4], ["9:16", 9 / 16]].map(([n, r]) => `<button class="btn s" type="button" data-shape="${r}">${n}</button>`).join("")}<button class="btn s" type="button" data-round>All round</button><button class="btn s" type="button" data-none>Reset</button></div>
+    <div class="exsides">${EXSIDES.map(s => `<label>${s[0].toUpperCase() + s.slice(1)} <b data-val="${s}"></b><input type="range" min="0" max="${EXMOST * 100}" step="1" data-ex="${s}"></label>`).join("")}</div>
+    <label for="exnote">What the new part shows (optional)</label><input type="text" id="exnote" maxlength="500" value="${esc(again?.params.prompt || "")}" placeholder="e.g. more market stalls and a stone bridge">
+    ${models.length > 1 ? `<label>Models</label><div class="checks">${models.map(m => `<label><input type="checkbox" name="exm" value="${esc(m)}"${usual.includes(m) ? " checked" : ""}> ${esc(m)}</label>`).join("")}</div>` : ""}
+    <label for="excount">Versions to draw</label><input type="number" id="excount" min="1" max="16" value="${again?.params.count || 1}">`,
+    "Add to queue", async f => {
+      const m = models.length > 1 ? [...f.querySelectorAll("[name=exm]:checked")].map(c => c.value) : models;
+      if (!m.length) { toast("Pick at least one model"); return false }
+      if (Math.max(...EXSIDES.map(s => v[s])) < .02) { toast("Extend at least one side"); return false }
+      try { const j = await api("api/extend", {folder: target(), path, ...v, note: f.querySelector("#exnote").value, models: m, count: +f.querySelector("#excount").value || 1, name: again?.name || ""});
+        toast(`Queued: ${j.name}`); refresh(); return true } catch (e) { toast(e.message); return false }
+    });
+  const f = document.querySelector("#modal form"), stage = f.querySelector(".exstage"), page = f.querySelector(".expage"), img = page.querySelector("img");
+  const wide = () => 1 + v.left + v.right, tall = () => 1 + v.top + v.bottom, shape = () => img.naturalWidth * wide() / (img.naturalHeight * tall());
+  const fits = () => wide() * tall() <= EXAREA + .001 && shape() <= 3.2 && shape() >= 1 / 3.2;
+  const put = (s, to) => { const was = v[s]; v[s] = Math.round(Math.min(EXMOST, Math.max(0, to)) * 1000) / 1000; if (img.naturalWidth && v[s] > was && !fits()) v[s] = was };
+  const draw = () => {
+    EXSIDES.forEach(s => { f.querySelector(`[data-ex=${s}]`).value = v[s] * 100; f.querySelector(`[data-val=${s}]`).textContent = `+${Math.round(v[s] * 100)}%` });
+    if (!img.naturalWidth) return;
+    const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(stage.clientWidth / (w * wide()), stage.clientHeight / (h * tall()));
+    Object.assign(page.style, {width: w * wide() * k + "px", height: h * tall() * k + "px"});
+    Object.assign(img.style, {width: w * k + "px", height: h * k + "px", left: v.left * w * k + "px", top: v.top * h * k + "px"});
+    f.querySelector("#exsize").textContent = `${w} × ${h} → ${Math.round(w * wide())} × ${Math.round(h * tall())} pixels`;
+  };
+  img.onload = () => { if (!fits()) { const up = shape() > 1; Object.assign(v, up ? {left: 0, right: 0, top: .25, bottom: .25} : {left: .25, right: .25, top: 0, bottom: 0}) } draw() };
+  img.onerror = () => toast("That picture can't be shown"); if (img.complete) img.onload(); draw();
+  f.querySelectorAll("[data-ex]").forEach(e => e.oninput = () => { put(e.dataset.ex, e.value / 100); draw() });
+  f.querySelectorAll("[data-shape]").forEach(b => b.onclick = () => { const was = {...v}, r = b.dataset.shape * img.naturalHeight / img.naturalWidth;
+    Object.assign(v, r >= 1 ? {left: (r - 1) / 2, right: (r - 1) / 2, top: 0, bottom: 0} : {left: 0, right: 0, top: (1 / r - 1) / 2, bottom: (1 / r - 1) / 2});
+    if (!fits() || EXSIDES.some(s => v[s] > EXMOST)) { Object.assign(v, was); toast("That's too far in one go: extend it in two steps") } draw() });
+  f.querySelector("[data-round]").onclick = () => { EXSIDES.forEach(s => v[s] = .25); draw() };
+  f.querySelector("[data-none]").onclick = () => { EXSIDES.forEach(s => v[s] = 0); draw() };
+  page.querySelectorAll("i").forEach(e => { let at = null; const s = e.dataset.side, flat = s === "left" || s === "right", out = s === "left" || s === "top" ? -1 : 1;
+    e.onpointerdown = ev => { ev.preventDefault(); e.setPointerCapture(ev.pointerId); at = flat ? ev.clientX : ev.clientY };
+    e.onpointermove = ev => { if (at == null) return; const now = flat ? ev.clientX : ev.clientY; put(s, v[s] + out * (now - at) / (flat ? img.clientWidth : img.clientHeight)); at = now; draw() };
+    e.onpointerup = e.onpointercancel = () => { at = null } });
+}

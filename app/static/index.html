@@ -74,6 +74,12 @@ button.go,.btn{background:var(--acc);color:#1b1407;border:0;border-radius:7px;pa
 .btn.s:hover{border-color:var(--acc)}
 button.go{width:100%;margin-top:14px}
 #adjcancel{width:100%}
+.exstage{height:min(300px,38vh);display:flex;align-items:center;justify-content:center;margin:10px 0 4px;overflow:hidden}
+.expage{position:relative;flex:none;background:repeating-conic-gradient(#3a4050 0 25%,#2a2f3a 0 50%) 0 0/16px 16px;outline:2px dashed var(--acc);outline-offset:-2px}.expage img{position:absolute;display:block;max-width:none}
+.expage i{position:absolute;touch-action:none;z-index:1}.expage i::after{content:"";position:absolute;inset:0;margin:auto;background:var(--acc);border-radius:4px;box-shadow:0 0 0 2px #0008}
+.expage i[data-side=left],.expage i[data-side=right]{top:0;bottom:0;width:24px;cursor:ew-resize}.expage i[data-side=left]{left:0}.expage i[data-side=right]{right:0}.expage i[data-side=left]::after,.expage i[data-side=right]::after{width:6px;height:34px}
+.expage i[data-side=top],.expage i[data-side=bottom]{left:24px;right:24px;height:24px;cursor:ns-resize}.expage i[data-side=top]{top:0}.expage i[data-side=bottom]{bottom:0}.expage i[data-side=top]::after,.expage i[data-side=bottom]::after{height:6px;width:34px}
+#exshapes{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.exsides{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}.exsides input{width:100%;accent-color:var(--acc)}.exsides b{color:var(--text)}
 .gobar{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;background:var(--panel);margin:6px -14px 0;padding:10px 14px}
 .gobar .go{flex:1;width:auto;margin:0}
 .picking .gobar{position:static}
@@ -885,14 +891,15 @@ const canTurn = () => (S.edit_models || []).length > 0;
 const viewSet = o => o.view && o.job.params.turnaround && o.job.status !== "running" && ["front", "back"].every(v => o.job.outputs.some(x => x.view === v && x.model === o.model));
 const imageCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick(o)}
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
-      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${mins(o.seconds)}`)}${o.same ? `<br><span class="warn" title="The image model drew the front again. Draw the turnaround again, or use another image model, before you make a 3D model from it">looks like the front, not turned</span>` : ""}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.job.params.extend ? "extended · " : ""}${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${mins(o.seconds)}`)}${o.same ? `<br><span class="warn" title="The image model drew the front again. Draw the turnaround again, or use another image model, before you make a 3D model from it">looks like the front, not turned</span>` : ""}${madeAt(o)}</div>
       <div class="acts">
         ${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}" title="Build one model from the front, side and back of this turnaround">→ 3D from all views</button>` : `<button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>`}
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
         <a class="btn s" href="${fileUrl(o.path)}" download title="Download" aria-label="Download">⇩</a>
-        ${more(`${o.job.kind === "t2i" ? `<button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">Adjust prompt</button>` : ""}
+        ${more(`${o.job.kind === "t2i" ? `<button class="btn s" data-adjust="${esc(o.path)}" title="Load this prompt and its settings to tweak and re-run">${o.job.params.extend ? "Extend differently…" : "Adjust prompt"}</button>` : ""}
         ${(S.edit_models || []).length ? `<button class="btn s" data-edit-img="${esc(o.path)}" title="Change this picture with a prompt (the original is kept)">Edit with a prompt</button>` : ""}
         ${viewSet(o) ? `<button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D from this view only</button>` : canTurn() && !o.map && !o.view && o.job.status !== "running" ? `<button class="btn s" data-turn="${esc(o.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
+        ${canExtend() && !o.map && o.job.status !== "running" ? `<button class="btn s" data-extend="${esc(o.path)}" title="Make the picture bigger by drawing what is past its edges (the original is kept)">Extend…</button>` : ""}
         ${S.me?.can?.["gen.3d.material"] && !o.map ? `<button class="btn s" data-mat-img="${esc(o.path)}" title="Make a tiling material from part of this picture">Make a material</button>` : ""}
         ${S.characters?.models.length ? `<button class="btn s" data-char-img="${esc(o.path)}" title="Keep this character to draw it again in other pictures (klein 4B and 9B)">Save character</button>` : ""}<hr>
         ${WS === "home" && canFolder(folderOf(F)) && folderOf(F).cover !== o.path ? `<button class="btn s" data-cover="${esc(o.path)}" title="Show this image on the folder">Set as cover</button>` : ""}${fileBtns(o)}`)}${alsoIn(placesOf(o))}
@@ -957,6 +964,7 @@ function bindCards() {
   $$("[data-send]").forEach(b => b.onclick = () => send3d(b.dataset.send));
   $$("[data-set3d]").forEach(b => b.onclick = () => set3d(b.dataset.set3d));
   $$("[data-turn]").forEach(b => b.onclick = () => turnDialog(b.dataset.turn));
+  $$("[data-extend]").forEach(b => b.onclick = () => extendDialog(b.dataset.extend));
   $$("[data-tex]").forEach(b => b.onclick = () => textureModel(b.dataset.tex));
   $$("[data-remesh]").forEach(b => b.onclick = () => remeshDialog(b.dataset.remesh));
   $$("[data-area]").forEach(b => b.onclick = () => areaDialog(b.dataset.area));
@@ -969,6 +977,7 @@ function bindCards() {
   $$("[data-mat-img]").forEach(b => b.onclick = () => { setWs("visual"); showTab("mat"); $('[data-matmode="photo"]').click(); matSet(b.dataset.matImg); window.scrollTo({top: 0, behavior: "smooth"}) });
   $$("[data-char-img]").forEach(b => b.onclick = () => { setWs("visual"); showTab("t2i"); charOpen(b.dataset.charImg); $("#charname").focus() });
   $$("[data-adjust]").forEach(b => b.onclick = async () => {
+    const grown = S.jobs.find(j => j.params.extend && j.outputs.some(o => o.path === b.dataset.adjust)); if (grown) return extendDialog(grown.inputs.image, grown);
     const m = await api("api/meta?path=" + encodeURIComponent(b.dataset.adjust));
     if (m.edit) {                          // an edit goes back to its own form, with the pictures it started from
       const from = S.jobs.find(j => j.outputs.some(o => o.path === b.dataset.adjust))?.inputs || {};

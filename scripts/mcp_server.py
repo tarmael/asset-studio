@@ -159,6 +159,15 @@ async def turnaround_from_image(ctx: Context, image: str, notes: str = "", model
                                                        "shape": shapes or [], "texture": texture or [], "folder": folder}))
 
 @mcp.tool()
+async def extend_image(ctx: Context, image: str, left: float = 0, right: float = 0, top: float = 0, bottom: float = 0, notes: str = "",
+                       count: int = 1, seed: int = -1, name: str = "", folder: str = "") -> dict:
+    """Queue a bigger version of a picture that is in the studio (a studio path): what is past its edges is drawn to match, the picture
+    itself is kept (outpainting). left, right, top, bottom: how much to add there, as a share of its width or height (0.25 = a quarter, at
+    most 1.2; the whole result at most 3.2 times the picture). notes: what the new part shows (optional). Needs FLUX.2 klein 4B and its outpainting LoRA."""
+    return summary(await post(ctx, "/api/extend", {"path": image, "left": left, "right": right, "top": top, "bottom": bottom, "note": notes,
+                                                   "count": count, "seed": seed, "name": name, "folder": folder}))
+
+@mcp.tool()
 async def model_from_turnaround(ctx: Context, image: str, shapes: list[str] | None = None, texture: list[str] | None = None) -> dict:
     """Queue a 3D model from a finished turnaround. image: the studio path of any one of its pictures; the others are found by themselves."""
     return summary(await post(ctx, "/api/turnaround/3d", {"path": image, "shape": shapes or [], "texture": texture or []}))
