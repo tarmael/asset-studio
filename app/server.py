@@ -1090,6 +1090,7 @@ def run_once(job, cmd, logfile, extra_env=None):
                         try:
                             info = json.loads(line[2:]); set_substage(job, info)
                             lf.write(f"\n---- {info.get('stage')}" + (f" ({info['n']}/{info['of']})" if info.get("n") else "") + f" ----  {datetime.now():%T}\n")
+                            if set(info) - {"stage", "n", "of"}: lf.write(line + "\n")       # what the step found out: boards.py reads it back from the log
                         except ValueError:
                             lf.write(line + "\n")
                         continue

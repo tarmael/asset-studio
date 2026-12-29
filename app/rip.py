@@ -223,13 +223,14 @@ def ref(a):
     page.convert("RGB").save(a.out)
     return {"width": W, "height": H, "scale": round(k, 2)}
 
-def solid_inside(rgb, alpha):
-    """On a plain page, what clearly isn't the page and isn't at an edge is solid: no half see-through skin."""
+def solid_inside(rgb, alpha, shape=None):
+    """On a plain page, what clearly isn't the page and isn't at an edge is solid: no half see-through skin. Nor does the
+    background remover get to drop something that was solid in the original (shape: its alpha, in the same frame), like the moss under a mushroom."""
     import cv2
     out = alpha < 0.02
     if out.sum() < 400: return alpha
     other = (np.abs(rgb.astype(np.float32) - np.median(rgb[out], 0)).max(2) > 14).astype(np.uint8)
-    return np.where((cv2.erode(other, np.ones((7, 7), np.uint8)) > 0) & (alpha > 0.3), 1, alpha).astype(np.float32)
+    return np.where((cv2.erode(other, np.ones((7, 7), np.uint8)) > 0) & ((alpha > 0.3) | (False if shape is None else shape > 0.5)), 1, alpha).astype(np.float32)
 
 def lost(shape, alpha):
     """How much of the original (shape: its alpha, in the same frame) a redrawn picture has nothing for, 0..1: the largest
@@ -244,7 +245,7 @@ def key(a):
     img = load(a.image); alpha = subject(img)
     if (alpha > 0.5).sum() < 64: sys.exit("the redrawn picture has no clear subject")
     shape = np.asarray(Image.open(a.shape).convert("L").resize(img.size), np.float32) / 255 if a.shape else None
-    alpha = solid_inside(np.asarray(img)[..., :3], alpha); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape)
+    alpha = solid_inside(np.asarray(img)[..., :3], alpha, shape); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape)
     img = Image.fromarray(np.dstack([rgb.round().astype(np.uint8), np.asarray(img)[..., 3]]), "RGBA")
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
     return {"note": "Part of the original looks to be missing. Compare the takes, or try again."} if shape is not None and lost(shape, alpha) > 0.025 else {}

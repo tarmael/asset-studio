@@ -46,6 +46,8 @@ try:
     check(j["status"] == "done" and tries("second-time") == 2 and j["retries"] == 1, "a step that fails once is tried again")
     check(sorted(f for f in os.listdir(j["dir"]) if f.startswith("step")) == ["step.log", "step.try1.log"], "both logs are kept")
     j = job("never", flaky("never", 99)); until(lambda: ended(j)); check(j["status"] == "failed" and tries("never") == 2, "and fails after the second")
+    j = job("says", """print('@@{"stage": "cutting", "n": 1, "of": 2}');print('@@{"stage": "done", "note": "too large", "scale": 13}');print('peak')"""); until(lambda: ended(j))
+    said = S.boards.result(open(j["dir"] + "/step.log", encoding="utf-8").read()); check((said.get("note"), said.get("scale")) == ("too large", 13), f"what a step found out can be read back from its log {said}")
     setting(max_attempts=1); j = job("once", flaky("once", 2)); until(lambda: ended(j)); check(j["status"] == "failed" and tries("once") == 1, "max_attempts 1: no retry")
     setting(max_attempts=4); j = job("four", flaky("four", 4)); until(lambda: ended(j)); check(j["status"] == "done" and tries("four") == 4, "max_attempts 4")
     j = job("refused", f"import sys;open({T + '/refused'!r},'a').write('x');sys.exit({S.REFUSED})"); until(lambda: ended(j)); check(j["status"] == "failed" and tries("refused") == 1, "an input that can't work isn't tried again")

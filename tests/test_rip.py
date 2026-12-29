@@ -98,6 +98,10 @@ def ring(name, eye):
 real_subject, rip.subject = rip.subject, lambda img: (lambda y, x: (lambda d: (d <= 138) * 0.5 + (d <= 150) * 0.5)(np.hypot(x - img.width / 2, y - img.height / 2)).astype(np.float32))(*np.mgrid[:img.height, :img.width])
 ring("ring.png", (250, 249, 246)); sh = Image.new("L", (400, 400), 255); ImageDraw.Draw(sh).ellipse((135, 135, 205, 205), fill=0); sh.save(at("open.png"))
 rip.key(NS(image=at("ring.png"), out=at("k0.png"), shape=None)); k = px("k0.png"); m = k.shape[0] // 2; check(k[m - 30, m - 30, 3] == 255, "white paint is not mistaken for a gap")
+im = Image.new("RGB", (400, 400), (254, 254, 254)); g = ImageDraw.Draw(im); g.ellipse((60, 60, 340, 340), fill=(40, 60, 90)); g.rectangle((20, 350, 380, 390), fill=(60, 90, 30)); im.save(at("moss.png"))
+sh = Image.new("L", (400, 400), 0); g = ImageDraw.Draw(sh); g.ellipse((60, 60, 340, 340), fill=255); g.rectangle((20, 350, 380, 390), fill=255); sh.save(at("whole.png"))
+z = rip.key(NS(image=at("moss.png"), out=at("k1.png"), shape=at("whole.png"))); k = px("k1.png")
+check(k.shape[1] > 340 and k[-20, 20, 3] == 255 and not z, f"what the background remover drops stays when it was solid in the original {k.shape[:2]} {z}")
 rip.key(NS(image=at("ring.png"), out=at("k.png"), shape=at("open.png"))); k = px("k.png"); m = k.shape[0] // 2
 check(k[m - 30, m - 30, 3] == 0 and k[m - 30, m + 50, 3] == 255, "a gap the piece had before is cleared, off-white paint is kept")
 check(abs(k.shape[0] - 285) <= 3 and k[m, k[m, :, 3] > 40][0, :3].max() < 140, f"the haze round the edge goes too, without a white rim {k.shape[:2]} {k[m, 1]}")
