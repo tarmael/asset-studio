@@ -1,4 +1,11 @@
-# Building Asset Studio for someone (instructions for an AI agent)
+# Asset Studio: instructions for an AI agent
+
+Three different jobs, three places to look:
+- **Setting it up for someone**: steps 1 to 6 below.
+- **Changing the code**: [Working on the code](#working-on-the-code), at the end.
+- **Using a running studio** to make things: [docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md).
+
+# Setting it up
 
 You are setting this up on the user's machine. Work through these steps in order, check each result,
 and stop to ask the user where a step says so.
@@ -38,9 +45,11 @@ Before downloading, tell the user:
 - Hunyuan3D (all 3D and Paint models) uses Tencent's community licence: commercial use is allowed under
   1M monthly users, but **not in the EU, UK or South Korea**, and their output can't be distributed or
   displayed there (which rules it out for a game sold worldwide). Ask where they are and where they'll
-  sell. TripoSG (MIT) + klein (Apache-2.0) + Project texturing has no such limits.
+  sell. TripoSG (MIT) + klein (Apache-2.0) + Project texturing has no such limits. Neither do asset ripping (Segment Anything, Grounding DINO)
+  and extending pictures (an add-on for klein 4B): all Apache-2.0.
 - FLUX.2 klein 9B (part of the download from 16 GB of VRAM up) is **non-commercial**: `SKIP_KLEIN9B=1` leaves it out.
 - FLUX 3 Image Klein (only downloaded when asked for) allows selling the pictures if the user makes under US$5M a year.
+- Stable Audio (sound effects) is under Stability AI's community licence, which has an income limit. `SKIP_AUDIO=1` leaves out all audio.
 - `SKIP_PAINT_FULL=1` saves ~5 GB (the full Paint model is slow and rarely better than turbo).
 - `SKIP_PAINT21=1` saves ~11.5 GB (Paint 2.1, colour plus metal/roughness; ~40 min a model on an 8 GB card).
 
@@ -64,7 +73,15 @@ with a rebuild only when `docker/` changed. The first build compiles stable-diff
 background and read the log; don't assume success. If a pip or compile step fails, the likely cause is a
 version mismatch with the CUDA/ROCm base image: fix the Dockerfile, don't skip the step.
 
-Models that aren't downloaded are left out of the studio by themselves; `GET /api/state` lists them under `not_downloaded`.
+Models that aren't downloaded are left out of the studio by themselves; `GET /api/state` lists them under `not_downloaded`. Small helpers come with the
+usual download and switch a feature on when they are there:
+
+| In `scripts/models.json` | Size | What needs it |
+|---|---|---|
+| `find-outlines` | 1.2 GB | Asset ripping: **Find assets** (without it, only outlining by hand) |
+| `find-names` | 0.9 GB | Asset ripping: finding things by name |
+| `klein-outpaint` | 76 MB | **Extend…** (only with klein 4B) |
+| `upscaler` | 67 MB | **Upscale…**, sharper textures and large extended pictures |
 
 ## 4. Check it really works
 
@@ -79,6 +96,11 @@ Then run one job of each kind and **read each log**, not just the status:
 1. Text → image with `klein`: an image in `asset-studio/library/Unsorted/` in about 1 minute (longer on first load).
 2. Image → 3D on that image with `hy21` at 10 steps: a `.glb` in `asset-studio/library/Unsorted/`.
 3. Texture it with `project` and `hunyuan`: two more `.glb` files.
+
+If the user wants them, try these too, and look at the pictures, not just the status:
+- **Turnaround** (What to make → Turnaround pictures): the side and back must really be turned. A view that came out as the front again says so on its card.
+- **Asset ripping**: drop in a photo, check what was found, and rip one thing with Exact.
+- **Extend…** (under More on an image): no visible join, and `LoRA tensors have been applied` in the log.
 
 A failed step is tried a second time by itself (`system.max_attempts`), so also look for `retries` on a finished job and read its `.try1.log`.
 
@@ -103,14 +125,16 @@ Ask the user whether they want an AI agent (you, or another harness) to use the 
    Check the startup log says `MCP endpoint on at /mcp`. Only if the harness can't use a URL with a
    header (Claude Desktop, claude.ai), install the local server instead (section 3 of that file).
 3. Check it through MCP, not curl: `whoami` (how = "api key"), `list_models`, then one small
-   `generate_image` → `wait_for_job` → `view_image`. Report what each returned.
+   `generate_image` → `wait_for_job` → `view_image`. Report what each returned. After an update that adds tools, the harness may need a
+   restart to see them.
 
 If the user doesn't want MCP, the same steps work over HTTP with the key (see "Without MCP" in that file).
 
 ## 6. Hand over
 
 Tell the user the URL (`http://<host>:29995`), that the `studio` user has no password and is
-auto-logged-in from private network addresses (Settings → My account / Access to lock it down, `docs/ACCOUNTS.md`), the drop folders, that `config.json` is where models are
+auto-logged-in from private network addresses (Settings → My account / Access to lock it down, `docs/ACCOUNTS.md`), the drop folders
+(`inbox/images`, `inbox/models`, `inbox/textures`), that deleted things stay in the **Bin** for 30 days and take up disk until then, that `config.json` is where models are
 added (see `docs/MODELS.md`), which agents you connected and as which user, what you tested and what you didn't.
 
 ## Things that will trip you up
@@ -121,3 +145,37 @@ added (see `docs/MODELS.md`), which agents you connected and as which user, what
 - Hunyuan Paint 2.0 takes **one** reference image; passing more runs out of memory. The app already handles
   this; don't "fix" it.
 - Distilled models (klein, Qwen Turbo) use cfg 1, where negative prompts do nothing.
+- A turnaround's side and back are drawn from the front picture. Leave view and background words ("three-quarter front view", "dark background")
+  out of the prompt; do describe the back ("a torn cape down its back").
+- Files in `library/` are moved and renamed in the app, not on disk: the studio loses track of them otherwise.
+
+# Working on the code
+
+**What is where**
+- `app/server.py`: the API, the queue (one job at a time, one graphics card) and the steps of each kind of job. Work that needs a lot of memory or
+  time runs as a separate program, such as `gen3d.py`, `texture3d.py`, `rip.py`, `find.py`, `extend.py`.
+- `app/boards.py` (asset ripping), `library.py` (projects and folders), `trash.py` (bin), `packs.py` (exports), `auth.py` (accounts and roles), `tuning.py` (settings).
+- `app/static/`: plain HTML and JavaScript, no build step. The `.js` files and the script in `index.html` share one global scope: a top-level name used twice
+  breaks the whole page. A new `.js` file needs a `<script>` tag and a route in `server.py`. Check CSS class names are free too.
+- `scripts/models.json`: every model, pinned to a commit with size and checksum. `python3 scripts/get_models.py lock <name>` fills those in.
+- `scripts/mcp_server.py`: the agent tools. A new API route that agents should use needs a tool here and its name in `docs/CONNECT-AGENTS.md`.
+
+**Tests** need no graphics card and no models; the image model is a stand-in. Run both before every commit:
+
+```bash
+pip install -r tests/requirements.txt playwright    # webui.py also needs Chrome, or: playwright install chromium
+python tests/run.py       # every suite, about 1 minute
+python tests/webui.py     # the studio in a real browser, about 1 minute
+```
+
+GitHub runs the same on Linux and Windows. Container images are only built when someone starts the workflow by hand.
+- A stand-in can't tell you whether a picture is any good. For anything that changes what a model is asked to draw, run it with the real model and look at the result.
+- Look at screenshots of changed screens, wide and at phone width (390 px): the tests don't see ugly.
+
+**Rules**
+- Never change or overwrite the user's own picture: results are new files or new takes.
+- Everything that uses the graphics card goes through the queue.
+- Permissions are checked in the server (`need_gen`, `auth.can`, `readable`), not only by hiding a button.
+- Say in the interface what a feature can't do, and mark guesses in `docs/TESTED.md` as guesses.
+- After a change to `app/` or `scripts/` a restart is enough; a change in `docker/` needs a rebuild.
+- `git push` to a studio's own branch changes nothing until it pulls and restarts. Don't restart one with jobs queued or running.
