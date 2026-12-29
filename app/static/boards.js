@@ -227,7 +227,7 @@ function compareDialog(x, t) {
 // Redraw and Regenerate: a whole new take made from this one
 function remakeDialog(x, t, mode) {
   const re = mode === "redraw";
-  ask(`${re ? "Redraw" : "Regenerate"} ${x.name}`, `<div class="hint">${re ? "Draws the same design again, clean and sharp. Small details can change." : "Uses this as a loose guide for a new design of the same kind."} It joins the queue as a new take; this one is kept.</div>
+  ask(`${re ? "Redraw" : "Regenerate"} ${x.name}`, `<div class="hint">${re ? "Draws the same design again, clean and sharp, in the colours of this take. Small details can change. If you write what to change, the colours are left as the image model draws them. Do this first when a small piece is going to 3D." : "Uses this as a loose guide for a new design of the same kind."} It joins the queue as a new take; this one is kept.</div>
     <label for="rmnote">${re ? "Notes (optional)" : "What should be different (optional)"}</label><input type="text" id="rmnote" maxlength="500" placeholder="${re ? "e.g. remove the rust, sharpen the rivets" : "e.g. heavier, with three fingers instead of two"}">
     <label for="rmmodel">Image model</label><select id="rmmodel">${modelOptions(t.model)}</select>`, re ? "Redraw" : "Regenerate",
     () => remake(x, {mode, take: t.id, note: $("#rmnote").value, model: $("#rmmodel").value}));

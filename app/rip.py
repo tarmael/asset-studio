@@ -10,6 +10,7 @@
         --shape SHAPE.png also writes where the part itself is solid
   key   DRAWN.png OUT.png                 a redrawn picture (plain background) -> transparent
         --shape SHAPE.png (from ref): gaps the part had stay open, white paint stays solid
+  tint  IMAGE PIECE.png                   gives a redrawn cut-out the range of colours and darks of the picture it was drawn from
   hole  IMAGE LEFT.png INIT.png MASK.png META.json     a square crop round the gap in LEFT, to be painted in
   spot  IMAGE OUTLINE.json INIT.png MASK.png WHOLE.png META.json    a square crop round the outlined part, to be
         repainted, and the whole picture on white as a reference
@@ -239,6 +240,33 @@ def key(a):
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
     return {}
 
+# OKLab: lightness and two colour axes that can be moved apart from each other
+LMS = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
+LAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .0782717662, -.8086757660]])
+def to_lab(rgb):
+    c = rgb / 255.0; c = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+    return np.cbrt(c @ LMS.T) @ LAB.T
+def from_lab(lab):
+    c = np.clip((lab @ np.linalg.inv(LAB).T) ** 3 @ np.linalg.inv(LMS).T, 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055) * 255
+
+def tint(a):
+    """Image models redraw dark, moody things paler. Lightness and colour each get the spread they have in the original."""
+    import cv2
+    def solid(img):                                   # without the edge, where the old background still shines through
+        m = (np.asarray(img)[..., 3] > 230).astype(np.uint8); n = max(1, min(img.size) // 60)
+        inner = cv2.erode(m, np.ones((2 * n + 1,) * 2, np.uint8), borderValue=0) > 0
+        return inner if inner.sum() >= 200 else m > 0
+    old, img = load(a.image), load(a.out); m, k = solid(old), solid(img)
+    if m.sum() < 64 or k.sum() < 64: return {}
+    px = np.asarray(img).copy(); on = px[..., 3] > 0
+    want, have, new = to_lab(np.asarray(old)[..., :3][m]), to_lab(px[..., :3][k]), to_lab(px[..., :3][on]); q = np.linspace(0, 100, 41)
+    for c in range(3):
+        u, v = np.percentile(have[:, c], q), np.percentile(want[:, c], q); x = u + np.arange(41) * 1e-7
+        new[:, c] = np.interp(new[:, c], x, v)
+    px[on, :3] = from_lab(new).round().astype(np.uint8); save(Image.fromarray(px, "RGBA"), a.out)
+    return {}
+
 K = 1024                    # side of a crop an image model repaints
 
 def window(img, area, least=0):
@@ -380,6 +408,7 @@ if __name__ == "__main__":
     cmd("cutmany", cutmany, "image", "picks", "outdir")
     p = cmd("ref", ref, "image", "outline", "out"); p.add_argument("--shape"); p.add_argument("--whole", action="store_true")
     cmd("key", key, "image", "out").add_argument("--shape")
+    cmd("tint", tint, "image", "out")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
     cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")
     cmd("patch", patch, "image", "outline", "meta", "painted", "out").add_argument("--shape", action="store_true")

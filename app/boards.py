@@ -337,6 +337,7 @@ def run_rip(job):
         draw("redraw", words(wording(mode, whole, got.get("scale", 1)), note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
         step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
+        if mode == "redraw" and not note: step("colours", *helper("tint", src, at("piece.png")))      # a note may ask for other colours
         keep(p, at("piece.png"))
         if p.get("left"):
             S.set_stage(job, "what's left")

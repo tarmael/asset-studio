@@ -130,6 +130,14 @@ check(px("wide4.png").shape[1] == 4096 and "4096" in z["note"], "it stops at 409
 Image.new("RGB", (4000, 50)).save(at("huge.png"))
 try: up("huge.png", "x.png"); check(False, "a picture that is large already is refused")
 except SystemExit: check(True, "a picture that is large already is refused")
+# Redraw: the colours of the original on the new drawing
+g = np.linspace(0, 1, 120)[None, :, None] * np.ones((90, 1, 1)); full = np.full((90, 120, 1), 255.0)
+def grad(name, a_, b_): Image.fromarray(np.dstack([np.array(a_) * (1 - g) + np.array(b_) * g, full]).astype(np.uint8), "RGBA").save(at(name))
+grad("dark.png", (20, 10, 40), (110, 60, 130)); grad("pale.png", (120, 110, 130), (230, 215, 235))
+hole_ = Image.open(at("pale.png")); hole_.paste((0, 0, 0, 0), (50, 30, 70, 60)); hole_.save(at("pale.png"))
+rip.tint(NS(image=at("dark.png"), out=at("pale.png"))); z, w = px("pale.png"), px("dark.png")
+check(np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max() < 14, f"redraw: the original's darks and colours are back (off by {np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max()})")
+check((z[..., 3] == 0).sum() == 600 and z[45, 60, 3] == 0 and tuple(px("pale_white.png")[45, 60]) == (255, 255, 255, 255), "and its gaps stay open")
 try: import torch
 except ImportError: print("     (tiles not checked: no torch here)")
 else:

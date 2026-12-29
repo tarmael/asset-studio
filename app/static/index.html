@@ -1020,6 +1020,7 @@ function turnDialog(path, again) {
   if (again) path = again.inputs.front;
   ask("Turnaround", `<div class="turnpic"><img src="${fileUrl(path)}" alt=""><div class="hint" id="turnhow" role="status"></div></div>
     <label for="turnkind">What it is</label><select id="turnkind"><option value="">Character, creature or object</option><option value="building"${again?.params.subject ? " selected" : ""}>Building</option></select>
+    <div class="hint">For a prop drawn at an angle, such as a crate, sign or telephone, <b>Redraw</b> and then <b>→ 3D</b> from that one picture usually gives a better shape: the side often comes out as the front again.</div>
     <label class="inline" id="turnstraight"><input type="checkbox" id="turnfront"${again?.params.keep_front ? "" : " checked"}> Draw the front again: straight on, whole, on a flat base</label>
     <label for="turnnote">What the picture doesn't show (optional)</label><input type="text" id="turnnote" maxlength="500" value="${esc(again?.params.prompt || "")}" placeholder="e.g. a long braid down the back, a red rucksack">
     <label>Models</label><div class="checks">${models.map(m => `<label><input type="checkbox" name="turnm" value="${esc(m)}"${usual.includes(m) ? " checked" : ""}> ${esc(m)}</label>`).join("")}</div>

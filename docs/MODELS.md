@@ -85,7 +85,7 @@ Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder`
   parts of your prompt about the back or sides go ("a torn cape down its back"). `{prompt}` puts in the whole prompt, but a long description of the front makes most models draw the front again.
 - `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
 
-- `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `whole_prompt` (Clean up that also finishes hidden parts), `left_prompt`, `redraw_prompt`, `redraw_small_prompt` (Redraw for a small piece, one enlarged more than 8 times),
+- `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `whole_prompt` (Clean up that also finishes hidden parts), `left_prompt`, `redraw_prompt`, `redraw_small_prompt` (Redraw for a small piece, one enlarged more than 8 times; without a note, Redraw also gets the original's colours back afterwards),
   `regenerate_prompt`, `focus_prompt`.
 
 All are optional in `config.json`; missing keys use the built-in defaults.
