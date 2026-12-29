@@ -241,16 +241,24 @@ def scenario(me):
         q.fill("nothing like this"); p.locator("#res-images .empty", has_text="Nothing here matches").wait_for(); tab("home"); assert p.locator("#home [data-look=q]").input_value() == "", "a search stays on its page"
         p.locator("#home [data-look=q]").fill("zebra drum"); assert p.locator("#home .card").count() == 1; p.locator("#home button", has_text="Show everything").click()
         assert p.evaluate("[53, 60, 2199].map(mins)") == ["53s", "1m 0s", "36m 39s"]
+    def pinned():
+        p.set_viewport_size({"width": 1280, "height": 620}); p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click(); tab("visual")
+        inview = "id => { const r = document.getElementById(id).getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && t?.id === id }"
+        for t, b in (("t2i", "t2igo"), ("i3d", "i3dgo")): p.locator(f'[data-tab="{t}"]').click(); p.evaluate("scrollTo(0, 0)"); assert p.evaluate(inview, b), f"{b} is out of view"
+        p.locator('[data-tab="t2i"]').click(); assert not p.locator("#disk").is_visible(); p.locator("#hwsum").click(); assert "GB" in p.locator("#disk").inner_text() and p.locator("#disk").is_visible()
+        p.keyboard.press("Escape"); assert not p.locator("#disk").is_visible(); p.locator("#hwsum").click(); p.locator("main").click(position={"x": 3, "y": 3}); assert not p.locator("#disk").is_visible(); p.set_viewport_size({"width": 1440, "height": 900})
     def back():
         p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
     def phone():
         p.set_viewport_size({"width": 390, "height": 844}); p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click()
+        assert p.evaluate("document.querySelector('header').offsetHeight") < 170, "the header is too tall for a phone"
+        p.locator("#hwsum").click(); r = p.locator(".hwbox").bounding_box(); assert r["x"] >= 0 and r["x"] + r["width"] <= 390, r; p.keyboard.press("Escape")
         for ws in ("home", "visual", "rip"):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
-                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
 
