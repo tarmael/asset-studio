@@ -79,7 +79,7 @@ const EXSIDES = ["left", "right", "top", "bottom"], EXMOST = 1.2, EXAREA = 3.2;
 function extendDialog(path, again) {
   if (!S.extend.models.length) return toast("Extending pictures needs a small add-on (76 MB): Settings → Models and disk, Outpainting LoRA for klein 4B");
   const v = again ? {...again.params.extend} : {left: .25, right: .25, top: 0, bottom: 0}, models = S.extend.models, usual = again?.params.models || models.slice(0, 1);
-  ask("Extend picture", `<div class="hint">Drag the edges out, or pick a shape. The new part is drawn to match; your own picture stays as it is, except for a thin strip at the join.</div>
+  ask("Extend picture", `<div class="hint">Drag the edges out, or pick a shape. The new part is drawn to match; your own picture stays as it is, except for a thin strip at the join. The empty space round a cut-out piece is filled in too.</div>
     <div class="exstage"><div class="expage"><img src="${fileUrl(path)}" alt="" draggable="false">${EXSIDES.map(s => `<i data-side="${s}"></i>`).join("")}</div></div>
     <div class="hint" id="exsize" role="status"></div>
     <div class="acts" id="exshapes">${[["16:9", 16 / 9], ["4:3", 4 / 3], ["1:1", 1], ["3:4", 3 / 4], ["9:16", 9 / 16]].map(([n, r]) => `<button class="btn s" type="button" data-shape="${r}">${n}</button>`).join("")}<button class="btn s" type="button" data-round>All round</button><button class="btn s" type="button" data-none>Reset</button></div>

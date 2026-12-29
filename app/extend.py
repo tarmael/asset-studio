@@ -7,6 +7,7 @@ prep puts the picture on a bigger green page, at the size image models draw best
 height. An image model with an outpainting LoRA fills the green (server.py: run_extend). join lays the original back over
 the result at its own size. Old and new meet along the line near each edge where they differ least, so a ragged or faded
 edge goes too, and the new part takes on the original's colours there. Everything inside that line stays as it was.
+The see-through part of a cut-out piece is not picture: the model sees it as white, and what it draws there is kept.
 """
 import argparse, json, os, struct
 import numpy as np
@@ -18,8 +19,10 @@ MOST, TIMES, LONGEST = 1.2, 3.2, 4096     # a side, the whole page (times the pi
 PROMPT = "Fill the green spaces according to the image"
 
 
-def load(path):
+def load(path, clear=False):
+    """The picture, upright, on white. clear: a cut-out keeps its see-through part (RGBA)."""
     im = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
+    if clear and im.getchannel("A").getextrema()[0] < 128: return im
     page = Image.new("RGBA", im.size, (255, 255, 255, 255)); page.alpha_composite(im); return page.convert("RGB")
 
 
@@ -42,8 +45,9 @@ def prep(image, green, meta, by):
     json.dump(p, open(meta, "w")); return p
 
 
-def join(old, new, at, by):
-    """old: the picture, new: the painted page (both 0..255 arrays), at: where the picture goes on it."""
+def join(old, new, at, by, solid=None):
+    """old: the picture, new: the painted page (both 0..255 arrays), at: where the picture goes on it, solid: 0..1, how much of
+    each pixel is picture (a cut-out)."""
     from scipy.ndimage import gaussian_filter
     from tile import cut
     H, W = new.shape[:2]; h, w = old.shape[:2]; x, y = at; there = new[y:y + h, x:x + w]
@@ -56,6 +60,7 @@ def join(old, new, at, by):
         c[:, :2] += 1e6; c += np.linspace(0, 40, band)             # not on the very edge; otherwise the nearest good place
         line = cut(c, False)[:, None]; m = np.clip((np.arange(n)[None] - line) / soft, 0, 1)
         keep = np.minimum(keep, {"left": m, "right": m[:, ::-1], "top": m.T, "bottom": m.T[::-1]}[side])
+    if solid is not None: keep = keep * solid
     # the new part's colours, moved to match the original's where they meet (small differences only: big ones are another drawing)
     f = max(1, round(max(W, H) / 384)); d, wt = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
     ok = (np.abs(diff).max(-1) < 30) & (keep > 0); d[y:y + h, x:x + w] = diff * ok[..., None]; wt[y:y + h, x:x + w] = ok
@@ -86,7 +91,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.do == "prep": print(prep(a.image, a.green, a.meta, {s: getattr(a, s) for s in SIDES}), flush=True)
     else:
-        p = json.load(open(a.meta)); im = load(a.image); im = im if list(im.size) == p["own"] else im.resize(p["own"], Image.LANCZOS)
+        p = json.load(open(a.meta)); im = load(a.image, clear=True); im = im if list(im.size) == p["own"] else im.resize(p["own"], Image.LANCZOS)
         new = Image.open(a.painted).convert("RGB").resize(p["full"], Image.LANCZOS)
-        out, keep = join(np.asarray(im, np.float32), np.asarray(new, np.float32), p["at"], p["by"]); Image.fromarray(out).save(a.out)
-        print(f"{a.out}: {p['full'][0]} x {p['full'][1]}, {(keep == 1).mean():.0%} of the picture untouched", flush=True)
+        px = np.asarray(im, np.float32); solid = px[..., 3] / 255 if px.shape[2] == 4 else None
+        out, keep = join(px[..., :3], np.asarray(new, np.float32), p["at"], p["by"], solid); Image.fromarray(out).save(a.out)
+        print(f"{a.out}: {p['full'][0]} x {p['full'][1]}, {(keep == 1).sum() / max(1, keep.size if solid is None else (solid == 1).sum()):.0%} of the picture untouched", flush=True)

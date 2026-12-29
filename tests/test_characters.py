@@ -101,6 +101,9 @@ n = len(calls()); e = wait(c.post("/api/extend", json={"path": src, "left": .5, 
 check(e["status"] == "done" and big.size == (450, 250) and e["outputs"][0]["meta"]["extend"]["left"] == .5, f"a picture is extended at its own size {big.size}")
 check(at(x, "-p") == "Fill the green spaces according to the image. a stone bridge.<lora:flux-outpaint-lora:1.1>" and "--lora-model-dir" in x and int(at(x, "-W")) % 32 == 0, "the outpainting LoRA and the words for the new part are used")
 check((np.asarray(big)[:180, 172:450] == np.asarray(g)[:180, 22:300]).all() and np.asarray(big)[240, 10, 0] > 150, "inside the join the picture's own pixels are untouched; the new part is what was drawn")
+cut = np.dstack([np.asarray(g), np.zeros((200, 300), np.uint8)]); cut[60:140, 100:200, 3] = 255; src2 = server.library.disk(None) + "/piece.png"; Image.fromarray(cut).save(src2)
+e = wait(c.post("/api/extend", json={"path": src2, "left": .25, "right": .25, "seed": 7})); big = np.asarray(Image.open(e["outputs"][0]["path"]).convert("RGB")).astype(int); own = big[:, 75:375]
+check(e["status"] == "done" and (own[60:140, 100:200] == np.asarray(g)[60:140, 100:200]).all() and own[30:170, 30:270].min(-1)[np.asarray(cut)[30:170, 30:270, 3] == 0].max() < 250, "round a cut-out piece, what was drawn is kept: no white box")
 check([c.post("/api/extend", json={"path": src, **b}).status_code for b in ({}, {"left": 2}, {"left": 1.2, "top": 1.2}, {"left": .5, "models": ["klein9b"]})] == [400] * 4, "nothing to extend, too much, and a model that can't are refused")
 import struct
 h = json.dumps({"base_model.model.a.lora_A.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}}).encode(); open(T + "/l.safetensors", "wb").write(struct.pack("<Q", len(h)) + h + b"\x01\x02"); out = open(extend.names(T + "/l.safetensors", T + "/o/l.safetensors"), "rb").read(); k = struct.unpack("<Q", out[:8])[0]

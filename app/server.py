@@ -1955,7 +1955,7 @@ def api_extend(r: ExtendReq):
     need_gen(t2i=models); place = library.where(r.folder, r.path); ref = boards.ref_of(r.path)
     name, d = new_project("t2i", safe_name(r.name or (ref["name"] if ref else os.path.splitext(os.path.basename(r.path))[0]) + "-extended", "extended"))
     try:
-        im = extend.load(r.path)
+        im = extend.load(r.path, clear=True)
         if im.width * im.height > boards.MAX_PIXELS: raise HTTPException(400, f"over {boards.MAX_PIXELS // 10**6} megapixels")
         if min(im.size) < 64: raise HTTPException(400, "that picture is too small to extend")
         w, h = extend.plan(*im.size, by)["work"]
