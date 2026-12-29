@@ -32,7 +32,7 @@ COPY docker/pick-rocm-build.py /tmp/
 RUN python /tmp/pick-rocm-build.py https://rocm.nightlies.amd.com/v2/${GFX}/ > /tmp/rocm.txt && cat /tmp/rocm.txt \
  && pip install --no-cache-dir --index-url https://rocm.nightlies.amd.com/v2/${GFX}/ -r /tmp/rocm.txt
 RUN pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.46.0" accelerate einops omegaconf trimesh pymeshlab pygltflib \
-      opencv-python-headless scikit-image timm peft torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
+      opencv-python-headless scikit-image timm "peft<1" torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
       fastapi "uvicorn[standard]" python-multipart
 # Instant Meshes (BSD-3) lays the quads of Clean topology. No ready-made package for this Python: the rest works without it
 RUN pip install --no-cache-dir --only-binary :all: "pyinstantmeshes==1.0.0" || echo "Clean topology will be off"

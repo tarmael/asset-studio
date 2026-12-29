@@ -206,7 +206,7 @@ def scenario(me):
         p.locator('#home [data-place="share"]').first.click(); modal.locator("label", has_text="Props").click(); p.locator("#pgo").click(); modal.wait_for(state="hidden")
         p.locator("#home a", has_text="Props").first.click(); p.locator("#place b", has_text="Props").wait_for(); shown("#home .card img")
     def many():
-        p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click(); tab("visual"); p.locator('[data-res="images"]').click(); cards = p.locator("#res-images .card"); cards.first.wait_for(); n = cards.count(); assert n >= 4, n
+        p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click(); tab("visual"); p.locator('[data-res="images"]').click(); cards = p.locator("#res-images .card"); cards.first.wait_for(); [b.click() for b in p.locator("#allvis button", has_text="Show all").all()]; n = cards.count(); assert n >= 4, n
         cards.nth(0).locator("[data-pick]").check(); cards.nth(2).locator("[data-pick]").click(modifiers=["Shift"]); bar = p.locator("#selbar"); bar.get_by_text("3 selected").wait_for()
         p.wait_for_timeout(2700); assert p.locator("#res-images .card.picked").count() == 3, "still selected after a refresh"
         with p.expect_download(timeout=30000) as d: bar.get_by_role("button", name="Download").click()
@@ -232,6 +232,15 @@ def scenario(me):
         p.evaluate(show, [jobs, "unsorted"]); assert rows() == ["else"], rows(); p.evaluate(show, [jobs, None]); assert rows()[:2] == ["else", "sub"] and len(rows()) == 5, rows()
         p.goto(me.url + "/#folder/" + g["id"]); p.reload(); p.locator("#history .job.done", has_text="Crate").first.wait_for(); assert p.locator("#history .job", has_text="blue-jug").count() == 0, "a job in Unsorted isn't this project's"
         p.locator("#clear").click(); p.locator("#history .empty", has_text="in this project yet").wait_for(); assert any(j["name"] == "blue-jug" and not j.get("cleared") for j in me.state()["jobs"]), "Clear finished leaves other projects alone"
+    def look():
+        p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click(); p.locator("#place b").wait_for(); tab("visual"); p.locator("#res-images .card").first.wait_for(); have = p.evaluate("assetsHere().filter(o => o.type === 'image').length")
+        me.post("/api/batch", {"prompts": [f"zebra {w}" for w in "apple bread cloud drum eagle fern grape hill".split()], "models": ["klein"], "folder": p.evaluate("F")}); p.wait_for_function("n => assetsHere().filter(o => o.type === 'image').length === n + 8 && !S.jobs.some(j => j.status === 'running')", arg=have, timeout=30000)
+        cards = p.locator("#res-images .card"); p.locator("#allvis button", has_text=f"Show all {have + 8}").wait_for(); assert cards.count() == 6; p.locator("#allvis button").click(); assert cards.count() == have + 8; p.locator("#allvis button").click(); assert cards.count() == 6
+        q = p.locator("#lookvis [data-look=q]"); q.click(); p.keyboard.type("zebra hill", delay=30); assert cards.count() == 1 and q.input_value() == "zebra hill", "typing keeps its place while the list changes"
+        p.locator("#lookvis button", has_text="Show everything").click(); p.locator("#lookvis [data-look=no3d]").check(); p.locator("#lookvis [role=status]").wait_for(); p.locator("#lookvis button", has_text="Show everything").click(); assert not p.locator("#lookvis [data-look=no3d]").is_checked()
+        q.fill("nothing like this"); p.locator("#res-images .empty", has_text="Nothing here matches").wait_for(); tab("home"); assert p.locator("#home [data-look=q]").input_value() == "", "a search stays on its page"
+        p.locator("#home [data-look=q]").fill("zebra drum"); assert p.locator("#home .card").count() == 1; p.locator("#home button", has_text="Show everything").click()
+        assert p.evaluate("[53, 60, 2199].map(mins)") == ["53s", "1m 0s", "36m 39s"]
     def back():
         p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
     def phone():
@@ -241,7 +250,7 @@ def scenario(me):
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
-                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
 

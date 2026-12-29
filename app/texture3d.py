@@ -18,6 +18,9 @@
 --front is the main reference (a single image counts as the front).
 """
 import argparse, os, sys, time, json, subprocess, tempfile
+import warnings
+# said on every run, nothing to act on: library versions that are pinned together on purpose
+for w in ("Support for Transformers", "The TBB threading layer", "Using a non-tuple sequence"): warnings.filterwarnings("ignore", message=w)
 
 # Third-party model code (Hunyuan3D 2.0/2.1, TripoSG) lives in the image, not in this repo: /opt/vendor in images
 # built from the current Dockerfiles, /app in older ones. $VENDOR overrides.
@@ -96,7 +99,7 @@ def cutout(img):
     """RGBA with the subject cut out (keeps existing transparency)."""
     global _rembg
     img = img.convert("RGBA") if img.mode in ("RGBA", "LA", "P") else img.convert("RGB")
-    if img.mode == "RGBA" and img.getextrema()[3][0] < 255:
+    if img.mode == "RGBA" and img.getextrema()[3][0] < 200:     # (a real cut-out goes down to 0)
         return img
     from rembg import new_session, remove
     _rembg = _rembg or new_session(os.environ.get("REMBG_MODEL", "u2net"))
@@ -128,7 +131,7 @@ def upscale(img, size):
         m = _upscaler.to("cuda")
         half = getattr(m, "supports_half", False)
         if half: m.model.half()
-        x = torch.from_numpy(np.asarray(img)).permute(2, 0, 1)[None].float().div(255)
+        x = torch.from_numpy(np.array(img)).permute(2, 0, 1)[None].float().div(255)
         # in overlapping tiles: a whole 512 px view peaks at ~5.5 GiB on the GPU, a 256+32 px tile at ~1.5
         T, O, s = int(os.environ.get("UPSCALE_TILE", "256")), 16, _upscaler.scale
         H, W = x.shape[2:]

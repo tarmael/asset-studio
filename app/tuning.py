@@ -77,7 +77,7 @@ FINISH = [F("normal_map", "Bake a normal map", "bool", "Keeps the full shape's d
           F("roughness_variation", "Roughness variation", "float", "How much the colours vary it.", 0.3, min=0, max=1, step=0.05)]
 
 TURNAROUND = [F(v, f"{v.capitalize()} view wording", "text", h) for v, h in (
-    ("front", "Added to your prompt."), ("side", "{prompt} is replaced by your prompt."), ("back", "{prompt} is replaced by your prompt."))]
+    ("front", "Added to your prompt."), ("side", "{notes}: the parts of your prompt about the back or sides. {prompt}: all of it, which often makes the model draw the front again."), ("back", "The same."))]
 
 MATERIAL = [F("normal_strength", "Normal map strength", "float", "How deep the surface looks.", 4.0, min=0.1, max=50, step=0.5),
             F("roughness", "Roughness", "float", "0 = mirror, 1 = matte.", 0.8, min=0, max=1, step=0.05),

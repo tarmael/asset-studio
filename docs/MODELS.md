@@ -81,7 +81,8 @@ Add a variant, e.g. 2mv non-turbo: copy `hy2mv-turbo`, set `load_args.subfolder`
 
 - `finish`: `faces` (reduce before texturing, default 20000, 0 = off), `height` (metres, null = keep),
   `roughness`, `roughness_variation`, `normal_size`, `normal_map`.
-- `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`.
+- `turnaround`: the wording added for the `front`, `side` and `back` views, and the default `texture`. The side and back are drawn from the front picture with this wording alone: `{notes}` is where the
+  parts of your prompt about the back or sides go ("a torn cape down its back"). `{prompt}` puts in the whole prompt, but a long description of the front makes most models draw the front again.
 - `material`: `model`, `width`/`height`, `normal_strength`, `roughness`, `prompt_suffix`.
 
 - `rip`: `model` (the image model asset ripping starts with) and its wording: `clean_prompt`, `whole_prompt` (Clean up that also finishes hidden parts), `left_prompt`, `redraw_prompt`, `redraw_small_prompt` (Redraw for a small piece, one enlarged more than 8 times),

@@ -94,7 +94,7 @@ RUN pip install --no-cache-dir /wheels-built/*.whl && rm -rf /wheels-built && pi
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake libopengl0 libegl1 libxkbcommon0 \
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.48.3" accelerate einops omegaconf trimesh pymeshlab pygltflib \
-      opencv-python-headless scikit-image timm peft torchdiffeq matplotlib tqdm "rembg[cpu]" onnxruntime xatlas \
+      opencv-python-headless scikit-image timm "peft<1" torchdiffeq matplotlib tqdm "rembg[cpu]" onnxruntime xatlas \
       fastapi "uvicorn[standard]" python-multipart jaxtyping typeguard \
  && apt-get purge -y build-essential cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=src /src/h21/hy3dshape /opt/vendor/hy3dshape

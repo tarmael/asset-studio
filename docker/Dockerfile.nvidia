@@ -23,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends git build-essential libgl1 libglib2.0-0 libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=sd /src/build/bin/ /usr/local/bin/
 RUN pip install --no-cache-dir "diffusers==0.31.0" "transformers==4.46.0" accelerate einops omegaconf trimesh pymeshlab pygltflib \
-      opencv-python-headless scikit-image timm peft torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
+      opencv-python-headless scikit-image timm "peft<1" torchdiffeq tqdm "rembg[cpu]" onnxruntime xatlas pybind11 ninja \
       fastapi "uvicorn[standard]" python-multipart
 # Instant Meshes (BSD-3) lays the quads of Clean topology. No ready-made package for this Python: the rest works without it
 RUN pip install --no-cache-dir --only-binary :all: "pyinstantmeshes==1.0.0" || echo "Clean topology will be off"

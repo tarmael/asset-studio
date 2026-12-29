@@ -13,6 +13,9 @@ Card-specific workarounds baked in:
   * never set PYTORCH_HIP_ALLOC_CONF=expandable_segments:True here: it hangs on this card.
 """
 import argparse, os, sys, time, json
+import warnings
+# said on every run, nothing to act on: library versions that are pinned together on purpose
+for w in ("Support for Transformers", "The TBB threading layer", "Using a non-tuple sequence"): warnings.filterwarnings("ignore", message=w)
 
 # Third-party model code (Hunyuan3D 2.0/2.1, TripoSG) lives in the image, not in this repo: /opt/vendor in images
 # built from the current Dockerfiles, /app in older ones. $VENDOR overrides.
@@ -75,7 +78,7 @@ def cutout(path):
     """Cut out the background (rembg, MIT) unless the image already has real transparency."""
     global _rembg
     img = Image.open(path)
-    if img.mode != "RGBA" or img.getextrema()[3][0] == 255:
+    if img.mode != "RGBA" or img.getextrema()[3][0] >= 200:     # (a real cut-out goes down to 0)
         if _rembg is None:
             from rembg import new_session
             _rembg = new_session(os.environ.get("REMBG_MODEL", "u2net"))

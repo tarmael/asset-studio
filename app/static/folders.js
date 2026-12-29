@@ -27,6 +27,7 @@ function route() {
   if (h.startsWith("#board/")) { WS = "rip"; F = F || "unsorted" }       // ripLoad puts F right when it knows the board
   else if (m && (m[1] === "unsorted" || folderOf(m[1]))) { F = m[1]; WS = m[2] || "home" }
   else { F = null; WS = "home" }
+  if (h !== lookedAt) { lookedAt = h; lookOff() }
   $$("[data-ws]").forEach(b => b.classList.toggle("on", b.dataset.ws === WS)); $(".tabs.ws").hidden = !F;
   for (const [w, sel] of [["home", ".ws-home"], ["visual", ".ws-visual"], ["audio", ".ws-audio"], ["rip", ".ws-rip"]]) $$(sel).forEach(e => e.hidden = w !== WS);
   pickNone(); if (was !== WS) scrollTo(0, 0); $("main").dataset.page = WS; if (WS !== "home") $("#jobsbox").hidden = $("#histbox").hidden = false;
@@ -58,7 +59,7 @@ function drawHome() {
   $("#jobsbox").hidden = $("#histbox").hidden = splash; homeBox().classList.toggle("wide", splash);
   const html = F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
   if (html === lastHome || (splash && lastHome && $("#projname")?.value)) return;      // (never wipe a name being typed)
-  lastHome = html; homeBox().innerHTML = html; bindHome();
+  lastHome = html; typingIn(() => homeBox().innerHTML = html); bindHome();
 }
 function coverOf(id) {
   const f = folderOf(id), all = assets().filter(o => o.type === "image"); if (f?.cover && f.own_cover) return f.cover; if (f?.cover && all.some(o => o.path === f.cover)) return f.cover;
@@ -97,7 +98,7 @@ function sharedCard(b, x) {
     <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? more(placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
 }
 function folderHtml() {
-  const f = folderOf(F), subs = f ? subFolders(F) : [], all = assetsHere(), of = t => all.filter(o => o.type === t), edit = canFolder(f);
+  const f = folderOf(F), subs = f ? subFolders(F) : [], all = assetsHere(), hit = lookAt(all), of = t => hit.filter(o => o.type === t), edit = canFolder(f);
   const boards = boardList.filter(b => within(b.folders, F)), shared = f ? boardList.flatMap(b => b.shared.filter(x => x.folders.includes(F)).map(x => sharedCard(b, x))) : [];
   const part = (title, list, cls = "") => list.length ? `<h3 class="riph">${title}</h3><div class="grid ${cls}">${list.join("")}</div>` : "";
   const empty = !subs.length && !all.length && !boards.length && !shared.length, kind = f?.parent ? "folder" : "project";
@@ -107,13 +108,11 @@ function folderHtml() {
       ${f ? `<button class="btn s" id="fnew">+ New folder</button>${edit ? `<button class="btn s" id="fcover" title="A picture, or a snapshot of a 3D model, to show on this ${kind}'s card">Pick cover photo…</button><button class="btn s" id="fren">Rename</button><button class="btn s" id="fmove">Move…</button><button class="btn s del" id="fdel">Delete ${kind}</button>` : ""}` : ""}</div>
     ${f ? "" : `<div class="hint">Everything that isn't in a project yet, such as jobs from the inbox folders or an agent. Use Move on anything here to file it.</div>`}
     ${empty ? `<div class="starters">${CAN.filter(([w]) => w !== "rip" || canRip()).map(([w, t, d]) => `<button data-start="${w}"><b>${t}</b>${d}</button>`).join("")}</div>` : ""}
-    ${part("Folders", subs.map(s => folderCard(s.id, s.name, s.user)), "folders")}
-    ${part("Boards", boards.map(boardCard), "boards")}
-    ${part("Ripped pieces", shared)}
-    ${part("Images", of("image").map(imageCard))}
-    ${part("3D models", of("model").map(modelCard))}
-    ${part("Audio", of("audio").map(audioCard))}
-    ${part("Packs", of("pack").map(packCard))}`;
+    ${lookBar(all.length, hit.length, all.filter(o => o.type !== "pack").map(sortOf), all.some(o => o.type === "image"))}${looking() && !hit.length ? nothing() : ""}
+    ${looking() ? "" : part("Folders", subs.map(s => folderCard(s.id, s.name, s.user)), "folders")}
+    ${looking() ? "" : part("Boards", boards.map(boardCard), "boards") + part("Ripped pieces", shared)}
+    ${[["Images", "image", imageCard, "images"], ["3D models", "model", modelCard, "models"], ["Audio", "audio", audioCard, "audio"], ["Packs", "pack", packCard, "packs"]].map(([title, t, card, k]) =>
+      part(title, few(of(t), `${F}/${k}`).map(card)) + allBtn(of(t).length, `${F}/${k}`)).join("")}`;
 }
 // what an export of this folder would hold: finished files here and in the folders inside it
 const packable = () => { const ids = F === "unsorted" ? null : folderTree(F); return assets().filter(o => o.job.status !== "running" && o.type !== "pack" && !o.material && (ids ? placesOf(o).some(x => ids.includes(x)) : !placesOf(o).length)) };

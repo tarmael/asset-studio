@@ -20,7 +20,8 @@ const jobPic = j => { const p = picOf(j); return p ? `<img src="${esc(thumbUrl(p
 const jobLink = (j, html, cls) => { const h = homeOf(j); return h ? `<a class="${cls}" href="#${h.hash}" data-open="${j.id}" title="${esc(j.name)}: open the result">${html}</a>` : "" };
 function openJob(id) {
   const j = S.jobs.find(j => j.id === id), h = j && homeOf(j); if (!h) return toast("Its result isn't there any more");
-  R.hash = ""; closeModal(); if (h.list) $(h.list).click(); go(h.hash); if (h.path) reveal(h.path, "#" + h.hash);
+  // (its card may be further down a list, or filtered away)
+  R.hash = ""; closeModal(); lookOff(); if (h.path) for (const k of ["images", "models", "audio", "packs"]) WHOLE.add(`${h.hash.split("/")[1]}/${k}`); if (h.list) $(h.list).click(); go(h.hash); if (h.path) reveal(h.path, "#" + h.hash);
 }
 // scroll to a result's card once its page is drawn, and light it up
 function reveal(path, hash, until = Date.now() + 5000) {

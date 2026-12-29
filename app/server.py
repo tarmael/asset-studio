@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
+from PIL.PngImagePlugin import PngInfo
 from pydantic import BaseModel
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # this folder: the studio's code, wherever it is mounted
@@ -263,14 +264,17 @@ DEFAULT_MATERIAL = {
     "prompt_suffix": "Seamless tileable texture filling the whole frame, flat top-down orthographic view, even diffuse lighting, no shadows, no perspective, no objects, no border, no text."}
 
 DEFAULT_TURNAROUND = {
-    "_help": "Turnaround mode: one prompt -> a front image, then a side and a back image drawn by the same t2i model with the front as a reference image, then a view-set 3D model. Each suffix is added to your prompt for that view; {prompt} in side/back is replaced by your prompt.",
+    "_help": "Turnaround mode: one prompt -> a front image, then a side and a back image drawn by the same t2i model with the front as a reference image, then a view-set 3D model. Front is added to your prompt. Side and back stand alone, because the picture shows the rest and a long description of the front makes the model draw the front again: {notes} is replaced by the parts of your prompt about the back or sides, {prompt} by all of it.",
     "front": "Full body, standing straight and facing the viewer, front view, arms held slightly away from the body, centred, plain white background, soft even lighting.",
-    "side": "The exact same character as in the reference image, now seen from its side: a full-body profile view with the face pointing to the left of the picture. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}",
-    "back": "The exact same character as in the reference image, now seen from directly behind: a full-body back view. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}",
+    "side": "The same subject as in the reference image, photographed from its side. The camera has moved 90 degrees around it: a true side profile, with its front pointing to the left edge of the picture. The front is turned away from the viewer. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
+    "back": "The same subject as in the reference image, photographed from directly behind. The camera has moved to the opposite side: only the back is visible, and nothing of the front, no face and no eyes. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
     "texture": ["project"]}
 
 def material_cfg(): return {**DEFAULT_MATERIAL, **config().get("material", {})}
-def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **config().get("turnaround", {})}
+# the wording shipped before {notes}: a config.json that still has it gets the new one
+OLD_VIEWS = ("The exact same character as in the reference image, now seen from its side: a full-body profile view with the face pointing to the left of the picture. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}",
+             "The exact same character as in the reference image, now seen from directly behind: a full-body back view. Same proportions, colours, outfit and art style. Centred, plain white background, soft even lighting. {prompt}")
+def turnaround_cfg(): return {**DEFAULT_TURNAROUND, **{k: v for k, v in config().get("turnaround", {}).items() if v not in OLD_VIEWS}}
 
 DEFAULT_SYSTEM = {
     "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel. "
@@ -489,6 +493,7 @@ def gen_image(job, model, meta_extra, cmd, out, logname):
     t0 = time.time()
     rc = run_logged(job, cmd, os.path.join(job["dir"], logname + ".log"))
     if rc != 0 or not os.path.exists(out): return None, rc
+    flatten(out)
     meta = {"model": model, "name": job["name"], "seconds": round(time.time() - t0)} | meta_extra
     json.dump(meta, open(os.path.splitext(out)[0] + ".json", "w"), indent=1)
     with lock:
@@ -496,6 +501,27 @@ def gen_image(job, model, meta_extra, cmd, out, logname):
                                "seconds": meta["seconds"], "meta": meta} | ({"view": meta["view"]} if "view" in meta else {}))
         save()
     return out, rc
+
+BEHIND = re.compile(r"\b(back|behind|rear|sides?|tail|wings?|cape|cloak|backpack|quiver|braid|ponytail)\b", re.I)
+FACING = re.compile(r"\b(front|face|facing|eyes?|view|viewer)\b", re.I)
+def view_notes(prompt):
+    """The parts of a prompt that say something about the back or the sides, for the views that show them."""
+    return ", ".join(x for x in (x.strip() for x in re.split(r"[.,;!?\n]+", prompt)) if BEHIND.search(x) and not FACING.search(x))[:400]
+
+def likeness(a, b):
+    """How alike two pictures are, -1 to 1. A view that came out as the front again is above 0.99."""
+    x, y = (list(Image.open(f).convert("L").resize((48, 48), Image.BILINEAR).getdata()) for f in (a, b))
+    mx, my = sum(x) / len(x), sum(y) / len(y); d = (sum((p - mx) ** 2 for p in x) * sum((q - my) ** 2 for q in y)) ** 0.5
+    return sum((p - mx) * (q - my) for p, q in zip(x, y)) / d if d else 1.0
+
+def flatten(path):
+    """Qwen saves pictures with a faintly see-through layer (alpha 238 to 255). To the later steps that is a picture
+    that was cut out already, and the 3D model becomes a block: put it on white, without the layer."""
+    with Image.open(path) as im:
+        if "A" not in im.getbands() or im.getchannel("A").getextrema()[0] < 200: return
+        info = PngInfo(); [info.add_text(k, v) for k, v in getattr(im, "text", {}).items()]
+        im = im.convert("RGBA"); page = Image.new("RGBA", im.size, (255, 255, 255, 255)); page.alpha_composite(im)
+    page.convert("RGB").save(path, pnginfo=info)
 
 def run_turnaround(job):
     """Front image from the prompt (or a picture that exists already), then side and back drawn with the front as a
@@ -516,7 +542,7 @@ def run_turnaround(job):
                                            "meta": {"model": model, "name": job["name"], "seed": seed, "view": slot, "prompt": s["prompt"], "width": s["width"], "height": s["height"]}}); save()
                 continue
             set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
-            prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"])
+            prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"]).replace("{notes}", s["prompt"] if p.get("from_image") else view_notes(s["prompt"])).strip()
             if who and view == "front": prompt = characters.words(who, prompt)
             fname = f"{job['name']}_{model}_{slot}"
             out = os.path.join(job["dir"], fname + ".png")
@@ -529,6 +555,9 @@ def run_turnaround(job):
                 if job.get("cancel"): return
                 failures.append(f"{model} {view} (exit {rc})"); break
             views[slot] = img
+            if view != "front" and any(likeness(img, f) > 0.99 for k, f in views.items() if k != slot):
+                log(f"{job['name']}: {model}'s {view} view looks like the front, not turned"); journal(job["dir"], "CHECK", [f"{model} {view}: looks like the front again, not turned"])
+                with lock: next(o for o in job["outputs"] if o["path"] == img)["same"] = True; save()
         if len(views) == 3 and not p.get("views_only"):
             then = dict(p.get("then3d") or {})
             then.setdefault("texture", tc.get("texture") or [])
@@ -612,6 +641,7 @@ def run_t2i(job):
             t0 = time.time()
             rc = run_logged(job, cmd, os.path.join(outdir, fname + ".log"))
             if rc == 0 and os.path.exists(out):
+                flatten(out)
                 meta = {"prompt": s["prompt"], "model": model, "seed": seed + i, "width": s["width"], "height": s["height"],
                         "steps": s["steps"], "cfg": s["cfg"], "name": job["name"], "seconds": round(time.time() - t0)} | ({"edit": True} if p.get("edit") else {}) | \
                        ({"character": who["name"]} if who else {}) | ({"consistency": True} if extra else {})
@@ -1479,6 +1509,8 @@ def crop_js(): return script("crop.js")
 
 @app.get("/find.js")
 def find_js(): return script("find.js")
+@app.get("/look.js")
+def look_js(): return script("look.js")
 @app.get("/jobs.js")
 def jobs_js(): return script("jobs.js")
 @app.get("/select.js")
@@ -1833,7 +1865,7 @@ def api_turnaround(r: TurnReq):
     try:
         # some room round it: a ripped piece fills its picture, and a side view can be wider
         with Image.open(r.path) as im: im = ImageOps.exif_transpose(im).convert("RGBA")
-        if im.getextrema()[3][0] < 250:
+        if im.getextrema()[3][0] < 200:
             pad = round(max(im.size) * 0.06); page = Image.new("RGBA", (max(im.width, im.height // 2) + 2 * pad, max(im.height, im.width // 2) + 2 * pad), (255, 255, 255, 255))
             page.alpha_composite(im, ((page.width - im.width) // 2, (page.height - im.height) // 2)); im = page
         buf = io.BytesIO(); im.save(buf, "PNG"); buf.seek(0)
@@ -2002,7 +2034,7 @@ def square_of(src, name, area):
     else: side = min(W, H); left, top = (W - side) // 2, (H - side) // 2
     if side < 128: raise HTTPException(400, f"that area is only {side} pixels wide: choose at least 128")
     im = im.crop((left, top, left + side, top + side))
-    if im.getextrema()[3][0] < 250: raise HTTPException(400, "part of that area is see-through: choose an area inside the object")
+    if im.getextrema()[3][0] < 200: raise HTTPException(400, "part of that area is see-through: choose an area inside the object")
     im = im.convert("RGB")
     return im.resize((4096, 4096), Image.LANCZOS) if side > 4096 else im
 

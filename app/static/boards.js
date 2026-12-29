@@ -56,7 +56,7 @@ function ripDraw() {
   else {
     if (R.item && !itemOf(R.item)) return ripGo(R.board);
     if (!R.item) R.item = B.sources[0]?.id;
-    box.innerHTML = itemHtml();
+    typingIn(() => box.innerHTML = itemHtml());
   }
   ripBind(); scrollTo(0, y);
 }
@@ -137,7 +137,7 @@ function itemHtml() {
         <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}${madeAt(o)}</div>
         <div class="acts"><button class="btn s" data-big="${esc(o.path)}">Enlarge</button><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .glb</a></div></div>`).join("")}</div>` : ""}
     <h3 class="riph">Pieces ripped out of this</h3>
-    ${kids.length ? `<div class="grid">${kids.map(pieceCard).join("")}</div>` : `<div class="empty">None yet.</div>`}`;
+    ${kids.length ? lookBar(kids.length, lookPieces(kids).length, [], true) + `<div class="grid">${few(lookPieces(kids), x.id).map(pieceCard).join("") || nothing()}</div>` + allBtn(lookPieces(kids).length, x.id) : `<div class="empty">None yet.</div>`}`;
 }
 
 // ---------- what the buttons do

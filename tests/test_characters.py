@@ -86,6 +86,15 @@ j = wait(c.post("/api/t2i", json={"prompt": "a knight", "models": ["klein"], "tu
 check([o["view"] for o in j["outputs"]] == ["front", "left", "back"] and not made and "then3d" not in j["params"], "views_only: three pictures and no model")
 wait(c.post("/api/t2i", json={"prompt": "a knight", "models": ["klein"], "turnaround": True})); check(len(made) == 1, "without it, a model as before"); made.clear()
 check(c.post("/api/t2i", json={"prompt": "a knight", "views_only": True}).status_code == 400, "views_only alone is refused")
+long = "A squat goblin, three-quarter front view. A deep void in its hood with two yellow eyes. A torn cape down its back, plain background."
+n = len(calls()); j2 = wait(c.post("/api/t2i", json={"prompt": long, "models": ["klein"], "turnaround": True, "views_only": True})); f, l, b = (at(x, "-p") for x in calls()[n:])
+check(long in f and all("A torn cape down its back" in x and "yellow" not in x and "three-quarter" not in x and "{" not in x for x in (l, b)), "side and back don't hear what the front looks like, only what is behind")
+check([bool(o.get("same")) for o in j2["outputs"]] == [False, True, True], "a view that is the front again is marked")
+cfg["turnaround"] = {"side": server.OLD_VIEWS[0], "back": "From behind. {prompt}"}; json.dump(cfg, open(T + "/config.json", "w")); tc = server.turnaround_cfg()
+check(tc["side"] == server.DEFAULT_TURNAROUND["side"] and tc["back"] == "From behind. {prompt}", "a config with the old wording gets the new one, your own wording stays")
+im = Image.new("RGBA", (64, 64), (255, 255, 255, 240)); im.putpixel((5, 5), (0, 0, 0, 255)); q = T + "/q.png"; im.save(q); server.flatten(q)
+im = Image.new("RGBA", (64, 64), (9, 9, 9, 0)); im.putpixel((5, 5), (0, 0, 0, 255)); k = T + "/k.png"; im.save(k); server.flatten(k)
+check(Image.open(q).mode == "RGB" and Image.open(q).getpixel((0, 0)) == (255, 255, 255) and Image.open(k).mode == "RGBA", "a faint see-through layer goes, a real cut-out stays")
 pic = j["outputs"][0]["path"]; n = len(calls()); t = wait(turn(pic, prompt="a red cape", seed=5)); a = calls()[n:]
 check(len(a) == 2 and all(refs(x)[0].endswith("_front.png") for x in a) and "a red cape" in at(a[0], "-p"), "from a picture: only the side and back are drawn, with it as the reference")
 check([o["view"] for o in t["outputs"]] == ["front", "left", "back"] and all(os.path.isfile(o["path"]) for o in t["outputs"]) and not made, "the set has all three pictures")
