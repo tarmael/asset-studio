@@ -95,6 +95,12 @@ check(tc["side"] == server.DEFAULT_TURNAROUND["side"] and tc["back"] == "From be
 im = Image.new("RGBA", (64, 64), (255, 255, 255, 240)); im.putpixel((5, 5), (0, 0, 0, 255)); q = T + "/q.png"; im.save(q); server.flatten(q)
 im = Image.new("RGBA", (64, 64), (9, 9, 9, 0)); im.putpixel((5, 5), (0, 0, 0, 255)); k = T + "/k.png"; im.save(k); server.flatten(k)
 check(Image.open(q).mode == "RGB" and Image.open(q).getpixel((0, 0)) == (255, 255, 255) and Image.open(k).mode == "RGBA", "a faint see-through layer goes, a real cut-out stays")
+from PIL import ImageDraw
+def tower(x, f): im = Image.new("RGB", (200, 200), "white"); d = ImageDraw.Draw(im); d.rectangle((40, 100, 160, 180), fill=(40, 20, 60)); d.rectangle((x, 20, x + 30, 100), fill=(40, 20, 60)); im.save(f); return f
+check(server.unflipped(tower(40, T + "/a.png"), tower(40, T + "/b.png")) and not server.unflipped(tower(130, T + "/c.png"), T + "/b.png"), "a building's back with the front's outline is noticed, a mirrored one is right")
+n = len(calls()); h = wait(turn(pic0 := j["outputs"][0]["path"], subject="building", prompt="a red door")); x = calls()[n:]
+check(len(x) == 3 and "front elevation" in at(x[0], "-p") and "rear elevation" in at(x[2], "-p") and all("a red door" in at(y, "-p") and "{" not in at(y, "-p") and len(refs(y)) == 1 for y in x), "a building: the front is drawn again, then side and back in their own words")
+n = len(calls()); wait(turn(pic0, subject="building", keep_front=True)); check(len(calls()) == n + 2 and turn(pic0, subject="ship").status_code == 400, "keep_front keeps the picture; other subjects are refused")
 import extend, numpy as np
 g = Image.fromarray(np.dstack([np.tile(np.linspace(20, 230, 300), (200, 1)), np.tile(np.linspace(30, 200, 200)[:, None], (1, 300)), np.full((200, 300), 90)]).astype(np.uint8)); src = server.library.disk(None) + "/scene.png"; g.save(src)
 n = len(calls()); e = wait(c.post("/api/extend", json={"path": src, "left": .5, "bottom": .25, "note": "a stone bridge.", "seed": 7})); x = calls()[n]; big = Image.open(e["outputs"][0]["path"])

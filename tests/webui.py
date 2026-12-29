@@ -177,7 +177,7 @@ def scenario(me):
         p.wait_for_function("document.title.startsWith('(1 done)')"); p.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))"); assert p.title() == "Asset Studio", p.title()
         p.locator("#notes .note", has_text="green-cup").get_by_label("Dismiss").click()
     def turn_piece():
-        p.locator("#rip [data-turn]").click(); me.queue(modal.get_by_role("button", name="Add to queue").click); modal.wait_for(state="hidden")
+        p.locator("#rip [data-turn]").click(); assert modal.locator("#turnstraight").is_hidden(); modal.locator("#turnkind").select_option("building"); assert modal.locator("#turnfront").is_checked() and "drawn again" in modal.locator("#turnhow").inner_text(); modal.locator("#turnkind").select_option(""); me.queue(modal.get_by_role("button", name="Add to queue").click); modal.wait_for(state="hidden")
         p.locator("#rip h3", has_text="Turnarounds").wait_for(); p.locator("#rip [data-set3d]").nth(2).wait_for()
     def steps():
         n = len(me.state()["jobs"]); api = lambda path, body: urllib.request.urlopen(urllib.request.Request(me.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}))

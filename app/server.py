@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 from PIL.PngImagePlugin import PngInfo
 from pydantic import BaseModel
 
@@ -264,10 +264,13 @@ DEFAULT_MATERIAL = {
     "prompt_suffix": "Seamless tileable texture filling the whole frame, flat top-down orthographic view, even diffuse lighting, no shadows, no perspective, no objects, no border, no text."}
 
 DEFAULT_TURNAROUND = {
-    "_help": "Turnaround mode: one prompt -> a front image, then a side and a back image drawn by the same t2i model with the front as a reference image, then a view-set 3D model. Front is added to your prompt. Side and back stand alone, because the picture shows the rest and a long description of the front makes the model draw the front again: {notes} is replaced by the parts of your prompt about the back or sides, {prompt} by all of it.",
+    "_help": "Turnaround mode: one prompt -> a front image, then a side and a back image drawn by the same t2i model with the front as a reference image, then a view-set 3D model. Front is added to your prompt. Side and back stand alone, because the picture shows the rest and a long description of the front makes the model draw the front again: {notes} is replaced by the parts of your prompt about the back or sides, {prompt} by all of it. The building_ ones are for a turnaround of a building from a picture; {notes} is then what was typed in.",
     "front": "Full body, standing straight and facing the viewer, front view, arms held slightly away from the body, centred, plain white background, soft even lighting.",
     "side": "The same subject as in the reference image, photographed from its side. The camera has moved 90 degrees around it: a true side profile, with its front pointing to the left edge of the picture. The front is turned away from the viewer. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
     "back": "The same subject as in the reference image, photographed from directly behind. The camera has moved to the opposite side: only the back is visible, and nothing of the front, no face and no eyes. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
+    "building_front": "The front elevation of this building, seen straight on at eye level, the front facade with its sign flat to the viewer. Only the building: no ground, cables, puddles or reflections, and nothing cut off. Every wall and post goes straight down to one thin flat slab of dark concrete it stands on. Keep the art style, the materials, the colours and the lit windows of the reference image. The whole building in the picture, centred, plain white background. {notes}",
+    "building_side": "The side elevation of the building in the reference image, turned by 90 degrees and seen straight on at eye level, the narrow side wall flat to the viewer. The front of the building points to the left edge of the picture, so its sign is seen edge-on as a thin line, with no lettering or symbol visible. The side wall is made of the same materials as the front, with a few lit windows and pipes, and the roofs and towers stand one behind the other. Keep the art style, the materials, the colours and the lit windows of the reference image: every wall is as worn and detailed as the front. Standing on the same flat dark base. The whole building in the picture, centred, plain white background. {notes}",
+    "building_back": "The rear elevation of the building in the reference image, turned around by 180 degrees and seen straight on at eye level, the back wall flat to the viewer. The back has no sign, no lettering, no symbol and no main entrance: walls of the same materials as the front, with a small service door, pipes, vents and a few lit windows. The same roofs and towers rise above it, in mirrored order. Keep the art style, the materials, the colours and the lit windows of the reference image: every wall is as worn and detailed as the front. Standing on the same flat dark base. The whole building in the picture, centred, plain white background. {notes}",
     "texture": ["project"]}
 
 def material_cfg(): return {**DEFAULT_MATERIAL, **config().get("material", {})}
@@ -514,6 +517,17 @@ def likeness(a, b):
     mx, my = sum(x) / len(x), sum(y) / len(y); d = (sum((p - mx) ** 2 for p in x) * sum((q - my) ** 2 for q in y)) ** 0.5
     return sum((p - mx) * (q - my) for p, q in zip(x, y)) / d if d else 1.0
 
+def outline(path, flip=False):
+    """Where a subject on white is, as a 96 x 96 grid stretched to its own edges."""
+    im = Image.open(path).convert("RGB"); im = ImageOps.mirror(im) if flip else im
+    dark = im.resize((384, 384), Image.BOX); r, g, b = dark.split(); mask = ImageChops.darker(ImageChops.darker(r, g), b).point(lambda v: 255 if v < 200 else 0)
+    return [v > 127 for v in (mask.crop(mask.getbbox()) if mask.getbbox() else mask).resize((96, 96), Image.BILINEAR).getdata()]
+
+def unflipped(back, front):
+    """A back view has the front's outline mirrored. Image models like to keep it as it was: True if this one did."""
+    def same(a, b): return sum(x and y for x, y in zip(a, b)) / max(1, sum(x or y for x, y in zip(a, b)))
+    f = outline(front); return same(outline(back), f) > same(outline(back, True), f) + 0.05
+
 def flatten(path):
     """Qwen saves pictures with a faintly see-through layer (alpha 238 to 255). To the later steps that is a picture
     that was cut out already, and the 3D model becomes a block: put it on white, without the layer."""
@@ -529,13 +543,14 @@ def run_turnaround(job):
     p = job["params"]; tc = {**turnaround_cfg(), **job_tune(job, "turnaround")}
     cfg, models = t2i_models(p); who = p.get("character"); pics = [job["inputs"][k] for k in sorted(job["inputs"])] if who else []
     given = job["inputs"].get("front") if p.get("from_image") else None
+    house = p.get("subject") == "building"; redraw = house and given and not p.get("keep_front")
     failures = []
     for mi, model in enumerate(models):
         prof, s, seed = t2i_settings(cfg, model, p); s["prompt"] = s.get("prompt") or ""
         views = {}
         for vi, (view, slot) in enumerate((("front", "front"), ("side", "left"), ("back", "back"))):
             if job.get("cancel"): return
-            if given and view == "front":           # each model's set gets its own copy, so every set is complete
+            if given and view == "front" and not redraw:           # each model's set gets its own copy, so every set is complete
                 views[slot] = out = os.path.join(job["dir"], f"{job['name']}_{model}_{slot}.png"); shutil.copyfile(given, out)
                 with lock:
                     job["outputs"].append({"type": "image", "path": out, "model": model, "seed": seed, "seconds": 0, "view": slot,
@@ -543,10 +558,11 @@ def run_turnaround(job):
                 continue
             set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
             prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"]).replace("{notes}", s["prompt"] if p.get("from_image") else view_notes(s["prompt"])).strip()
+            if house: prompt = tc["building_" + view].replace("{notes}", s["prompt"]).strip()
             if who and view == "front": prompt = characters.words(who, prompt)
             fname = f"{job['name']}_{model}_{slot}"
             out = os.path.join(job["dir"], fname + ".png")
-            refs = [views["front"]] if view != "front" else pics
+            refs = [views["front"]] if view != "front" else [given] if redraw else pics
             said, extra = characters.with_lora(p, model, prompt, refs)
             img, rc = gen_image(job, model, {"prompt": prompt, "seed": seed, "view": slot, "width": s["width"],
                                              "height": s["height"], "steps": s["steps"], "cfg": s["cfg"]} | ({"character": who["name"]} if who else {}) | ({"consistency": True} if extra else {}),
@@ -555,6 +571,9 @@ def run_turnaround(job):
                 if job.get("cancel"): return
                 failures.append(f"{model} {view} (exit {rc})"); break
             views[slot] = img
+            if house and view == "back" and unflipped(img, views["front"]):      # no lettering on it, so it can be turned over
+                with Image.open(img) as im: ImageOps.mirror(im).save(img)
+                journal(job["dir"], "CHECK", [f"{model} back: drawn with the front's outline, so it was mirrored"])
             if view != "front" and any(likeness(img, f) > 0.99 for k, f in views.items() if k != slot):
                 log(f"{job['name']}: {model}'s {view} view looks like the front, not turned"); journal(job["dir"], "CHECK", [f"{model} {view}: looks like the front again, not turned"])
                 with lock: next(o for o in job["outputs"] if o["path"] == img)["same"] = True; save()
@@ -1881,6 +1900,8 @@ class TurnReq(BaseModel):
     seed: int = -1
     front: bool = False
     then3d: bool = False                        # also build a 3D model from the views
+    subject: str = ""                           # "building": other wording, and the front is drawn again: straight on, whole, on a base
+    keep_front: bool = False                    # with a building: use the picture as the front as it is
     shape: list[str] = []
     texture: list[str] = []
     tex_prompt: str = ""
@@ -1901,6 +1922,7 @@ def views_params(r):
 def api_turnaround(r: TurnReq):
     """Draw the side and back of what a picture shows, keeping that picture as the front."""
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "that image is gone")
+    if r.subject not in ("", "building"): raise HTTPException(400, "subject is building, or empty for anything else")
     can = edit_models(); models = r.models or [m for m in default_t2i([]) if m in can] or present("t2i", can)[:1]
     if bad := [m for m in models if m not in can] or not models:
         raise HTTPException(400, "a turnaround from a picture needs an image model that can edit" + (f", not {', '.join(bad)}" if isinstance(bad, list) else ""))
@@ -1918,7 +1940,8 @@ def api_turnaround(r: TurnReq):
         front = os.path.join(d, "front.png"); w, h = edit_picture(buf, front, os.path.basename(r.path), None, True)
         journal(d, "FILE TRANSFER", ["what:  front view of a turnaround", f"from:  {r.path}", f"to:    {file_line(front)}"])
         params = {"prompt": " ".join(r.prompt.split()), "models": models, "count": 1, "seed": r.seed, "width": w, "height": h, "turnaround": True, "from_image": True} \
-            | tune_params(r.tune, "t2i", "turnaround") | ({"views_only": True} if then is None else {"then3d": then})
+            | tune_params(r.tune, "t2i", "turnaround") | ({"views_only": True} if then is None else {"then3d": then}) \
+            | ({"subject": r.subject, "keep_front": r.keep_front} if r.subject else {})
         j = add_job("t2i", name, params, {"front": front}, front=r.front and auth.can("queue"), parent=job_that_made(r.path), folder=d, place=place)
     except HTTPException: shutil.rmtree(d, ignore_errors=True); raise
     except Exception as e: shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, f"can't use that picture: {e}")

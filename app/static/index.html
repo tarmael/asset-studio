@@ -1018,16 +1018,22 @@ async function set3d(path) {
 function turnDialog(path, again) {
   const models = S.edit_models || [], usual = again?.params.models || [models.find(m => S.default_models.includes(m)) || models[0]];
   if (again) path = again.inputs.front;
-  ask("Turnaround", `<div class="turnpic"><img src="${fileUrl(path)}" alt=""><div class="hint">This picture is kept as the front. The side and back are drawn to match it, so it works best when the whole subject faces you.</div></div>
+  ask("Turnaround", `<div class="turnpic"><img src="${fileUrl(path)}" alt=""><div class="hint" id="turnhow" role="status"></div></div>
+    <label for="turnkind">What it is</label><select id="turnkind"><option value="">Character, creature or object</option><option value="building"${again?.params.subject ? " selected" : ""}>Building</option></select>
+    <label class="inline" id="turnstraight"><input type="checkbox" id="turnfront"${again?.params.keep_front ? "" : " checked"}> Draw the front again: straight on, whole, on a flat base</label>
     <label for="turnnote">What the picture doesn't show (optional)</label><input type="text" id="turnnote" maxlength="500" value="${esc(again?.params.prompt || "")}" placeholder="e.g. a long braid down the back, a red rucksack">
     <label>Models</label><div class="checks">${models.map(m => `<label><input type="checkbox" name="turnm" value="${esc(m)}"${usual.includes(m) ? " checked" : ""}> ${esc(m)}</label>`).join("")}</div>
     <label for="turngoal">What to make</label><select id="turngoal"><option value="">Pictures only</option><option value="3d"${again && !again.params.views_only ? " selected" : ""}>Pictures, then 3D (${esc([...shapesOf(PIPE.job, "views"), ...texOf(PIPE.job)].join(" → "))})</option></select>`,
     "Add to queue", async f => {
       const m = [...f.querySelectorAll("[name=turnm]:checked")].map(c => c.value), then3d = f.querySelector("#turngoal").value === "3d";
       if (!m.length) { toast("Pick at least one model"); return false }
-      try { const j = await api("api/turnaround", {folder: target(), path, prompt: f.querySelector("#turnnote").value, models: m, name: again?.name || "", ...(then3d ? {then3d, ...viewSteps()} : {})});
+      try { const j = await api("api/turnaround", {folder: target(), path, prompt: f.querySelector("#turnnote").value, models: m, subject: f.querySelector("#turnkind").value, keep_front: !f.querySelector("#turnfront").checked, name: again?.name || "", ...(then3d ? {then3d, ...viewSteps()} : {})});
         toast(`Queued: ${j.name}` + (then3d ? " → 3D" : "")); refresh(); return true } catch (e) { toast(e.message); return false }
     });
+  const kind = $("#turnkind"), again1 = $("#turnfront"), say = () => { const b = kind.value === "building"; $("#turnstraight").hidden = !b;
+    $("#turnhow").textContent = b && again1.checked ? "The front is drawn again from this picture, without its ground. The side and back are made up to match. FLUX.2 klein is the one tested for buildings."
+      : "This picture is kept as the front. The side and back are drawn to match it, so it works best when the whole subject faces you." };
+  kind.onchange = again1.onchange = say; say();
 }
 // ---------- repaint area: brush spheres on the model (in the shown file's coordinates), then klein/qwen
 // repaints just that part from close-up renders, guided by the job's reference images

@@ -147,6 +147,7 @@ added (see `docs/MODELS.md`), which agents you connected and as which user, what
 - Distilled models (klein, Qwen Turbo) use cfg 1, where negative prompts do nothing.
 - A turnaround's side and back are drawn from the front picture. Leave view and background words ("three-quarter front view", "dark background")
   out of the prompt; do describe the back ("a torn cape down its back").
+- Buildings need **What it is → Building** in the Turnaround dialog: without it, the side and back come out as the front again.
 - Files in `library/` are moved and renamed in the app, not on disk: the studio loses track of them otherwise.
 
 # Working on the code
