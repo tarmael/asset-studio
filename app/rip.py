@@ -231,6 +231,15 @@ def solid_inside(rgb, alpha):
     other = (np.abs(rgb.astype(np.float32) - np.median(rgb[out], 0)).max(2) > 14).astype(np.uint8)
     return np.where((cv2.erode(other, np.ones((7, 7), np.uint8)) > 0) & (alpha > 0.3), 1, alpha).astype(np.float32)
 
+def lost(shape, alpha):
+    """How much of the original (shape: its alpha, in the same frame) a redrawn picture has nothing for, 0..1: the largest
+    missing part. Image models now and then leave out something that stands on or hangs from the main object."""
+    import cv2
+    n = max(3, round(max(shape.shape) * 0.02)); s = shape > 0.7                  # a line may land a little to the side
+    gone = s & (cv2.dilate((alpha > 0.3).astype(np.uint8), np.ones((2 * n + 1,) * 2, np.uint8)) == 0)
+    c, _, stats, _ = cv2.connectedComponentsWithStats(gone.astype(np.uint8), connectivity=8)
+    return float(stats[1:, cv2.CC_STAT_AREA].max() / s.sum()) if c > 1 else 0.0
+
 def key(a):
     img = load(a.image); alpha = subject(img)
     if (alpha > 0.5).sum() < 64: sys.exit("the redrawn picture has no clear subject")
@@ -238,7 +247,7 @@ def key(a):
     alpha = solid_inside(np.asarray(img)[..., :3], alpha); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape)
     img = Image.fromarray(np.dstack([rgb.round().astype(np.uint8), np.asarray(img)[..., 3]]), "RGBA")
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
-    return {}
+    return {"note": "Part of the original looks to be missing. Compare the takes, or try again."} if shape is not None and lost(shape, alpha) > 0.025 else {}
 
 # OKLab: lightness and two colour axes that can be moved apart from each other
 LMS = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])

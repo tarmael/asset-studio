@@ -130,6 +130,10 @@ check(px("wide4.png").shape[1] == 4096 and "4096" in z["note"], "it stops at 409
 Image.new("RGB", (4000, 50)).save(at("huge.png"))
 try: up("huge.png", "x.png"); check(False, "a picture that is large already is refused")
 except SystemExit: check(True, "a picture that is large already is refused")
+# Redraw: something the model left out is noticed, a small shift is not
+was = np.zeros((400, 400), np.float32); was[150:380, 40:360] = 1; was[60:150, 280:340] = 1
+less = was.copy(); less[60:150, 280:340] = 0
+check(rip.lost(was, less) > 0.05 and rip.lost(was, np.roll(was, 6, 1)) == 0, "a lamp missing from the desk is noticed, a shifted line is not")
 # Redraw: the colours of the original on the new drawing
 g = np.linspace(0, 1, 120)[None, :, None] * np.ones((90, 1, 1)); full = np.full((90, 120, 1), 255.0)
 def grad(name, a_, b_): Image.fromarray(np.dstack([np.array(a_) * (1 - g) + np.array(b_) * g, full]).astype(np.uint8), "RGBA").save(at(name))

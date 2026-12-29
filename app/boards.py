@@ -42,14 +42,16 @@ DEFAULT_RIP = {
     "left_prompt": "Fill in the missing area so it continues what is around it: what would be behind the part that was taken away. "
                    "The same materials, colours, lighting and style as the rest of the picture. Add no new objects.",
     # "clean", "sharp" and "finished" in here make klein ink thick black outlines
-    "redraw_prompt": "Image 1 shows {name}. Draw exactly this one object again in the same medium and art style as image 1: the same design, shapes, proportions, materials and camera angle. "
+    # and "this one object", "no other objects" make it leave out the lamp on a desk
+    "redraw_prompt": "Image 1 shows {name}. Draw this whole picture again in the same medium and art style as image 1: every part of it, with everything that stands on it, hangs on it or lies around it in the same place. "
+                     "Nothing is left out and nothing is added. The same design, shapes, proportions, materials and camera angle. "
                      "Every line keeps the thickness, softness and colour it has in image 1, and every colour keeps the same lightness and strength. The same brushwork and surface texture. "
                      "Tidy ragged edges, blur and smudged detail. {note} "
-                     "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
+                     "Centred on a plain pure white background, even lighting, no shadow, no ground.",
     # a tiny piece is blurred by enlarging it: with the wording above the blur stays
     "redraw_small_prompt": "Restore image 1, a picture of {name}. Keep the picture as it is: the same drawing, the same soft or hard lines in the same line colours, the same light and dark values, "
                            "the same colours, brushwork and surface texture. Only repair ragged edges, blur and smudged detail. {note} "
-                           "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
+                           "Centred on a plain pure white background, even lighting, no shadow, no ground. Every part of image 1 stays in its place; nothing is added.",
     "regenerate_prompt": "Image 1 shows {name}. Design a new version of it: the same kind of object with the same purpose, medium, art style and overall colours, "
                          "but with its own shapes and details rather than a copy. {note} "
                          "Centred on a plain pure white background, even lighting, no shadow, no ground, no text, no other objects.",
@@ -336,9 +338,9 @@ def run_rip(job):
         with Image.open(at("ref.png")) as im: size = im.size
         draw("redraw", words(wording(mode, whole, got.get("scale", 1)), note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
-        step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
+        made = step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
         if mode == "redraw" and not note: step("colours", *helper("tint", src, at("piece.png")))      # a note may ask for other colours
-        keep(p, at("piece.png"))
+        keep(p, at("piece.png"), made.get("note", ""))
         if p.get("left"):
             S.set_stage(job, "what's left")
             step("cut", *helper("cut", src, outline, at("cut.png"), "--edge", p["edge"], "--left", at("left.png")))
