@@ -75,10 +75,11 @@ def subject(img):
     _session = _session or new_session(os.environ.get("REMBG_MODEL", "u2net"))
     return np.asarray(remove(img.convert("RGB"), session=_session, only_mask=True).convert("L"), np.float32) / 255
 
-def see_through(rgb, alpha, shape=None):
+def see_through(rgb, alpha, shape=None, was=None):
     """Clear a plain background that still shows between parts of a cut-out object (cables, railings), and the haze round it.
-    A gap shows exactly the background's colour, but so can white paint: it is only cleared where the background remover was
-    in doubt, or where the piece this was drawn from is open too (shape: that piece's alpha, in the same frame). Returns the colours (without the background mixed into the new edges) and the alpha."""
+    A gap shows exactly the background's colour, but so can white paint or a lit lamp: it is only cleared where the piece this
+    was drawn from is open too (shape: that piece's alpha, in the same frame), or had
+    another colour there (was: its picture on the page), or without one, where the background remover was in doubt. Returns the colours (without the background mixed into the new edges) and the alpha."""
     import cv2
     rgb = np.asarray(rgb, np.float32); out = alpha < 0.02
     if out.sum() < 400: return rgb, alpha
@@ -88,8 +89,11 @@ def see_through(rgb, alpha, shape=None):
     size = np.bincount(lab.ravel(), minlength=n); mean = lambda v: np.bincount(lab.ravel(), v.ravel(), n) / np.maximum(size, 1)
     exact, doubt, outer = mean((off <= 2.5).astype(np.float32)), mean(alpha), np.zeros(n, bool)
     outer[np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])] = True         # the page itself, as opposed to a gap
-    gap = ~outer & (size >= max(150, alpha.size * 1e-4)) & (exact >= 0.55) & ((doubt < 0.95) | (mean((shape < 0.7).astype(np.float32)) > 0.6 if shape is not None else False)); gap[0] = outer[0] = False
-    clear = gap[lab] | (outer[lab] & (alpha < 0.9))
+    gap = ~outer & (size >= (max(150, alpha.size * 1e-4) if was is None else 30)) & (exact >= 0.55) & (doubt < 0.95 if shape is None else mean((shape < 0.7).astype(np.float32)) > 0.4)
+    if was is not None: gap |= ~outer & (size >= 30) & (exact >= 0.55) & (mean(np.abs(np.asarray(was, np.float32) - bg).max(2)) > 70)
+    gap[0] = outer[0] = False
+    # the page itself goes, also where the remover took it for solid, unless the original has something solid and as white there
+    clear = gap[lab] | (outer[lab] & (alpha < 0.9 if was is None else ~((shape > 0.7) & (np.abs(np.asarray(was, np.float32) - bg).max(2) < 70) & (alpha > 0.5))))
     if not clear.any(): return rgb, alpha
     # the pixels next to a cleared one are part object, part background: work out how much, and take the background out
     k = np.ones((3, 3), np.uint8); rim = (cv2.dilate(clear.astype(np.uint8), k, iterations=2) > 0) & ~clear
@@ -223,13 +227,17 @@ def ref(a):
     page.convert("RGB").save(a.out)
     return {"width": W, "height": H, "scale": round(k, 2)}
 
-def solid_inside(rgb, alpha, shape=None):
+def solid_inside(rgb, alpha, shape=None, was=None):
     """On a plain page, what clearly isn't the page and isn't at an edge is solid: no half see-through skin. Nor does the
     background remover get to drop something that was solid in the original (shape: its alpha, in the same frame), like the moss under a mushroom."""
     import cv2
     out = alpha < 0.02
     if out.sum() < 400: return alpha
     other = (np.abs(rgb.astype(np.float32) - np.median(rgb[out], 0)).max(2) > 14).astype(np.uint8)
+    if shape is not None:           # a hole the original doesn't have: a lit bulb is as white as the page
+        n, lab = cv2.connectedComponents((alpha < 0.95).astype(np.uint8), connectivity=4); size = np.maximum(np.bincount(lab.ravel(), minlength=n), 1)
+        hole = np.bincount(lab.ravel(), ((shape > 0.7) & (True if was is None else np.abs(rgb.astype(np.float32) - was).max(2) < 90)).ravel(), n) / size > 0.6; hole[0] = False
+        hole[np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))] = False; alpha = np.where(hole[lab], 1, alpha)
     return np.where((cv2.erode(other, np.ones((7, 7), np.uint8)) > 0) & ((alpha > 0.3) | (False if shape is None else shape > 0.5)), 1, alpha).astype(np.float32)
 
 def lost(shape, alpha):
@@ -245,14 +253,17 @@ def key(a):
     img = load(a.image); alpha = subject(img)
     if (alpha > 0.5).sum() < 64: sys.exit("the redrawn picture has no clear subject")
     shape = np.asarray(Image.open(a.shape).convert("L").resize(img.size), np.float32) / 255 if a.shape else None
-    alpha = solid_inside(np.asarray(img)[..., :3], alpha, shape); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape)
+    was = np.asarray(on_white(load(a.was)).resize(img.size), np.float32) if getattr(a, "was", None) and shape is not None else None
+    if was is not None:             # its own colour, without the white page that shines through soft edges
+        f = np.maximum(shape, 0.05)[..., None]; was = np.clip((was - 255 * (1 - f)) / f, 0, 255)
+    alpha = solid_inside(np.asarray(img)[..., :3], alpha, shape, was); rgb, alpha = see_through(np.asarray(img)[..., :3], alpha, shape, was)
     img = Image.fromarray(np.dstack([rgb.round().astype(np.uint8), np.asarray(img)[..., 3]]), "RGBA")
     save(with_alpha(img, alpha).crop(tuple(int(v) for v in bounds(alpha))), a.out)
     return {"note": "Part of the original looks to be missing. Compare the takes, or try again."} if shape is not None and lost(shape, alpha) > 0.025 else {}
 
 # OKLab: lightness and two colour axes that can be moved apart from each other
 LMS = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
-LAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .0782717662, -.8086757660]])
+LAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]])
 def to_lab(rgb):
     c = rgb / 255.0; c = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
     return np.cbrt(c @ LMS.T) @ LAB.T
@@ -261,7 +272,8 @@ def from_lab(lab):
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055) * 255
 
 def tint(a):
-    """Image models redraw dark, moody things paler. Lightness and colour each get the spread they have in the original."""
+    """Image models redraw dark, moody things paler. Lightness and colour each get the spread they have in the original,
+    moved gently: a few odd pixels (a lamp's glow, a light edge) must not turn into gold or blue rims."""
     import cv2
     def solid(img):                                   # without the edge, where the old background still shines through
         m = (np.asarray(img)[..., 3] > 230).astype(np.uint8); n = max(1, min(img.size) // 60)
@@ -270,10 +282,20 @@ def tint(a):
     old, img = load(a.image), load(a.out); m, k = solid(old), solid(img)
     if m.sum() < 64 or k.sum() < 64: return {}
     px = np.asarray(img).copy(); on = px[..., 3] > 0
-    want, have, new = to_lab(np.asarray(old)[..., :3][m]), to_lab(px[..., :3][k]), to_lab(px[..., :3][on]); q = np.linspace(0, 100, 41)
-    for c in range(3):
-        u, v = np.percentile(have[:, c], q), np.percentile(want[:, c], q); x = u + np.arange(41) * 1e-7
-        new[:, c] = np.interp(new[:, c], x, v)
+    want, have, new = to_lab(np.asarray(old)[..., :3][m]), to_lab(px[..., :3][k]), to_lab(px[..., :3][on]); q = np.linspace(4, 96, 24)
+    light = new[:, 0].copy()
+    # lightness: not stretched much, built outwards from the middle; black stays black, white gets as bright as the original's brightest
+    u, v = np.percentile(have[:, 0], q), np.percentile(want[:, 0], q); x = u + np.arange(24) * 1e-7
+    y = np.concatenate([[0], np.cumsum(np.clip(np.diff(v), 0, 2.5 * np.diff(x)))]); y = np.clip(y + np.median(v - y), 0, 1)
+    new[:, 0] = np.interp(light, np.concatenate([[min(0, x[0] - .01)], x, [max(1, x[-1] + .01)]]), np.concatenate([[0], y, [max(y[-1], np.percentile(want[:, 0], 99.8))]]))
+    # colour: snow and the rock under it each move by their own amount, so per step of lightness, darkest to lightest
+    cut = np.linspace(0, 100, 9); mid = lambda t: [z for z in np.array_split(t[np.argsort(t[:, 0])], len(cut) - 1)]
+    mine, orig = mid(have), mid(want); at = np.array([z[:, 0].mean() for z in mine]) + np.arange(len(mine)) * 1e-7
+    for c in (1, 2):
+        ha, wa = np.array([z[:, c].mean() for z in mine]), np.array([z[:, c].mean() for z in orig])
+        more = np.clip([(w[:, c].std() + .004) / (h[:, c].std() + .004) for h, w in zip(mine, orig)], .7, 1.5)
+        here = np.interp(light, at, ha); to = np.interp(light, at, wa) + (new[:, c] - here) * np.interp(light, at, more)
+        new[:, c] += (to - new[:, c]) * np.clip((1 - light) / max(1 - at[-1], .06), 0, 1)      # less and less above the brightest step
     px[on, :3] = from_lab(new).round().astype(np.uint8); save(Image.fromarray(px, "RGBA"), a.out)
     return {}
 
@@ -417,7 +439,7 @@ if __name__ == "__main__":
     p = cmd("cut", cut, "image", "outline", "out"); p.add_argument("--edge", choices=["auto", "line"], default="auto"); p.add_argument("--left")
     cmd("cutmany", cutmany, "image", "picks", "outdir")
     p = cmd("ref", ref, "image", "outline", "out"); p.add_argument("--shape"); p.add_argument("--whole", action="store_true")
-    cmd("key", key, "image", "out").add_argument("--shape")
+    k = cmd("key", key, "image", "out"); k.add_argument("--shape"); k.add_argument("--was")
     cmd("tint", tint, "image", "out")
     cmd("hole", hole, "image", "left", "init", "mask", "meta")
     cmd("spot", spot, "image", "outline", "init", "mask", "whole", "meta")

@@ -338,7 +338,7 @@ def run_rip(job):
         with Image.open(at("ref.png")) as im: size = im.size
         draw("redraw", words(wording(mode, whole, got.get("scale", 1)), note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
-        made = step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png")] if like else [])))
+        made = step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png"), "--was", at("ref.png")] if like else [])))
         if mode == "redraw" and not note: step("colours", *helper("tint", src, at("piece.png")))      # a note may ask for other colours
         keep(p, at("piece.png"), made.get("note", ""))
         if p.get("left"):

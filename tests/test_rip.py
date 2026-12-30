@@ -143,6 +143,17 @@ g = np.linspace(0, 1, 120)[None, :, None] * np.ones((90, 1, 1)); full = np.full(
 def grad(name, a_, b_): Image.fromarray(np.dstack([np.array(a_) * (1 - g) + np.array(b_) * g, full]).astype(np.uint8), "RGBA").save(at(name))
 grad("dark.png", (20, 10, 40), (110, 60, 130)); grad("pale.png", (120, 110, 130), (230, 215, 235))
 hole_ = Image.open(at("pale.png")); hole_.paste((0, 0, 0, 0), (50, 30, 70, 60)); hole_.save(at("pale.png"))
+# a lit lamp is as white as the page: it stays. A white gap where the original was dark is cleared.
+pic = np.full((400, 400, 3), 255, np.uint8); pic[60:340, 60:340] = (60, 50, 90); was = pic.copy(); pic[100:160, 100:160] = 255; was[100:160, 100:160] = 250; pic[240:280, 240:280] = pic[320:340, 200:240] = 255
+solid = np.zeros((400, 400), np.float32); solid[60:340, 60:340] = 1; keyed = solid.copy(); keyed[100:160, 100:160] = 0.2
+for title, seen in (("dropped by the remover", keyed), ("kept by it", solid)):
+    al = rip.see_through(pic, rip.solid_inside(pic, seen, solid, was.astype(np.float32)), solid, was)[1]
+    check(al[130, 130] == 1 and al[105, 105] == 1 and al[260, 260] == al[330, 220] == 0, f"a white lamp stays and a white gap goes ({title}) {al[130, 130]:g} {al[260, 260]:g}")
+grey = rip.to_lab(np.array([[255., 255, 255], [128, 128, 128], [20, 20, 20]])); check(abs(grey[:, 1:]).max() < 1e-3 and abs(grey[0, 0] - 1) < 1e-3, "white and grey have no colour")
+# matching the colours: a white highlight on a dark post stays white, its edge doesn't turn gold
+Image.fromarray(np.dstack([was, (solid * 255).astype(np.uint8)])).save(at("post.png")); pale = np.where(was < 200, was + 60, was).astype(np.uint8); pale[60:64, 60:340] = (150, 145, 140)
+Image.fromarray(np.dstack([pale, (solid * 255).astype(np.uint8)])).save(at("post2.png")); rip.tint(NS(image=at("post.png"), out=at("post2.png"))); z = px("post2.png").astype(int)
+check(z[130, 130, :3].min() > 235 and abs(z[300, 300, :3] - (60, 50, 90)).max() < 12 and np.ptp(z[61, 200, :3]) < 70, f"colour match keeps white white and edges plain {z[130, 130, :3]} {z[300, 300, :3]} {z[61, 200, :3]}")
 rip.tint(NS(image=at("dark.png"), out=at("pale.png"))); z, w = px("pale.png"), px("dark.png")
 check(np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max() < 14, f"redraw: the original's darks and colours are back (off by {np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max()})")
 check((z[..., 3] == 0).sum() == 600 and z[45, 60, 3] == 0 and tuple(px("pale_white.png")[45, 60]) == (255, 255, 255, 255), "and its gaps stay open")
