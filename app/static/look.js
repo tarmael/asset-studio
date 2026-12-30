@@ -7,18 +7,18 @@ const said = text => LOOK.q.toLowerCase().split(/\s+/).every(w => text.includes(
 const fileOf = p => (p || "").split(/[\\/]/).pop();
 // what a file can be filtered by: the model that drew it, how a 3D model was textured
 const sortOf = o => o.type === "model" ? (o.rigged ? "with bones" : o.material ? "material preview" : o.method || "untextured") : o.type === "image" ? (o.map ? "material" : o.model || "") : o.model || "";
-const wordsOf = o => [o.job.name, fileOf(o.path), o.job.params.prompt, o.model, o.shape, o.method, sortOf(o)].filter(Boolean).join(" ").toLowerCase();
+const wordsOf = o => [o.job.name, fileOf(o.path), o.job.params.prompt, o.model, o.shape, o.method, sortOf(o), ...(o.tags || [])].filter(Boolean).join(" ").toLowerCase();
 // is there a 3D model of this picture, or one on its way? (a turnaround's three pictures become one model)
 const alive = j => ["queued", "running"].includes(j.status) || j.outputs.some(x => x.type === "model");
 const in3d = o => S.jobs.some(j => j.parent === o.job.id && alive(j) && (j.kind === "3d" ? [o.path, o.work].some(p => p && fileOf(p) === fileOf(j.inputs.image)) :
   j.kind === "3dmv" && o.view && fileOf(j.inputs.front).endsWith(`_${o.model}_front.png`)));
 const lookAt = list => !looking() ? list : list.filter(o => said(wordsOf(o)) && (!LOOK.kind || sortOf(o) === LOOK.kind) && (!LOOK.no3d || (o.type === "image" && !o.map && !in3d(o))));
-const lookPieces = list => !looking() ? list : list.filter(p => said(p.name.toLowerCase()) && (!LOOK.no3d || !S.jobs.some(j => modelBoard(j)?.item === p.id && alive(j))));
+const lookPieces = list => !looking() ? list : list.filter(p => said([p.name, ...(p.tags || [])].join(" ").toLowerCase()) && (!LOOK.no3d || !S.jobs.some(j => modelBoard(j)?.item === p.id && alive(j))));
 // the bar over a list. Drawn again with the list, so the box you type in gets its cursor back (typingIn)
 function lookBar(total, found, kinds, no3d) {
   if (total <= FEW && !looking()) return "";
   kinds = [...new Set(kinds.concat(LOOK.kind || []))].filter(Boolean).sort();
-  return `<div class="look" role="search"><input type="search" data-look="q" value="${esc(LOOK.q)}" placeholder="Search names and prompts" aria-label="Search names and prompts" autocomplete="off">
+  return `<div class="look" role="search"><input type="search" data-look="q" value="${esc(LOOK.q)}" placeholder="Search names, prompts and tags" aria-label="Search names, prompts and tags" autocomplete="off">
     ${kinds.length > 1 || LOOK.kind ? `<select data-look="kind" aria-label="Made with"><option value="">Made with: any</option>${kinds.map(k => `<option ${k === LOOK.kind ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>` : ""}
     ${no3d ? `<label class="inline"><input type="checkbox" data-look="no3d" ${LOOK.no3d ? "checked" : ""}> No 3D model yet</label>` : ""}
     ${looking() ? `<span class="hint" role="status">${found} of ${total}</span><button class="btn s" data-look="off">Show everything</button>` : ""}</div>`;

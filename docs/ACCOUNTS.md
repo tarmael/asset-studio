@@ -105,7 +105,7 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 
 `scripts/mcp_server.py` gives an agent the studio as tools: `whoami`, `list_models`, `list_settings`, `generate_image`
 (optionally the whole image → 3D → texture pipeline), `image_to_3d` (a generated image, or local files to
-upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `generate_batch`, `upload_model`, `clean_topology`, `rig_model`, `export_model`, `export_pack`, `list_folders`, `list_jobs`,
+upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `generate_batch`, `upload_model`, `clean_topology`, `rig_model`, `export_model`, `export_pack`, `list_folders`, `list_tagged`, `tag_assets`, `list_jobs`,
 `get_job`, `wait_for_job` (also waits for the 3D and texture jobs a job spawns), `cancel_job`, `view_image`
 (the agent sees the picture) and `download_output`. The studio serves them itself at `/mcp` (an agent's
 client needs only the URL and an `Authorization: Bearer` key), and the same file also runs on the agent's

@@ -1588,6 +1588,8 @@ def crop_js(): return script("crop.js")
 def find_js(): return script("find.js")
 @app.get("/look.js")
 def look_js(): return script("look.js")
+@app.get("/tags.js")
+def tags_js(): return script("tags.js")
 @app.get("/jobs.js")
 def jobs_js(): return script("jobs.js")
 @app.get("/select.js")
@@ -2745,8 +2747,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, extend, library, meshes, packs, storage, styles, trash
-for m in (boards, characters, library, packs, meshes, storage, trash, downloads, styles): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, extend, library, meshes, packs, storage, styles, tags, trash
+for m in (boards, characters, library, packs, meshes, storage, tags, trash, downloads, styles): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():

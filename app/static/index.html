@@ -158,6 +158,9 @@ button.go{width:100%;margin-top:14px}
 .cmp.side .cmpbox{cursor:default;touch-action:auto}.modal .cmp.side .cmpbox img{width:50%}.modal .cmp.side .cmpbox img+img{left:50%}.cmp.side .bar2::after,.cmp.side #cmpr{display:none}.cmp.side .bar2{background:var(--line)}
 .cmp input[type=range]{width:100%;margin:10px 0 4px}
 .cmpends{display:flex;gap:12px;justify-content:space-between}.cmpends>div{flex:1;max-width:46%;display:flex;gap:6px;flex-wrap:wrap}.cmpends>div:last-child{justify-content:flex-end}.cmpends select{flex:1 1 150px;min-width:0;width:auto}
+.tags{display:flex;gap:5px;flex-wrap:wrap;align-items:center}.card>.tags{padding:0 10px 6px}.tag{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 9px;border:1px solid var(--line);border-radius:99px;background:var(--panel2);color:var(--text);font-size:12px;text-decoration:none}
+.tag:hover,.tag.on{border-color:var(--acc)}.tag.on{color:var(--acc)}.tag span{color:var(--dim)}.tagbar{margin:10px 0}.tagbar .tag{padding:6px 11px;font-size:13px}.tagrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.taglist{border:0;padding:0;margin:12px 0 0;max-height:40vh;overflow:auto;display:flex;flex-wrap:wrap;gap:4px 16px}.taglist legend{color:var(--dim);font-size:12px;padding:0;margin-bottom:6px}
 .look{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px}.look input[type=search]{flex:2 1 160px;width:auto;min-width:0}.look input[type=search]{padding:8px 10px;color-scheme:dark}.look select{flex:1 1 130px;width:auto;min-width:0}.look label,.look .hint{margin:0;white-space:nowrap}
 .showall{display:block;width:100%;margin-top:10px;padding:9px}
 .card .meta .warn{color:var(--bad)}
@@ -600,6 +603,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 <script src="jobs.js"></script>
 <script src="select.js"></script>
 <script src="look.js"></script>
+<script src="tags.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body, isForm) => {
@@ -696,7 +700,7 @@ $("#ago").onclick = async () => {
 };
 let lastAudioKey = "", audioBuilt = false;
 const audioCard = o => `<div class="card audiocard" data-card="${esc(o.path)}">${assetTick(o)}
-      <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${mins(o.seconds)}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt)}">${esc(o.job.name)}</b>${esc(o.model)} · seed ${o.seed} · ${mins(o.seconds)}${madeAt(o)}</div>${tagLinks(o.tags)}
       <div class="hint" style="margin:4px 0">${esc((o.job.params.prompt || "").slice(0, 160))}</div>
       <audio controls preload="none" src="${fileUrl(o.path)}"></audio>
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .wav</a>${more(fileBtns(o))}${alsoIn(placesOf(o))}</div></div>`;
@@ -882,16 +886,16 @@ function patchQueue(shown) {
 
 // ---------- results
 let lastResKey = "";
-const keyOf = list => JSON.stringify([list.map(o => [o.path, o.job.status, placesOf(o)]), S.folders, exportDefault()]);
+const keyOf = list => JSON.stringify([list.map(o => [o.path, o.job.status, placesOf(o), o.tags]), S.folders, exportDefault()]);
 const myFile = o => S.me?.can?.queue || (o.job.user && o.job.user === S.me?.name);
 // Move, Share, Duplicate and Delete; a running job still files its own results
-const fileBtns = o => o.job.status === "running" ? "" : placeOnly({path: o.path}, placesOf(o), o.path.split(/[\\/]/).pop(), myFile(o) ? null : ["duplicate"]) +
+const fileBtns = o => o.job.status === "running" ? "" : (myFile(o) ? tagBtn({path: o.path}) : "") + placeOnly({path: o.path}, placesOf(o), o.path.split(/[\\/]/).pop(), myFile(o) ? null : ["duplicate"]) +
   (myFile(o) ? `<hr><button class="btn s del" data-del="${esc(o.path)}" title="Move this file to the bin">Delete</button>` : "");
 const canTurn = () => (S.edit_models || []).length > 0;
 const viewSet = o => o.view && o.job.params.turnaround && o.job.status !== "running" && ["front", "back"].every(v => o.job.outputs.some(x => x.view === v && x.model === o.model));
 const imageCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick(o)}
       <img src="${fileUrl(o.path)}" loading="lazy" data-zoom="${esc(o.path)}" class="${o.job.kind === "rip" ? "fit check" : ""}" alt="">
-      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.job.params.extend ? "extended · " : ""}${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${mins(o.seconds)}`)}${o.same ? `<br><span class="warn" title="The image model drew the front again. Draw the turnaround again, or use another image model, before you make a 3D model from it">looks like the front, not turned</span>` : ""}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.job.params.prompt || o.job.name)}">${esc(o.job.name)}</b>${o.job.kind === "rip" ? "copied from a board" : (o.model ? esc(o.model) + " · " : "") + (o.map ? esc(o.map) : `${o.job.params.extend ? "extended · " : ""}${o.view ? (o.view === "left" ? "side" : esc(o.view)) + " · " : ""}seed ${o.seed} · ${mins(o.seconds)}`)}${o.same ? `<br><span class="warn" title="The image model drew the front again. Draw the turnaround again, or use another image model, before you make a 3D model from it">looks like the front, not turned</span>` : ""}${madeAt(o)}</div>${tagLinks(o.tags)}
       <div class="acts">
         ${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}" title="Build one model from the front, side and back of this turnaround">→ 3D from all views</button>` : `<button class="btn s" data-send="${esc(o.path)}" title="Queue this image with the steps chosen under Image → 3D">→ 3D</button>`}
         ${canRip() && o.job.status !== "running" ? `<button class="btn s" data-board="${esc(o.path)}" title="Make a board from this image, to rip assets out of it">Rip</button>` : ""}
@@ -906,7 +910,7 @@ const imageCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick
       </div></div>`;
 const modelCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick(o)}
       <model-viewer data-src="${fileUrl(o.path)}" ${o.rigged ? `autoplay animation-name="${esc((o.clips || [])[0] || "idle")}"` : ""} camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none" auto-rotate shadow-intensity="1" data-zoom3d="${esc(o.path)}"></model-viewer>
-      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.material ? "material preview" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${mins(o.seconds)}` : ""}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop().replace(/\.glb$/, ""))}</b>${o.uploaded ? "your own · " : ""}${o.rigged ? "bones and animation" : o.material ? "material preview" : o.method ? "textured: " + esc(o.method) : (o.textured ? "textured" : "untextured") + (o.shape ? " · " + esc(o.shape) : "")}${o.quads ? ` · ${o.quads.toLocaleString()} quads` : ""}${o.seconds != null ? ` · ${mins(o.seconds)}` : ""}${madeAt(o)}</div>${tagLinks(o.tags)}
       <div class="acts"><button class="btn s" data-zoom3d="${esc(o.path)}">Enlarge</button>
         ${o.rigged ? !o.joints ? "" : `<button class="btn s" data-joints="${esc(o.path)}" title="Where the joints were placed, and how it looks moving">Joints…</button>` : `
         <button class="btn s" data-tex="${esc(o.path)}" title="${o.method ? "Repaint: texture the bare model again (new file, this one is kept)" : "Texture this model with one or more methods"}">${o.method ? "Repaint…" : "Texture…"}</button>`}
@@ -917,7 +921,7 @@ const modelCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick
     </div>`;
 const packCard = o => `<div class="card" data-card="${esc(o.path)}">${assetTick(o)}
       <div class="noimg fico" aria-hidden="true">🗜</div>
-      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}${madeAt(o)}</div>
+      <div class="meta"><b title="${esc(o.path.split(/[\\/]/).pop())}">${esc(o.path.split(/[\\/]/).pop())}</b>${count(o.assets, "asset")} · ${(o.bytes / 1e6).toFixed(1)} MB<br>${SELL[o.licence]}${o.left_out ? ` · ${o.left_out} left out` : ""}${madeAt(o)}</div>${tagLinks(o.tags)}
       <div class="acts"><a class="btn s" href="${fileUrl(o.path)}" download>⇩ .zip</a>${more(fileBtns(o))}${alsoIn(placesOf(o))}</div></div>`;
 const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "licence not known", no: "not for commercial use"};
 // a model in the big viewer, with a button per animation

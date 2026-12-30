@@ -47,7 +47,7 @@ addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented
 const chosen = () => [...PICKED].map(k => TICKS[k]);
 const DO = {
   back: {label: "Put back", can: x => x.ref.bin}, gone: {label: "Delete for good", cls: "del", can: x => x.ref.bin},
-  to3d: {label: "→ 3D", can: x => x.type === "image" && x.path}, move: {label: "Move…", can: x => x.move && x.own}, share: {label: "Share…", can: x => x.share && x.own},
+  to3d: {label: "→ 3D", can: x => x.type === "image" && x.path}, move: {label: "Move…", can: x => x.move && x.own}, share: {label: "Share…", can: x => x.share && x.own}, tag: {label: "Tags…", can: x => x.own && !x.ref.bin},
   zip: {label: "⇩ Download", can: x => x.path}, del: {label: "Delete", cls: "del", can: x => x.own && !x.keep && !x.ref.bin}};
 let barSig = "";
 function drawBar(all) {
@@ -66,13 +66,15 @@ document.querySelector("#selbar").onclick = e => {
   if (k === "zip") return zipDown(l);
   if (k === "back") return putBack(refs.map(r => r.bin));
   if (k === "gone") return goneFor(l);
-  if (k === "to3d") return many3d(l);
+  if (k === "to3d") return many3d(l); if (k === "tag") return tagDialog(refs, what);
   if (k === "del") {
     const extra = l.some(x => x.type === "board") ? "A board goes with all its photos and pieces. " : l.some(x => x.ref.item) ? "Pieces ripped out of these go too. " : "", shared = l.some(x => PLACE[tickKey(x.ref)]?.at.length > 1) ? "What is shared disappears from its other folders too. " : "";
     return ask(`Delete ${what}?`, `<div class="hint">${extra}${shared}${binWords()}</div>`, "Delete", () => toBin(refs, what), true);
   }
-  pickFolder(`${k === "move" ? "Move" : "Share"} ${what}`, {yes: k === "move" ? "Move here" : "Share", none: k === "move" && F !== "unsorted" ? "Unsorted" : null, off: k === "move" && F !== "unsorted" ? [F] : []}, async to => {
-    try { await api("api/assets/place", {items: refs, action: k, folder: to || "unsorted", source: F && F !== "unsorted" ? F : ""}) } catch (e) { toast(e.message); return false }
+  pickFolder(`${k === "move" ? "Move" : "Share"} ${what}`, {yes: k === "move" ? "Move here" : "Share", none: k === "move" && (F !== "unsorted") ? "Unsorted" : null, off: k === "move" && F !== "unsorted" && !onTag() ? [F] : []}, async to => {
+    // (on a tag's page they come out of different folders)
+    const from = r => { const at = PLACE[tickKey(r)]?.at || []; return !onTag() || at.includes(F) ? (F && F !== "unsorted" ? F : "") : at[0] || "" };
+    try { for (const s of new Set(refs.map(from))) await api("api/assets/place", {items: refs.filter(r => from(r) === s), action: k, folder: to || "unsorted", source: s}) } catch (e) { toast(e.message); redraw(); return false }
     pickNone(); toast(`${k === "move" ? "Moved" : "Shared"} ${what} ${k === "move" ? "to" : "with"} ${folderOf(to)?.name || "Unsorted"}`, to ? {label: "Open", fn: () => go(`folder/${to}`)} : null); await redraw(); return true;
   });
 };

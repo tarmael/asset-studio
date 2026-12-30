@@ -1,6 +1,6 @@
 // Projects and folders: the front of the studio. Uses the helpers of index.html ($, api, modal, toast, S...) and boards.js.
 // Where you are is in the address, so Back works:
-//   #projects   #new   #bin   #folder/<id>   #folder/<id>/visual|audio|rip   #board/<board>/<photo or piece>
+//   #projects   #new   #bin   #tag/<project>/<tag>   #folder/<id>   #folder/<id>/visual|audio|rip   #board/<board>/<photo or piece>
 // F is the open folder: null on the projects page, "unsorted" for what is in no folder. New work goes into F.
 let F = null, WS = "home", lastHome = "";
 const folderOf = id => (S.folders || []).find(f => f.id === id);
@@ -23,9 +23,10 @@ const assetsHere = () => F ? assets().filter(o => within(placesOf(o), F)) : [];
 function go(hash) { if (location.hash === "#" + hash) route(); else location.hash = hash }
 const setWs = w => go(`folder/${target()}${w === "home" ? "" : "/" + w}`);
 function route() {
-  const h = location.hash, m = h.match(/^#folder\/(\w+)(?:\/(visual|audio|rip))?/), was = WS;
+  const h = location.hash, m = h.match(/^#folder\/(\w+)(?:\/(visual|audio|rip))?/), g = h.match(/^#tag\/(\w+)\/([^/]+)$/), was = WS; TAG = "";
   if (h.startsWith("#board/")) { WS = "rip"; F = F || "unsorted" }       // ripLoad puts F right when it knows the board
   else if (m && (m[1] === "unsorted" || folderOf(m[1]))) { F = m[1]; WS = m[2] || "home" }
+  else if (g && (g[1] === "unsorted" || folderOf(g[1]))) { F = projectOf(g[1]); WS = "home"; try { TAG = decodeURIComponent(g[2]) } catch { TAG = g[2] } }
   else { F = null; WS = "home" }
   if (h !== lookedAt) { lookedAt = h; lookOff() }
   $$("[data-ws]").forEach(b => b.classList.toggle("on", b.dataset.ws === WS)); $(".tabs.ws").hidden = !F;
@@ -37,7 +38,7 @@ function route() {
 }
 addEventListener("hashchange", () => { closeModal(); route() });
 function drawPlace() {
-  const up = onBin() ? [{id: "", name: "Bin"}] : F === "unsorted" ? [{id: F, name: "Unsorted"}] : folderPath(F), html = `<a href="#projects">Projects</a>` + up.map((f, i) =>
+  const up = onBin() ? [{id: "", name: "Bin"}] : F === "unsorted" ? [{id: F, name: "Unsorted"}] : [...folderPath(F)], tagged = onTag() && up.push({id: "", name: "Tag: " + TAG}), html = `<a href="#projects">Projects</a>` + up.map((f, i) =>
     ` › ${i === up.length - 1 && WS === "home" ? `<b aria-current="page">${esc(f.name)}</b>` : `<a href="#folder/${f.id}">${esc(f.name)}</a>`}`).join("");
   const el = $("#place"); el.hidden = !F && !onBin(); if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -57,7 +58,7 @@ function drawHome() {
   if (WS !== "home" || !boardList || !S.me) return; if (onBin()) { $("#jobsbox").hidden = $("#histbox").hidden = false; homeBox().classList.remove("wide"); return drawBin() }
   const mineToo = (S.folders || []).some(f => !f.parent && f.user === S.me.name), splash = !F && (location.hash === "#new" || !mineToo);
   $("#jobsbox").hidden = $("#histbox").hidden = splash; homeBox().classList.toggle("wide", splash);
-  const html = F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
+  const html = onTag() ? tagHtml() : F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
   if (html === lastHome || (splash && lastHome && $("#projname")?.value)) return;      // (never wipe a name being typed)
   lastHome = html; typingIn(() => homeBox().innerHTML = html); bindHome();
 }
@@ -94,8 +95,8 @@ function splashHtml(mineToo) {
 }
 function sharedCard(b, x) {
   return `<div class="card">${tick({board: b.id, item: x.id}, x.name, {type: "image", own: b.can_edit, path: x.path, move: true, share: true, keep: true})}<a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
-    <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>
-    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? more(placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
+    <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>${tagLinks(x.tags)}
+    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? more(tagBtn({board: b.id, item: x.id}) + placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
 }
 function folderHtml() {
   const f = folderOf(F), subs = f ? subFolders(F) : [], all = assetsHere(), hit = lookAt(all), of = t => hit.filter(o => o.type === t), edit = canFolder(f);
@@ -108,7 +109,7 @@ function folderHtml() {
       ${f ? `<button class="btn s" id="fnew">+ New folder</button>${edit ? `<button class="btn s" id="fcover" title="A picture, or a snapshot of a 3D model, to show on this ${kind}'s card">Pick cover photo…</button><button class="btn s" id="fren">Rename</button><button class="btn s" id="fmove">Move…</button><button class="btn s del" id="fdel">Delete ${kind}</button>` : ""}` : ""}</div>
     ${f ? "" : `<div class="hint">Everything that isn't in a project yet, such as jobs from the inbox folders or an agent. Use Move on anything here to file it.</div>`}
     ${empty ? `<div class="starters">${CAN.filter(([w]) => w !== "rip" || canRip()).map(([w, t, d]) => `<button data-start="${w}"><b>${t}</b>${d}</button>`).join("")}</div>` : ""}
-    ${lookBar(all.length, hit.length, all.filter(o => o.type !== "pack").map(sortOf), all.some(o => o.type === "image"))}${looking() && !hit.length ? nothing() : ""}
+    ${tagBar()}${lookBar(all.length, hit.length, all.filter(o => o.type !== "pack").map(sortOf), all.some(o => o.type === "image"))}${looking() && !hit.length ? nothing() : ""}
     ${looking() ? "" : part("Folders", subs.map(s => folderCard(s.id, s.name, s.user)), "folders")}
     ${looking() ? "" : part("Boards", boards.map(boardCard), "boards") + part("Ripped pieces", shared)}
     ${[["Images", "image", imageCard, "images"], ["3D models", "model", modelCard, "models"], ["Audio", "audio", audioCard, "audio"], ["Packs", "pack", packCard, "packs"]].map(([title, t, card, k]) =>
@@ -141,7 +142,7 @@ function bindHome() {
   const pf = $("#projform");
   if (pf) { $("#projname").focus({preventScroll: true});
     pf.onsubmit = async e => { e.preventDefault(); const b = pf.querySelector("button"); b.disabled = true; if (!await makeFolder($("#projname").value, "", true)) b.disabled = false } }
-  on("fpack", packDialog); on("fcover", coverDialog); on("fup", () => uploadDialog());
+  bindTag(); on("fpack", packDialog); on("fcover", coverDialog); on("fup", () => uploadDialog());
   on("fnew", () => ask("New folder", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required>`, "Create", () => makeFolder($("#fname").value, F, true)));
   on("fren", () => ask("Rename", `<label for="fname">Name</label><input type="text" id="fname" maxlength="80" required value="${esc(f.name)}">`, "Save", () => folderDo(() => api(`api/folders/${f.id}`, {name: $("#fname").value}))));
   on("fmove", () => pickFolder(`Move ${f.name}`, {yes: "Move", none: "Top level (its own project)", hide: folderTree(f.id), at: f.parent || ""}, to => folderDo(() => api(`api/folders/${f.id}`, {parent: to}))));
@@ -161,7 +162,7 @@ async function makeFolder(name, parent, open) {
 // ref: {path} or {board} or {board, item}; at: the folders it is in now
 const PLACE = {};             // button key -> what it is for (kept out of the HTML, names can hold anything)
 const placeBtns = (ref, at, name, only) => placeOnly(ref, at, name, only) + alsoIn(at);
-const alsoIn = at => { const l = at.filter(x => x !== F && folderOf(x)).map(x => folderOf(x).name); return l.length ? `<span class="hint also">also in ${esc(l.join(", "))}</span>` : "" };
+const alsoIn = at => { if (onTag()) return `<span class="hint also">in ${esc(at.filter(folderOf).map(x => folderPath(x).map(f => f.name).join(" / ")).join(", ") || "Unsorted")}</span>`; const l = at.filter(x => x !== F && folderOf(x)).map(x => folderOf(x).name); return l.length ? `<span class="hint also">also in ${esc(l.join(", "))}</span>` : "" };
 function placeOnly(ref, at, name, only) {
   const key = ref.path || `${ref.board}/${ref.item || ""}`; PLACE[key] = {ref, at: at.filter(folderOf), name};
   const b = (act, label, tip) => !only || only.includes(act) ? `<button class="btn s" data-place="${act}" data-key="${esc(key)}" title="${tip}">${label}</button>` : "";

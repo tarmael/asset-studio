@@ -4,6 +4,8 @@ A local web app with one GPU queue for game assets:
 
 - **Projects and folders**: everything you make lives in a project. Any asset or board can be moved, shared with another
   folder (one asset, shown in both) or duplicated into one
+- **Tags**: put words of your own on images, models, audio, boards and ripped pieces, one at a time or on everything selected
+  (**Tags…**). Click a tag to see everything in the project that has it, whatever folder or board it is in
 - **Text → image** with FLUX.2 klein (4B or 9B), FLUX 3 Image Klein and/or Qwen-Image-2.1 Turbo (stable-diffusion.cpp)
 - **Edit image**: change a picture with a prompt, using up to three more as references; the original is kept
 - **Characters** (optional, klein 4B and 9B): save one from 1 to 4 pictures and draw it again in new poses and scenes

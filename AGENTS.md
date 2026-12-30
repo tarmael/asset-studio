@@ -155,7 +155,7 @@ added (see `docs/MODELS.md`), which agents you connected and as which user, what
 **What is where**
 - `app/server.py`: the API, the queue (one job at a time, one graphics card) and the steps of each kind of job. Work that needs a lot of memory or
   time runs as a separate program, such as `gen3d.py`, `texture3d.py`, `rip.py`, `find.py`, `extend.py`.
-- `app/boards.py` (asset ripping), `library.py` (projects and folders), `trash.py` (bin), `packs.py` (exports), `auth.py` (accounts and roles), `tuning.py` (settings).
+- `app/boards.py` (asset ripping), `library.py` (projects and folders), `tags.py`, `trash.py` (bin), `packs.py` (exports), `auth.py` (accounts and roles), `tuning.py` (settings).
 - `app/static/`: plain HTML and JavaScript, no build step. The `.js` files and the script in `index.html` share one global scope: a top-level name used twice
   breaks the whole page. A new `.js` file needs a `<script>` tag and a route in `server.py`. Check CSS class names are free too.
 - `scripts/models.json`: every model, pinned to a commit with size and checksum. `python3 scripts/get_models.py lock <name>` fills those in.

@@ -424,6 +424,20 @@ async def generate_audio(ctx: Context, profile: str, prompt: str, lyrics: str = 
 
 
 @mcp.tool()
+async def list_tagged(ctx: Context, tag: str = "", folder: str = "") -> dict:
+    """The tags in use, with how many things have each. With tag: also every file, board and ripped piece that has it, in any folder.
+    folder: an id from list_folders, to look only in the project that folder is in."""
+    return await get(ctx, "/api/tags", tag=tag, folder=folder)
+
+
+@mcp.tool()
+async def tag_assets(ctx: Context, paths: list[str], add: list[str] | None = None, remove: list[str] | None = None) -> dict:
+    """Put tags on finished files (paths from a job's outputs) or ripped pieces (their picture's path), or take them off.
+    A tag is a few words of up to 40 characters; capitals make no difference."""
+    return await post(ctx, "/api/assets/tag", {"items": [{"path": p} for p in paths], "add": add or [], "remove": remove or []})
+
+
+@mcp.tool()
 async def list_jobs(ctx: Context, status: str = "", kind: str = "", mine: bool = False, limit: int = 30) -> list[dict]:
     """Jobs in the queue and history. status: comma-separated queued,running,done,failed,cancelled.
     kind: t2i,3d,3dmv,texture,material,audio,rip,update. mine: only this user's jobs."""

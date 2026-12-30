@@ -174,8 +174,8 @@ def view(b):
         if not f: return {}
         st, err = ("done", None) if f.get("count") is not None else jobs.get(f["job"], ("failed", "its job was removed from the list"))
         return {"found": f | {"status": "failed" if st == "done" and f.get("count") is None else st, "error": err}}
-    out |= {"folders": b.get("folders") or [], "can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
-            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | {"folders": s.get("folders") or []} | found(s) | pics(s["file"]) for s in b["sources"]], "pieces": []}
+    out |= {"folders": b.get("folders") or [], "tags": b.get("tags") or [], "can_edit": bool(can_edit(b)), "cover": path(thumb_name(cov)) if cov else None, "cover_path": path(cov) if cov else None,
+            "sources": [{k: s[k] for k in ("id", "name", "w", "h")} | {"folders": s.get("folders") or [], "tags": s.get("tags") or []} | found(s) | pics(s["file"]) for s in b["sources"]], "pieces": []}
     use = {p["id"]: (picked(p) or {}).get("id") for p in b["pieces"]}
     for p in b["pieces"]:
         takes = []
@@ -187,17 +187,19 @@ def view(b):
                 v |= {"status": "running" if st == "done" else st, "error": err}
             takes.append(v)
         now = take_of(p, use[p["id"]])
-        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | found(p) | {"folders": p.get("folders") or [], "takes": takes, "pick": use[p["id"]],
+        out["pieces"].append({k: p.get(k) for k in ("id", "name", "parent", "left_of", "created")} | found(p) | {"folders": p.get("folders") or [], "tags": p.get("tags") or [], "takes": takes, "pick": use[p["id"]],
             "older": bool(now and p["parent"] in use and now.get("parent_take") != use[p["parent"]])})
     return out
 
 def summary(b):
-    c = cover_file(b); d = bdir(b["id"]); shared = []
-    for x in b["sources"] + b["pieces"]:         # photos and pieces that are shown in library folders themselves
-        f = x.get("folders") and (x["file"] if "file" in x else (picked(x) or {}).get("file"))
-        if f: shared.append({"id": x["id"], "name": x["name"], "folders": x["folders"], "path": os.path.join(d, f), "thumb": os.path.join(d, thumb_name(f))})
+    c = cover_file(b); d = bdir(b["id"]); shared, tagged = [], []
+    for x in b["sources"] + b["pieces"]:         # photos and pieces that are shown in library folders themselves, or have tags
+        f = (x.get("folders") or x.get("tags")) and (x["file"] if "file" in x else (picked(x) or {}).get("file"))
+        v = {"id": x["id"], "name": x["name"], "folders": x.get("folders") or [], "tags": x.get("tags") or []} | ({"path": os.path.join(d, f), "thumb": os.path.join(d, thumb_name(f))} if f else {})
+        if f and v["folders"]: shared.append(v)
+        if v["tags"]: tagged.append(v)
     return {k: b.get(k) for k in ("id", "name", "user", "created", "updated")} | {"photos": len(b["sources"]), "pieces": len(b["pieces"]),
-            "folders": b.get("folders") or [], "shared": shared,
+            "folders": b.get("folders") or [], "tags": b.get("tags") or [], "shared": shared, "tagged": tagged,
             "can_edit": bool(can_edit(b)), "cover": os.path.join(d, thumb_name(c)) if c else None}
 
 # ---------------------------------------------------------------- in the library
@@ -212,7 +214,7 @@ def place(bid, iid, action, to, frm):
         b = read(bid) if action == "duplicate" else mine(bid); x = item(b, iid)
         if action == "duplicate":                # a picture of its own, no longer tied to the board
             f, _ = picture(b, iid); ext = os.path.splitext(f)[1]
-            return {"path": library.new_copy("rip", x["name"], {"type": "image", "as": S.safe_name(x["name"], "piece") + ext}, os.path.join(bdir(bid), f), to)}
+            return {"path": library.new_copy("rip", x["name"], {"type": "image", "as": S.safe_name(x["name"], "piece") + ext} | ({"tags": x["tags"]} if x.get("tags") else {}), os.path.join(bdir(bid), f), to)}
         now = x.get("folders") or []
         if action == "move" and frm not in now: raise HTTPException(400, "a piece stays on its board: share it with a folder, or duplicate it there")
         x["folders"] = library.relist(now, action, to, frm); write(b)
@@ -653,8 +655,8 @@ def put_back(e):
 
 def loose(e, box):
     """Its board or the piece it came from is gone for good: the pictures become ordinary ones in Unsorted."""
-    pics = [(e["name"], e["take"][1])] if e["kind"] == "take" else ([(e["source"][1]["name"], e["source"][1])] if e["source"] else []) + [(p["name"], picked(p)) for _, p in e["pieces"]]
-    got = [library.new_copy("rip", n, {"type": "image", "as": S.safe_name(n, "piece") + os.path.splitext(t["file"])[1]}, os.path.join(box, t["file"]), None) for n, t in pics if t and os.path.isfile(os.path.join(box, t["file"]))]
+    pics = [(e["name"], e["take"][1], None)] if e["kind"] == "take" else ([(e["source"][1]["name"], e["source"][1], e["source"][1].get("tags"))] if e["source"] else []) + [(p["name"], picked(p), p.get("tags")) for _, p in e["pieces"]]
+    got = [library.new_copy("rip", n, {"type": "image", "as": S.safe_name(n, "piece") + os.path.splitext(t["file"])[1]} | ({"tags": g} if g else {}), os.path.join(box, t["file"]), None) for n, t, g in pics if t and os.path.isfile(os.path.join(box, t["file"]))]
     S.save()
     if not got: raise HTTPException(409, "its board is gone, and there is no finished picture of it to keep")
     return got[0]

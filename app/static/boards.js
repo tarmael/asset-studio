@@ -62,8 +62,8 @@ function ripDraw() {
 }
 const boardCard = b => `<div class="card">${tick({board: b.id}, b.name, {type: "board", own: b.can_edit, move: true, share: true})}
       <a href="#board/${b.id}">${picBox(b.cover)}</a>
-      <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>
-      <div class="acts">${canRip() ? placeBtns({board: b.id}, b.folders, b.name, b.can_edit ? null : ["duplicate"]) : ""}</div></div>`;
+      <div class="meta"><b title="${esc(b.name)}">${esc(b.name)}</b>${count(b.photos, "photo")} · ${count(b.pieces, "piece")}${b.user && b.user !== S.me?.name ? " · " + esc(b.user) : ""}</div>${tagLinks(b.tags)}
+      <div class="acts">${b.can_edit ? tagBtn({board: b.id}) : ""}${canRip() ? placeBtns({board: b.id}, b.folders, b.name, b.can_edit ? null : ["duplicate"]) : ""}</div></div>`;
 function listHtml() {
   const list = boardList.filter(b => within(b.folders, F));
   return `<h2>Boards <span class="sp"></span></h2>
@@ -83,7 +83,7 @@ function pieceCard(p) {
   return `<div class="card">${tick({board: B.id, item: p.id}, p.name, {type: "image", own: B.can_edit, path: t?.path, share: true})}<a class="check" href="#board/${B.id}/${p.id}">${picBox(t?.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(p.name)}">${esc(p.name)}</b>${p.left_of ? "what's left · " : ""}${count(p.takes.length, "take")}${kids ? " · " + count(kids, "piece") : ""}
       ${busy ? `<div class="busy" data-job="${busy.job}">${esc(j ? jobWords(j) : busy.status)}</div>` : !t ? `<div class="bad">failed</div>` : ""}
-      ${p.older ? `<div title="It was ripped from another take than the one now in use">from another take</div>` : ""}</div>
+      ${p.older ? `<div title="It was ripped from another take than the one now in use">from another take</div>` : ""}</div>${tagLinks(p.tags)}
     <div class="acts">${t ? `<button class="btn s" data-to3d="${esc(t.path)}" title="Make a 3D model from this">→ 3D</button>` : ""}
       <a class="btn s" href="#board/${B.id}/${p.id}">Open</a></div></div>`;
 }
@@ -91,7 +91,7 @@ const grp = (title, html) => html.trim() ? `<div class="grp"><h4>${title}</h4>${
 function itemHtml() {
   const x = itemOf(R.item), src = !x.takes, edit = B.can_edit;
   const t = src ? null : x.takes.find(t => t.id === R.take) || nowTake(x) || x.takes.at(-1), pic = src ? x : t.path ? t : null;
-  R.take = t?.id || null; const nth = id => x.takes.findIndex(k => k.id === id) + 1;
+  TAGREF[tickKey({board: B.id, item: x.id})] = {ref: {board: B.id, item: x.id}, name: x.name}; R.take = t?.id || null; const nth = id => x.takes.findIndex(k => k.id === id) + 1;
   const shown = pic && (!src && R.view === "white" ? t.white : pic.path), kids = kidsOf(x.id);
   const models = S.jobs.filter(j => modelBoard(j)?.item === x.id);
   const made = models.flatMap(j => j.outputs.filter(o => o.type === "model").map(o => ({...o, job: j}))), turned = models.filter(j => j.params.turnaround && j.outputs.length), making = models.filter(j => ["queued", "running"].includes(j.status));
@@ -108,6 +108,7 @@ function itemHtml() {
         <div class="riphead"><b>${esc(x.name)}</b>${edit ? ` <button class="btn s" id="rename">Rename</button>` : ""}</div>
         ${pic ? `<div class="hint">${pic.w} × ${pic.h} px${t ? ` · ${RIPMODE[t.mode]}${t.whole ? ", hidden parts finished" : ""}${t.model ? " with " + esc(t.model) : ""}${t.from && x.takes.some(k => k.id === t.from) ? ` of take ${x.takes.findIndex(k => k.id === t.from) + 1}` : ""}` : ""}</div>` : ""}
         ${t && t.path && x.pick && t.id !== x.pick ? `<div class="usebox" id="usebox"><span>You're looking at take ${nth(t.id)}. Take ${nth(x.pick)} is in use.</span>${edit ? `<button class="btn" id="usetake" title="Show this take on the piece's card and use it from now on">Use this take</button>` : ""}</div>` : ""}
+        <div class="tagrow">${tagLinks(x.tags)}${edit ? tagBtn({board: B.id, item: x.id}) : ""}</div>
         ${t?.note ? `<div class="hint">Note: ${esc(t.note)}</div>` : ""}${t?.remark ? `<div class="hint warn">${esc(t.remark)}</div>` : ""}
         ${x.older ? `<div class="hint warn">Ripped from another take of ${esc(itemOf(x.parent).name)} than the one now in use.</div>` : ""}
         ${x.left_of && itemOf(x.left_of) ? `<div class="hint">What's left after ripping out <a href="#board/${B.id}/${x.left_of}">${esc(itemOf(x.left_of).name)}</a>. Re-rip that piece with "Also make what's left" ticked for another take.</div>` : ""}
