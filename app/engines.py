@@ -4,4 +4,5 @@ ENGINES = {"glb": ("glTF (.glb)", "The model as it is: one file, for the web, Bl
            "fbx": ("FBX", "One .fbx with its textures, for Maya, 3ds Max, Blender and others"),
            "unity": ("Unity", ".fbx with an LOD group, collision, and packed maps for URP and HDRP"),
            "unreal": ("Unreal", ".fbx with collision, LOD files, DirectX normals and an ORM map"),
-           "godot": ("Godot", "One .glb with collision that Godot sets up by itself")}
+           "godot": ("Godot", "One .glb with collision that Godot sets up by itself"),
+           "stl": ("STL", "For 3D printing and CAD: the shape only, no colours, 100 mm at its longest")}

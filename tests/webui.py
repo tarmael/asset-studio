@@ -193,6 +193,9 @@ def scenario(me):
         shown('#home [data-exmenu]'); p.locator("#history .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
         shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first       # in one go: the list may be drawn again at any moment
         p.evaluate("document.querySelector('#home [data-exmenu]').scrollIntoView({block: 'center'})"); p.wait_for_timeout(500); m.click()
+        with p.expect_download(timeout=60000) as got: p.locator('.exmenu [data-to="stl"]').click()
+        assert got.value.suggested_filename.endswith(".stl") and os.path.getsize(got.value.path()) > 84, "a model downloads as .stl"
+        shown('#home [data-exmenu]'); p.wait_for_timeout(500); p.locator("#home [data-exmenu]").first.click()
         slow = []; p.route("**/file?path=slow*", lambda r: slow.append(r))        # downloads that take for ever
         p.evaluate("""() => { const box = document.createElement('div'); box.id = 'slowbox'; box.style = 'position:fixed;top:0;left:0';
             box.innerHTML = [...Array(8).keys()].map(i => `<model-viewer data-src="file?path=slow${i}"></model-viewer>`).join(''); document.body.append(box) }"""); p.wait_for_timeout(500)

@@ -154,6 +154,7 @@ def run_export(job):
                 if p["lods"]: cmd += ["--lods", str(p["lods"])]
                 if p["collision"]: cmd += ["--hulls", str(p["collision"])]
                 if p.get("engine"): cmd += ["--engine", p["engine"]]
+                if p.get("engine") == "stl" and (full := full_shape(j, o)): cmd += ["--high", full]
                 cmd += [f for f, on in (("--fbx", p["fbx"]), ("--textures", p["textures"])) if on]
                 rc = S.run_logged(job, cmd, os.path.join(job["dir"], sys_name + ".log"))
                 if job.get("cancel"): return
@@ -172,7 +173,7 @@ def run_export(job):
     if not assets: raise RuntimeError("nothing could be exported: " + "; ".join(failed))
     S.set_stage(job, "zipping")
     worst = max((a["licence"]["sell"] for a in assets), key=RANK.get)
-    man = {"pack": pack, "created": S.now(), "made_with": f"Asset Studio {S.updater.file_version()}", "format": 1, "units": "metres, Y up, front +Z (.fbx: centimetres)", "licence": worst, "left_out": p["left_out"], "failed": failed, "assets": assets}
+    man = {"pack": pack, "created": S.now(), "made_with": f"Asset Studio {S.updater.file_version()}", "format": 1, "units": "metres, Y up, front +Z (.fbx: centimetres; .stl: Z up, 100 mm at its longest)", "licence": worst, "left_out": p["left_out"], "failed": failed, "assets": assets}
     with open(os.path.join(top, "manifest.json"), "w", encoding="utf-8") as f: json.dump(man, f, indent=1, ensure_ascii=False)
     with open(os.path.join(top, "LICENCES.txt"), "w", encoding="utf-8") as f: f.write(licences_text(pack, assets, p["left_out"]))
     out = os.path.join(job["dir"], pack + ".zip")
@@ -201,6 +202,12 @@ def run_rig(job):
     if rc: raise RuntimeError(job["log"][-1] if rc == S.REFUSED and job["log"] else f"rigging failed (exit {rc})")
     with open(lf, encoding="utf-8") as f: info = next((json.loads(l[4:]) for l in f if l.startswith("RIG {")), {})
     with S.lock: job["outputs"].append({"type": "model", "path": out, "rigged": True, "preview": pic, "clips": list(info.get("clips") or {}), "joints": info.get("joints"), "notes": info.get("notes") or [], "seconds": round(time.time() - t0)}); S.save()
+
+def full_shape(j, o):
+    """The shape of model `o` as it was before it was reduced to fewer faces, if the studio still has it."""
+    if o.get("rigged") or not o.get("high") and (j["kind"] in ("remesh", "import") or j["params"].get("keep_mesh")): return None      # (a remesh keeps the old shape)
+    f = o.get("high") or os.path.splitext(S.bare_mesh(j, o) or o.get("work") or o["path"])[0] + "_high.glb"
+    return f if os.path.isfile(f) else None
 
 def mount(app, server):
     global S; S = server

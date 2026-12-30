@@ -155,7 +155,7 @@ def mount(app, server):
 
     @app.post("/api/export/model")
     def export_model(r: ModelExport):
-        """One finished model, ready for an engine. Returns the address to download it from: a .zip, or a single .glb."""
+        """One finished model, ready for an engine. Returns the address to download it from: a .zip, or a single .glb or .stl."""
         mine = prefs(); to = r.to or mine["export"]; lods, coll = (mine[k] if x is None else x for k, x in (("lods", r.lods), ("collision", r.collision)))
         if to not in ENGINES: raise HTTPException(400, f"no export type named {to} (have: {', '.join(ENGINES)})")
         in_range(lods, coll)
@@ -163,12 +163,13 @@ def mount(app, server):
         with S.lock: j, o = library.find(r.path); lic = packs.licence_of(j, o, S.state["jobs"], S.config())
         answer = {"to": to, "sell": lic["sell"], "notes": []}
         if to == "glb": return answer | {"url": "file?path=" + S.urllib.parse.quote(r.path), "name": os.path.basename(r.path), "bytes": os.path.getsize(r.path)}
-        st = os.stat(r.path); key = hashlib.sha256(json.dumps([r.path, st.st_mtime_ns, st.st_size, to, lods, coll, code]).encode()).hexdigest()[:32]; d = os.path.join(root(), key)
+        st = os.stat(r.path); full = packs.full_shape(j, o) if to == "stl" else None
+        key = hashlib.sha256(json.dumps([r.path, st.st_mtime_ns, st.st_size, to, lods, coll, full, code]).encode()).hexdigest()[:32]; d = os.path.join(root(), key)
         if not os.path.exists(os.path.join(d, "export.json")):
             cfg = S.config(); drop = {S.safe_name(n).lower() for sec in ("t2i", "i2m", "m2t") for n in (cfg.get(sec) or {}).get("profiles") or {}}
             name = ("SK_" if o.get("rigged") else "SM_") + packs.camel(os.path.splitext(os.path.basename(r.path))[0], drop); tmp = f"{d}.{uuid.uuid4().hex[:6]}"; files = os.path.join(tmp, name); os.makedirs(files)
             try:
-                info = helper(S.here("package3d.py"), r.path, files, "--name", name, "--engine", to, "--lods", lods, "--hulls", coll, tag="PACKAGE "); os.remove(os.path.join(files, "info.json")); made = sorted(os.listdir(files))
+                info = helper(S.here("package3d.py"), r.path, files, "--name", name, "--engine", to, "--lods", lods, "--hulls", coll, *(["--high", full] if full else []), tag="PACKAGE "); os.remove(os.path.join(files, "info.json")); made = sorted(os.listdir(files))
                 if len(made) == 1: fname = made[0]; os.replace(os.path.join(files, fname), os.path.join(tmp, fname + ".out"))
                 else:
                     fname = f"{name}_{ENGINES[to][0]}.zip"
@@ -187,7 +188,7 @@ def mount(app, server):
         d = os.path.join(root(), key)
         if not re.fullmatch(r"[0-9a-f]{32}", key) or not os.path.exists(os.path.join(d, "export.json")): raise HTTPException(404, "that export isn't kept any more: export it again")
         name = json.load(open(os.path.join(d, "export.json"), encoding="utf-8"))["name"]
-        return FileResponse(os.path.join(d, name + ".out"), filename=name, media_type="application/zip" if name.endswith(".zip") else "model/gltf-binary")
+        return FileResponse(os.path.join(d, name + ".out"), filename=name, media_type={".zip": "application/zip", ".stl": "model/stl"}.get(os.path.splitext(name)[1], "model/gltf-binary"))
 
     @app.put("/api/me/prefs")
     def my_prefs(r: PrefsReq):

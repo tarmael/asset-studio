@@ -28,7 +28,7 @@ A local web app with one GPU queue for game assets:
   Kokoro and voice cloning with Chatterbox; build with `docker/Dockerfile.audio` on top of an image (see `docs/MODELS.md`)
 - **Your own models**: upload a `.glb`, `.obj`, `.stl`, `.ply`… and texture it, clean it up, give it bones or export it
 - **Clean topology**: any model without bones laid again as an even grid of quads, with its texture carried over
-- **Export for an engine**: any model as `.glb`, FBX, or ready for Unity, Unreal or Godot, with levels of detail, collision and packed maps
+- **Export for an engine**: any model as `.glb`, FBX, STL for 3D printing, or ready for Unity, Unreal or Godot, with levels of detail, collision and packed maps
 - **Asset packs**: a folder, or a whole project, as one `.zip` for a game project: named models as `.glb` and `.fbx` with levels
   of detail, collision shapes and textures, plus thumbnails, a manifest and the licence of every model that was used
 - **Bones and animation**: gives a standing two-legged character a skeleton and the clips idle, walk, run and wave
@@ -186,6 +186,7 @@ collision shapes under Settings → My account (each user has their own). The `.
 | FBX | one `.fbx`, plus the maps as files |
 | Unity | `.fbx` with an LOD group, a second `.fbx` with collision shapes, `MetallicSmoothness` (URP, Built-in) and `MaskMap` (HDRP) |
 | Unreal | `.fbx` with `UCX_` collision, one `.fbx` per extra LOD, an `ORM` map and a DirectX normal map |
+| STL | one `.stl` for 3D printing or CAD: the shape only, in full detail if the studio still has it, Z up, 100 mm at its longest |
 | Godot | one `.glb` with `-convcolonly` collision; Godot makes its own LODs |
 
 A `README.txt` in the `.zip` says what to do in the engine. Characters keep their bones and clips in every type, and get no collision shapes.

@@ -208,7 +208,7 @@ async def export_pack(ctx: Context, name: str = "", folder: str = "", paths: lis
                       collision: int = 1, engine: str = "", fbx: bool = True, textures: bool = True, sellable_only: bool = False, check_only: bool = False) -> dict:
     """Queue an asset pack: one .zip with named models (.glb, .fbx, levels of detail, collision shapes), pictures, material
     maps, audio, thumbnails, manifest.json and LICENCES.txt. Give a folder (id from list_folders, everything in it) or paths.
-    engine: unity, unreal, godot or fbx for only what that engine takes in; empty = everything.
+    engine: unity, unreal, godot, fbx or stl (3D printing) for only what that engine takes in; empty = everything.
     lods: 0-4 extra levels, collision: 0-16 shapes per model. sellable_only: leave out what may not be sold.
     check_only: don't make it, only tell what would be in it and what its licences allow. Get the .zip with download_output."""
     body = {"name": name, "folder": folder, "paths": paths or [], "lods": lods, "collision": collision, "engine": engine, "fbx": fbx, "textures": textures, "sellable_only": sellable_only}
@@ -217,7 +217,7 @@ async def export_pack(ctx: Context, name: str = "", folder: str = "", paths: lis
 
 @mcp.tool()
 async def export_model(ctx: Context, model_path: str, to: str = "", lods: int | None = None, collision: int | None = None) -> dict:
-    """One finished model, ready for an engine: a .zip, or one .glb. to: glb, fbx, unity, unreal or godot; empty = this user's
+    """One finished model, ready for an engine or a 3D printer: a .zip, or one .glb or .stl. to: glb, fbx, unity, unreal, godot or stl; empty = this user's
     default. lods: 0-4 extra levels of detail, collision: 0-16 shapes (Unity, Unreal; collision also Godot). Returns url (relative to the
     studio, same sign-in), name, notes and whether it may be sold."""
     return await post(ctx, "/api/export/model", {"path": model_path, "to": to, "lods": lods, "collision": collision})

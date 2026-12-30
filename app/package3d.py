@@ -148,6 +148,22 @@ don't read roughness and metal from an .fbx, so connect those yourself. The norm
 3. Levels of detail are separate files: open the mesh, LOD Settings > LOD Import > Import LOD Level 1, and so on.{rig}""",
     "godot": """Copy {name}.glb into the project. Material, maps and scale come in ready{coll}. Godot makes its own levels of detail on import.{rig}"""}
 
+PRINT_MM, PRINT_FACES = 100, 500_000
+def stl(m, high, out):
+    """The bare shape for a slicer or CAD: Z up, front towards you, standing on the bed. An .stl has no units, slicers read
+    millimetres. high: the shape before it was reduced, used when it really is the same one. Returns notes."""
+    notes = ["100 mm at its longest, scale it in your slicer", "an .stl has no colours"]
+    if high and os.path.exists(high):
+        h = load_mesh(high); a, b = m.extents / m.scale, h.extents / h.scale
+        if len(h.faces) > len(m.faces) and np.abs(a - b).max() < 0.02: m = h; notes.append(f"made from the full-detail shape ({min(len(m.faces), PRINT_FACES):,} faces)")
+    m = trimesh.Trimesh(m.vertices, m.faces, process=False); m.merge_vertices(merge_tex=True, merge_norm=True)
+    if len(m.faces) > PRINT_FACES: m = simplify(m, PRINT_FACES)
+    m.update_faces(m.nondegenerate_faces()); m.update_faces(m.unique_faces()); m.remove_unreferenced_vertices()
+    v = np.asarray(m.vertices)[:, [0, 2, 1]] * [1, -1, 1]; lo, hi = v.min(0), v.max(0)
+    m.vertices = (v - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]) * (PRINT_MM / max((hi - lo).max(), 1e-9))
+    if not m.is_watertight: notes.append("the shape has small openings: let your slicer repair it")
+    m.export(out, file_type="stl"); return notes
+
 def with_collision(path, out, name, hulls_):
     """The .glb with convex shapes next to the model, named so that Godot turns them into collision."""
     from rig import Glb
@@ -160,9 +176,9 @@ def with_collision(path, out, name, hulls_):
 def main(a):
     os.makedirs(a.out, exist_ok=True); at = lambda n: os.path.join(a.out, n); base = a.name.removeprefix("SM_").removeprefix("SK_"); E = a.engine
     m = load_mesh(a.model); rigged = is_rigged(a.model); notes = []; s = None
-    if E == "fbx": a.lods = a.hulls = 0
+    if E in ("fbx", "stl"): a.lods = a.hulls = 0
     if E == "godot": a.lods = 0
-    fbx_ = a.fbx if not E else E != "godot"
+    fbx_ = a.fbx if not E else E not in ("godot", "stl")
     info = {"faces": len(m.faces), "size_m": [round(float(x), 4) for x in m.extents], "rigged": rigged}
     if rigged and (a.lods or fbx_):
         import skinned; s = skinned.read(a.model); mat = getattr(m.visual, "material", None)
@@ -188,7 +204,11 @@ def main(a):
             sc = trimesh.Scene()
             for i, h in enumerate(coll): sc.add_geometry(h, node_name=f"UCX_{a.name}_{i:02}", geom_name=f"UCX_{a.name}_{i:02}")
             sc.export(at(f"UCX_{a.name}.glb"))
-    if E == "godot": with_collision(a.model, at(a.name + ".glb"), a.name, coll)
+    if E == "stl":
+        progress("STL")
+        if rigged: import skinned; s = skinned.read(a.model); m = trimesh.Trimesh(trimesh.transform_points(s["v"], s["place"]), s["f"], process=False)   # as its bones hold it
+        notes += stl(m, a.high, at(a.name + ".stl"))
+    elif E == "godot": with_collision(a.model, at(a.name + ".glb"), a.name, coll)
     else:
         if E: progress("textures")
         tex = {k: (f"T_{base}_{k}.png", rgba(im) if E else png(im)) for k, im in (packed(m, E) if E else maps(m)).items()} if a.textures or fbx_ else {}
@@ -211,7 +231,7 @@ def main(a):
                 n0 = f"{a.name}_LOD0" if lods else a.name
                 put(a.name, [(n0, *top), *((f"{a.name}_LOD{i}", *l) for i, l in enumerate(low, 1)), *([] if E else shapes(n0))])
                 if E == "unity" and coll: fbx.write(at(a.name + "_Collision.fbx"), [(f"{a.name}_Collision_{i:02}", h) for i, h in enumerate(coll)])
-    if E and not (E == "godot" and not coll):
+    if E and E != "stl" and not (E == "godot" and not coll):
         say = {"unity": f"; use the shapes in {a.name}_Collision.fbx as convex Mesh Colliders", "unreal": ": the UCX_ shapes in it become its collision", "godot": ", and the -convcolonly shapes become a static body with collision"}
         bones = {"unity": "\n4. In the .fbx's Rig tab choose Humanoid (or Generic). The clips are inside the .fbx.", "unreal": "\nImport it as a Skeletal Mesh, with Import Animations ticked: every clip is inside.", "godot": " Its clips are in the AnimationPlayer."}
         with open(at("README.txt"), "w", encoding="utf-8") as f: f.write(f"{a.name} for {ENGINES[E][0]}\n\n" + README[E].format(name=a.name, base=base, coll=say.get(E, "") if coll else "", rig=bones.get(E, "") if rigged else "") + "\nSizes are in metres; the front faces +Z and up is +Y (an .fbx is in centimetres, which engines convert).\n")
@@ -223,5 +243,5 @@ def main(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("model"); ap.add_argument("out"); ap.add_argument("--name", required=True)
     ap.add_argument("--lods", type=int, default=0); ap.add_argument("--hulls", type=int, default=0); ap.add_argument("--fbx", action="store_true")
-    ap.add_argument("--textures", action="store_true"); ap.add_argument("--thumb"); ap.add_argument("--engine", choices=[e for e in ENGINES if e != "glb"], default="")
+    ap.add_argument("--textures", action="store_true"); ap.add_argument("--thumb"); ap.add_argument("--engine", choices=[e for e in ENGINES if e != "glb"], default=""); ap.add_argument("--high")
     main(ap.parse_args())

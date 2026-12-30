@@ -125,11 +125,19 @@ try:
     r, gd = export(src, "godot", collision=2); G = trimesh.load(io.BytesIO(gd if isinstance(gd, bytes) else next(v for k, v in gd.items() if k.endswith(".glb"))), file_type="glb"); check(sum(n.endswith("-convcolonly") for n in G.graph.nodes_geometry) == 2, "Godot: collision it sets up by itself")
     r, fx = export(q["path"], "fbx"); of, names = objects(next(v for k, v in fx.items() if k.endswith(".fbx"))); idx = kid(of("Geometry")[0], "PolygonVertexIndex")[1][0]; ends = np.nonzero(idx < 0)[0]; n4 = (np.diff(np.r_[-1, ends]) == 4).sum()
     check(len(names) == 1 and n4 > 0.9 * q["quads"] and "README.txt" in fx, f"FBX: quads are quads ({n4})")
+    # for a 3D printer: millimetres, Z up, standing on the bed, front towards you, closed, and from the full-detail shape when there is one
+    r, b = export(src, "stl"); p = trimesh.load(io.BytesIO(b), file_type="stl"); e, x = M.extents, p.extents
+    check(r["name"] == "SM_MyMan.stl" and abs(x.max() - 100) < 1e-3 and np.allclose(x / x.max(), e[[0, 2, 1]] / e.max(), atol=1e-3) and abs(p.bounds[0][2]) < 1e-3 and p.volume > 0, f"STL: 100 mm, Z up, on the bed, facing out {x.round(1)}")
+    check(len(p.faces) > 0.95 * len(M.faces) and any("no colours" in n for n in r["notes"]), "it has the whole shape and says it has no colours")
+    fine = trimesh.load(src, force="mesh").subdivide(); wrong = fine.copy(); wrong.vertices *= [1, 2, 1]; hi = os.path.join(T, "hi_high.glb"); import library; real = library.find(src)[1]; real["high"] = hi
+    wrong.export(hi); check(len(trimesh.load(io.BytesIO(export(src, "stl")[1]), file_type="stl").faces) == len(p.faces), "another shape is not taken for its full detail")
+    os.remove(hi); fine.export(os.path.join(T, "hi2_high.glb")); real["high"] = os.path.join(T, "hi2_high.glb"); check(len(trimesh.load(io.BytesIO(export(src, "stl")[1]), file_type="stl").faces) > 3 * len(p.faces), "the full detail is used"); del real["high"]
     t0 = time.time(); r2, _ = export(src, "unreal"); check(r2["url"] != r["url"] and time.time() - t0 < 1, "the same export again is ready at once")
     export(src, "maya", 400); export("/etc/passwd", "fbx", 400); export(src, "unity", 400, lods=9); check(c.get("/api/export/model/" + "0" * 32).status_code == 404 and c.get("/api/export/model/..%2f..").status_code == 404, "bad requests are refused")
 
     # a character
     j = wait(post("/api/rig", {"path": src})["id"]); check(j["status"] == "done", f"it gets bones {j['error'] or ''}"); k = j["outputs"][0]["path"]; g = skinned.read(k)
+    p = trimesh.load(io.BytesIO(export(k, "stl")[1]), file_type="stl"); check(abs(p.extents[2] - 100) < 1e-3, f"a character with bones as .stl stands up too {p.extents.round(1)}")
     r, un = export(k, "unity"); of, names = objects(un["SK_MyMan.fbx" if "SK_MyMan.fbx" in un else next(n for n in un if n.endswith(".fbx"))]); bones = [n for n in of("Model") if n[1][2] == b"LimbNode"]
     check(len(names) == 3 and len(bones) == len(g["names"]) and len(of("AnimationStack")) == 4 and sum(d[1][2] == b"Skin" for d in of("Deformer")) == 3, f"its .fbx has bones, 4 clips and weights on every level ({len(bones)} bones)")
     first = [d for d in of("Deformer") if d[1][2] == b"Cluster"]; npts = len(kid(of("Geometry")[0], "Vertices")[1][0]) // 3; total = np.zeros(npts); seen = 0
@@ -152,7 +160,7 @@ try:
     check(all(c.get("/" + x).status_code == 200 for x in re.findall(r'<script src="([\w.]+)"', c.get("/").text)), "every script of the page is served")
 
     # your default
-    me = c.get("/api/me").json(); check(me["prefs"] == {"export": "glb", "lods": 2, "collision": 1} and list(me["exports"]) == ["glb", "fbx", "unity", "unreal", "godot"], "out of the box Export gives the .glb")
+    me = c.get("/api/me").json(); check(me["prefs"] == {"export": "glb", "lods": 2, "collision": 1} and list(me["exports"]) == ["glb", "fbx", "unity", "unreal", "godot", "stl"], "out of the box Export gives the .glb")
     send("PUT", "/api/me/prefs", json={"export": "unreal"}); send("PUT", "/api/me/prefs", json={"lods": 1}); r, ue = export(src, ""); check(r["to"] == "unreal" and "SM_MyMan_LOD2.fbx" not in ue and "SM_MyMan_LOD1.fbx" in ue, "a changed default is what Export makes")
     send("PUT", "/api/me/prefs", 400, json={"export": "cry"}); send("PUT", "/api/me/prefs", 400, json={"lods": 9})
     check(json.load(open(os.path.join(T, "system", "auth.json")))["users"]["studio"]["prefs"] == {"export": "unreal", "lods": 1} and c.get("/api/state").json()["me"]["prefs"]["export"] == "unreal", "it is kept with the user")
