@@ -23,6 +23,8 @@ S = None                       # server.py
 PERM = "gen.3d.rip"
 MAX_PIXELS = 100_000_000
 cutting = threading.Semaphore(1)
+# a redraw gets the original's colours back, unless its note asks for other ones
+RECOLOUR = re.compile(r"\b(colou?r\w*|recolou?r\w*|repaint\w*|(light|dark|bright|pal)er|red|orange|yellow|gold(en)?|green|cyan|turquoise|teal|blue|purple|violet|pink|magenta|brown|beige|black|white|gr[ea]y|silver)\b", re.I)
 
 DEFAULT_RIP = {
     "_help": "Asset ripping. model: the t2i profile Clean up starts with. clean_prompt: how it redraws a ripped piece ({name} and {note} are filled in). whole_prompt: the same when it also finishes cut-off and hidden parts. left_prompt: how it paints the gap in \"what's left\". redraw_prompt, regenerate_prompt, focus_prompt: the wording of those three buttons. redraw_small_prompt: Redraw for a small piece.",
@@ -339,7 +341,7 @@ def run_rip(job):
         draw("redraw", words(wording(mode, whole, got.get("scale", 1)), note), size, at("drawn.png"), [at("ref.png")])
         S.set_stage(job, "background")
         made = step("background", *helper("key", at("drawn.png"), at("piece.png"), *like, *([at("shape.png"), "--was", at("ref.png")] if like else [])))
-        if mode == "redraw" and not note: step("colours", *helper("tint", src, at("piece.png")))      # a note may ask for other colours
+        if mode == "redraw" and not RECOLOUR.search(note): step("colours", *helper("tint", src, at("piece.png")))
         keep(p, at("piece.png"), made.get("note", ""))
         if p.get("left"):
             S.set_stage(job, "what's left")

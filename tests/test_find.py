@@ -72,4 +72,6 @@ def q(**k):
 check(q(whole=True).get("whole") is True and "whole" not in q(), "finishing hidden parts is passed on to the job, only when asked for")
 import boards; w = boards.wording
 check((w("redraw", False, 5), w("redraw", False, 13), w("clean", False, 13), w("regenerate", False, 13), w("clean", True, 13)) == ("redraw_prompt", "redraw_small_prompt", "clean_prompt", "regenerate_prompt", "whole_prompt") and all(boards.DEFAULT_RIP[w(m, False, k)] for m in ("redraw", "clean", "regenerate") for k in (1, 13)), "a small piece is redrawn with its own wording")
+says = lambda note: bool(boards.RECOLOUR.search(note))
+check(not any(map(says, ("", "remove the rust", "Leave out the shadow on the ground.", "The dark patch round the light is only background.", "a bored, tired face"))) and all(map(says, ("make it red", "Darker, please", "in warmer colours", "a GREY roof"))), "a note keeps the original's colours unless it asks for others")
 print(f"{fails} failed"); sys.stdout.flush(); os._exit(bool(fails))
