@@ -51,7 +51,7 @@ def m2t_fields(prof):
         if pbr or not turbo: out.append(STEPS | {"default": 15 if pbr else 30})
         out += [F("use_refs", "Your pictures replace", "choice", "Which of the model's own views your pictures are baked over.", "all",
                   choices=["all", "front", "none"]),
-                F("color_match", "Match colours to your picture", "bool", "Pull the invented sides toward your front picture's colours.", True, "PAINT_COLOR_MATCH"),
+                F("color_match", "Match colours to your picture", "bool", "Pull what the model painted itself toward your front picture's colours.", True, "PAINT_COLOR_MATCH"),
                 F("paint_trust", "Trust in painted gaps", "float", "Weight of the model's own front where your picture has gaps.", 0.35, "PAINT_TRUST", min=0, max=1, step=0.05),
                 F("ref_check", "Check side/back pictures", "bool", "Re-fit side and back pictures that disagree with the shape. Can blur; needs your pictures to replace all views.", False, "REF_CHECK")]
         out += [F("offload", "Where it runs", "choice", "model: parts swap between RAM and card. sequential: layer by layer, least VRAM, slowest. none: all on the card, fastest.",
@@ -74,7 +74,8 @@ def m2t_fields(prof):
 FINISH = [F("normal_map", "Bake a normal map", "bool", "Keeps the full shape's detail on the reduced model.", True),
           F("normal_size", "Normal map size (px)", "choice", "0 = same as the texture.", 0, choices=[0, *ATLAS]),
           F("roughness", "Roughness", "float", "0 = mirror, 1 = matte.", 0.8, min=0, max=1, step=0.05),
-          F("roughness_variation", "Roughness variation", "float", "How much the colours vary it.", 0.3, min=0, max=1, step=0.05)]
+          F("roughness_variation", "Roughness variation", "float", "How much the colours vary it.", 0.3, min=0, max=1, step=0.05),
+          F("least_roughness", "Glossiest allowed", "float", "For texture models that paint their own roughness: never smoother than this. 0 = as they painted it.", 0.35, min=0, max=1, step=0.05)]
 
 TURNAROUND = [F(v, f"{v.capitalize()} view wording", "text", h) for v, h in (
     ("front", "Added to your prompt."), ("side", "{notes}: the parts of your prompt about the back or sides. {prompt}: all of it, which often makes the model draw the front again."), ("back", "The same."))]

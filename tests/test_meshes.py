@@ -156,6 +156,21 @@ try:
     e = wait(post("/api/export", {"paths": [src, k], "engine": "unreal"})["id"]); en = zipfile.ZipFile(e["outputs"][0]["path"]).namelist() if e["outputs"] else []
     check(any(n.endswith("T_MyMan_ORM.png") for n in en) and not any(n.endswith(".glb") for n in en), f"a whole pack for one engine {e['error'] or ''}"); post("/api/export", {"paths": [src], "engine": "cry"}, 400)
 
+    # a texture the model painted all by itself: pale where your picture is dark, and as glossy as glass
+    pale, dark = np.array([[118, 90, 158], [120, 215, 245]], np.uint8), np.array([[62, 44, 88], [60, 190, 235]], np.uint8); rows = lambda two: np.repeat(np.repeat(two, [96, 32], 0)[:, None], 128, 1)
+    noise = np.random.default_rng(0).integers(-6, 7, (128, 128, 1)); tex = (rows(pale) + noise).clip(0, 255).astype(np.uint8); d_ = os.path.join(T, "m"); os.makedirs(d_)
+    cut_ = np.zeros((160, 160, 4), np.uint8); cut_[16:144, 16:144, :3] = (rows(dark) + noise).clip(0, 255); cut_[16:144, 16:144, 3] = 255; Image.fromarray(cut_).save(d_ + "/front.png")
+    flat = trimesh.Trimesh([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [[0, 1, 2], [0, 2, 3]], process=False); flat.visual = trimesh.visual.TextureVisuals(uv=[[0, 0], [1, 0], [1, 1], [0, 1]], material=trimesh.visual.material.PBRMaterial(
+        baseColorTexture=Image.fromarray(tex), metallicRoughnessTexture=Image.new("RGB", (32, 32), (255, 15, 90)))); flat.export(d_ + "/flat.glb"); open(d_ + "/r.glb", "wb").write(open(d_ + "/flat.glb", "rb").read())
+    def finished(texture, tune=None):
+        job = {"id": "x", "name": "flat", "log": [], "status": "running", "stage": "", "progress": None, "dir": d_, "kind": "3d", "inputs": {"image": d_ + "/front.png"}, "params": {"tune": tune or {}}, "outputs": [{"type": "model", "path": d_ + "/flat.glb", "method": texture}]}
+        S.finish_models(job); z = trimesh.load(job["outputs"][0]["final"], force="mesh").visual.material; b = np.asarray(z.baseColorTexture.convert("RGB")).astype(int)
+        return b[10:86].mean((0, 1)), b[104:].mean((0, 1)), np.asarray(z.metallicRoughnessTexture)[0, 0]
+    a_, b_, mr = finished("hunyuan21-own"); check(np.abs(a_ - dark[0]).max() < 14 and np.abs(b_ - dark[1]).max() < 14, f"a texture painted by the model alone gets your picture's darks and colours {a_.round()} {b_.round()}")
+    check(mr[1] == 89 and mr[2] == 90, f"and isn't glossier than allowed; its metal stays {mr}")
+    a_, _, mr = finished("hunyuan21-own", {"m2t": {"hunyuan21-own": {"color_match": False}}, "finish": {"least_roughness": 0}}); check(np.abs(a_ - pale[0]).max() < 4 and mr[1] == 15, f"both can be switched off {a_.round()} {mr}")
+    check(np.abs(finished("hunyuan21")[0] - pale[0]).max() < 4, "a texture that already has your picture in it is left alone")
+
     # the page finds every script it asks for
     check(all(c.get("/" + x).status_code == 200 for x in re.findall(r'<script src="([\w.]+)"', c.get("/").text)), "every script of the page is served")
 

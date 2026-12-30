@@ -229,7 +229,7 @@ DEFAULT_M2T = {
         "hunyuan21": {"description": "Hunyuan3D-2.1 Paint, PBR (colour plus metal/roughness), 30 steps, ~40 min on an 8 GB card. Your front picture is baked over the front (keeps faces exact); back and sides are Paint's own clean colour.",
                       "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12,
                       "steps": 30, "use_refs": "front"},
-        "hunyuan21-own": {"description": "Hunyuan3D-2.1 Paint, PBR, 30 steps, ~40 min on an 8 GB card. Paint's own clean colour everywhere: brightest, no baked-in shading, but a looser redraw of your picture (faces hidden in hair or fur can get lost).",
+        "hunyuan21-own": {"description": "Hunyuan3D-2.1 Paint, PBR, 30 steps, ~40 min on an 8 GB card. Painted by the model on every side, then matched to your picture's colours. A looser redraw of your picture (faces hidden in hair or fur can get lost).",
                           "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12,
                           "steps": 30, "use_refs": "none"},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
@@ -255,8 +255,8 @@ def profiles():
     return config()["t2i"]
 
 DEFAULT_FINISH = {
-    "_help": "Game-ready finishing, applied to every model. faces: reduce shapes to this many faces before texturing (0 = keep full detail; the full mesh is kept as <name>_high.glb and baked into a normal map). height: scale to this many metres tall (null = keep the generator's size). Origin always goes to the centre of the base; front is +Z, up is +Y. roughness / roughness_variation: the roughness map's base value and how much the colour texture varies it. normal_size: normal map size in pixels (0 = same as the colour texture). A job's own Faces/Height settings win over these.",
-    "faces": 20000, "height": None, "normal_map": True, "normal_size": 0, "roughness": 0.8, "roughness_variation": 0.3}
+    "_help": "Game-ready finishing, applied to every model. faces: reduce shapes to this many faces before texturing (0 = keep full detail; the full mesh is kept as <name>_high.glb and baked into a normal map). height: scale to this many metres tall (null = keep the generator's size). Origin always goes to the centre of the base; front is +Z, up is +Y. roughness / roughness_variation: the roughness map's base value and how much the colour texture varies it. least_roughness: the glossiest a roughness map painted by the texture model may get (0 = as it painted it). normal_size: normal map size in pixels (0 = same as the colour texture). A job's own Faces/Height settings win over these.",
+    "faces": 20000, "height": None, "normal_map": True, "normal_size": 0, "roughness": 0.8, "roughness_variation": 0.3, "least_roughness": 0.35}
 
 DEFAULT_MATERIAL = {
     "_help": "Material jobs: a seamless tiling colour image from a t2i model (sd-cli --circular), then height, normal, roughness and ambient-occlusion maps worked out from it. prompt_suffix is added to every material prompt. normal_strength: how deep the normal map looks.",
@@ -913,7 +913,12 @@ def finish_models(job):
         set_stage(job, f"finishing ({i + 1}/{len(models)})")
         dst = os.path.join(fdir, os.path.basename(o["path"]))
         cmd = ["python", here("finish3d.py"), "final", o["path"], dst, "--roughness", str(fc.get("roughness", 0.8)),
-               "--roughness-variation", str(fc.get("roughness_variation", 0.3)), "--normal-size", str(fc.get("normal_size") or 0)]
+               "--roughness-variation", str(fc.get("roughness_variation", 0.3)), "--normal-size", str(fc.get("normal_size") or 0),
+               "--least-roughness", str(fc.get("least_roughness") or 0)]
+        # painted entirely by the texture model, none of your pictures in it: its colours drift (dark designs come out pale)
+        prof = {**config()["m2t"]["profiles"].get(o.get("method"), {}), **job_tune(job, "m2t", o.get("method"))}
+        if prof.get("method") == "hunyuan-paint" and prof.get("use_refs") == "none" and prof.get("color_match", True) and refs_for(job).get("front"):
+            cmd += ["--match", refs_for(job)["front"]]
         if o.get("high") and fc.get("normal_map", True): cmd += ["--high", o["high"]]
         if height: cmd += ["--height", str(height)]
         rc = run_logged(job, cmd, os.path.splitext(dst)[0] + ".log")

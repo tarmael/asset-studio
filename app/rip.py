@@ -271,18 +271,10 @@ def from_lab(lab):
     c = np.clip((lab @ np.linalg.inv(LAB).T) ** 3 @ np.linalg.inv(LMS).T, 0, 1)
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055) * 255
 
-def tint(a):
-    """Image models redraw dark, moody things paler. Lightness and colour each get the spread they have in the original,
-    moved gently: a few odd pixels (a lamp's glow, a light edge) must not turn into gold or blue rims."""
-    import cv2
-    def solid(img):                                   # without the edge, where the old background still shines through
-        m = (np.asarray(img)[..., 3] > 230).astype(np.uint8); n = max(1, min(img.size) // 60)
-        inner = cv2.erode(m, np.ones((2 * n + 1,) * 2, np.uint8), borderValue=0) > 0
-        return inner if inner.sum() >= 200 else m > 0
-    old, img = load(a.image), load(a.out); m, k = solid(old), solid(img)
-    if m.sum() < 64 or k.sum() < 64: return {}
-    px = np.asarray(img).copy(); on = px[..., 3] > 0
-    want, have, new = to_lab(np.asarray(old)[..., :3][m]), to_lab(px[..., :3][k]), to_lab(px[..., :3][on]); q = np.linspace(4, 96, 24)
+def recolour(want, have, new):
+    """Colours `new` (OKLab), out of a picture whose solid parts are `have`, moved to the range that `want` has. Lightness and colour each
+    get the spread they have there, moved gently: a few odd pixels (a lamp's glow, a light edge) must not turn into gold or blue rims."""
+    q = np.linspace(4, 96, 24); new = new.copy()
     light = new[:, 0].copy()
     # lightness: not stretched much, built outwards from the middle; black stays black, white gets as bright as the original's brightest
     u, v = np.percentile(have[:, 0], q), np.percentile(want[:, 0], q); x = u + np.arange(24) * 1e-7
@@ -296,7 +288,20 @@ def tint(a):
         more = np.clip([(w[:, c].std() + .004) / (h[:, c].std() + .004) for h, w in zip(mine, orig)], .7, 1.5)
         here = np.interp(light, at, ha); to = np.interp(light, at, wa) + (new[:, c] - here) * np.interp(light, at, more)
         new[:, c] += (to - new[:, c]) * np.clip((1 - new[:, 0]) / .06, 0, 1)      # what ends up pure white (a lamp's core) stays white
-    px[on, :3] = from_lab(new).round().astype(np.uint8); save(Image.fromarray(px, "RGBA"), a.out)
+    return new
+
+def tint(a):
+    """Image models redraw dark, moody things paler: give the drawing the original's range of colours and darks."""
+    import cv2
+    def solid(img):                                   # without the edge, where the old background still shines through
+        m = (np.asarray(img)[..., 3] > 230).astype(np.uint8); n = max(1, min(img.size) // 60)
+        inner = cv2.erode(m, np.ones((2 * n + 1,) * 2, np.uint8), borderValue=0) > 0
+        return inner if inner.sum() >= 200 else m > 0
+    old, img = load(a.image), load(a.out); m, k = solid(old), solid(img)
+    if m.sum() < 64 or k.sum() < 64: return {}
+    px = np.asarray(img).copy(); on = px[..., 3] > 0
+    want, have, new = to_lab(np.asarray(old)[..., :3][m]), to_lab(px[..., :3][k]), to_lab(px[..., :3][on])
+    px[on, :3] = from_lab(recolour(want, have, new)).round().astype(np.uint8); save(Image.fromarray(px, "RGBA"), a.out)
     return {}
 
 K = 1024                    # side of a crop an image model repaints

@@ -2,10 +2,11 @@
 
   reduce : python finish3d.py reduce model.glb --faces 20000
            keeps the full-detail mesh as model_high.glb and writes a reduced mesh to model.glb
-  final  : python finish3d.py final in.glb out.glb [--high model_high.glb] [--height 1.2]
+  final  : python finish3d.py final in.glb out.glb [--high model_high.glb] [--height 1.2] [--match picture.png]
            bakes a tangent-space normal map from the high-detail mesh (textured models only),
            adds a roughness map, puts the origin at the feet (centre of the base), and scales
-           the model to --height metres. Front stays +Z, up stays +Y (glTF convention).
+           the model to --height metres. --match: gives the texture the picture's range of colours and darks.
+           Front stays +Z, up stays +Y (glTF convention).
 
 Runs on the CPU (numpy + scipy), so it works the same on every GPU vendor.
 """
@@ -154,6 +155,21 @@ def roughness_map(base, base_rough, variation):
     return Image.fromarray(out)
 
 
+def match_picture(m, base, picture):
+    """Texture models that paint everything themselves take a dark design for shadow and lighten it. Gives the texture the
+    picture's range of colours and darks (the same way a redrawn picture gets them back), measured on the model's surface."""
+    import rip
+    img = rip.load(picture); solid = np.asarray(img)[..., 3] > 230
+    if not rip.is_cut(img): solid = rip.subject(img) > 0.9
+    if solid.sum() < 200: return base, False
+    px = np.asarray(base, np.float64); H, W = px.shape[:2]
+    pts, fi = trimesh.sample.sample_surface(m, 60000, seed=0)[:2]
+    uv = (m.visual.uv[m.faces[fi]] * trimesh.triangles.points_to_barycentric(m.triangles[fi], pts)[..., None]).sum(1)
+    on = px[((1 - uv[:, 1]) * H).astype(int).clip(0, H - 1), (uv[:, 0] * W).astype(int).clip(0, W - 1)]
+    out = rip.recolour(rip.to_lab(np.asarray(img)[..., :3][solid]), rip.to_lab(on), rip.to_lab(px.reshape(-1, 3)))
+    return Image.fromarray(rip.from_lab(out).clip(0, 255).round().astype(np.uint8).reshape(px.shape)), True
+
+
 # ---------------------------------------------------------------- placement
 def place(m, height):
     """Origin at the centre of the base, optional uniform scale to `height` metres."""
@@ -166,7 +182,7 @@ def place(m, height):
     return s
 
 
-def final(src, dst, high_path, height, normal_size, base_rough, variation):
+def final(src, dst, high_path, height, normal_size, base_rough, variation, least_rough=0.0, match=None):
     t0 = time.time()
     m = load_mesh(src)
     mat = getattr(m.visual, "material", None)
@@ -176,6 +192,10 @@ def final(src, dst, high_path, height, normal_size, base_rough, variation):
         base = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
         if base is not None:
             base = base.convert("RGB")
+            if match:
+                progress("matching colours to your picture")
+                base, done = match_picture(m, base, match)
+                notes.append("colours matched to your picture" if done else "colours not matched: nothing found in the picture")
             nm = None
             if high_path and os.path.exists(high_path):
                 progress("baking normals")
@@ -185,7 +205,8 @@ def final(src, dst, high_path, height, normal_size, base_rough, variation):
                     notes.append(f"normal map {nm.size[0]}px from {len(high.faces)} faces ({cover:.0%} of the atlas)")
             rough = getattr(mat, "metallicRoughnessTexture", None)
             if rough is not None:       # the texture model painted its own (Paint 2.1): keep it
-                rough = rough.convert("RGB"); notes.append("metal/roughness map from the texture model")
+                r = np.asarray(rough.convert("RGB")).copy(); r[..., 1] = np.maximum(r[..., 1], round(least_rough * 255))
+                rough = Image.fromarray(r); notes.append("metal/roughness map from the texture model" + (f", roughness at least {least_rough}" if least_rough else ""))
             else:
                 rough = roughness_map(base, base_rough, variation)
                 notes.append(f"roughness map (base {base_rough})")
@@ -207,8 +228,10 @@ if __name__ == "__main__":
     f.add_argument("--normal-size", type=int, default=0)
     f.add_argument("--roughness", type=float, default=0.8)
     f.add_argument("--roughness-variation", type=float, default=0.3)
+    f.add_argument("--least-roughness", type=float, default=0.0)
+    f.add_argument("--match")
     a = ap.parse_args()
     if a.cmd == "reduce":
         progress("reducing"); reduce(a.mesh, a.faces)
     else:
-        progress("finishing"); final(a.src, a.dst, a.high, a.height, a.normal_size, a.roughness, a.roughness_variation)
+        progress("finishing"); final(a.src, a.dst, a.high, a.height, a.normal_size, a.roughness, a.roughness_variation, a.least_roughness, a.match)
