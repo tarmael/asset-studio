@@ -101,6 +101,12 @@ check(server.unflipped(tower(40, T + "/a.png"), tower(40, T + "/b.png")) and not
 n = len(calls()); h = wait(turn(pic0 := j["outputs"][0]["path"], subject="building", prompt="a red door")); x = calls()[n:]
 check(len(x) == 3 and "front elevation" in at(x[0], "-p") and "rear elevation" in at(x[2], "-p") and all("a red door" in at(y, "-p") and "{" not in at(y, "-p") and len(refs(y)) == 1 for y in x), "a building: the front is drawn again, then side and back in their own words")
 n = len(calls()); wait(turn(pic0, subject="building", keep_front=True)); check(len(calls()) == n + 2 and turn(pic0, subject="ship").status_code == 400, "keep_front keeps the picture; other subjects are refused")
+check("without lettering or signs" in at(x[0], "-p") and "no sign, no lettering" in at(x[1], "-p"), "without a sign the model is told so")
+n = len(calls()); wait(turn(pic0, subject="building", sign_words=' FERROX  "SYNDICATE" ', front_notes="a purple panel")); x = calls()[n:]
+check('with its "FERROX SYNDICATE" sign flat' in at(x[0], "-p") and "without lettering" not in at(x[0], "-p"), "the words on the sign are spelled out")
+check("a purple panel" in at(x[0], "-p") and not any("purple panel" in at(y, "-p") for y in x[1:]), "the front's lights are only told to the front")
+n = len(calls()); wait(turn(pic0, subject="building", sign="picture")); check("banner or symbol" in at(calls()[n], "-p"), "a banner without words")
+check(turn(pic0, subject="building", sign="words").status_code == 400 and turn(pic0, subject="building", sign="neon").status_code == 400 and turn(pic0, subject="building", sign_words="x" * 61).status_code == 400, "a sign needs its words, and not too many")
 import extend, numpy as np
 g = Image.fromarray(np.dstack([np.tile(np.linspace(20, 230, 300), (200, 1)), np.tile(np.linspace(30, 200, 200)[:, None], (1, 300)), np.full((200, 300), 90)]).astype(np.uint8)); src = server.library.disk(None) + "/scene.png"; g.save(src)
 n = len(calls()); e = wait(c.post("/api/extend", json={"path": src, "left": .5, "bottom": .25, "note": "a stone bridge.", "seed": 7})); x = calls()[n]; big = Image.open(e["outputs"][0]["path"])

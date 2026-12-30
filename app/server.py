@@ -268,8 +268,11 @@ DEFAULT_TURNAROUND = {
     "front": "Full body, standing straight and facing the viewer, front view, arms held slightly away from the body, centred, plain white background, soft even lighting.",
     "side": "The same subject as in the reference image, photographed from its side. The camera has moved 90 degrees around it: a true side profile, with its front pointing to the left edge of the picture. The front is turned away from the viewer. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
     "back": "The same subject as in the reference image, photographed from directly behind. The camera has moved to the opposite side: only the back is visible, and nothing of the front, no face and no eyes. Same design, proportions, materials, colours and art style, same size in the picture. Centred, plain white background, soft even lighting. {notes}",
-    "building_front": "The front elevation of this building, seen straight on at eye level, the front facade with its sign flat to the viewer. Only the building: no ground, cables, puddles or reflections, and nothing cut off. Every wall and post goes straight down to one thin flat slab of dark concrete it stands on. Keep the outline of the building with everything that sticks out on one side, its towers and awnings where they are, the glowing neon of its signs, the art style, the dark weathered materials, the deep colours and the lit windows of the reference image. The whole building in the picture, centred, plain white background. {notes}",
-    "building_side": "The side elevation of the building in the reference image, turned by 90 degrees and seen straight on at eye level, the narrow side wall flat to the viewer. The front of the building points to the left edge of the picture, so its sign is seen edge-on as a thin line, with no lettering or symbol visible. The side wall is made of the same materials as the front, with a few lit windows and pipes, and the roofs and towers stand one behind the other. Keep the art style, the materials, the colours and the lit windows of the reference image: every wall is as worn and detailed as the front. Standing on the same flat dark base. The whole building in the picture, centred, plain white background. {notes}",
+    "building_front": "The front elevation of this building, seen straight on at eye level, the front facade {sign} flat to the viewer. Only the building: no ground, cables, puddles or reflections, and nothing cut off. Every wall and post goes straight down to one thin flat slab of dark concrete it stands on. Keep the outline of the building with everything that sticks out on one side, its towers and awnings where they are, open parts open, the art style, the weathered materials and the deep colours of the reference image. Every window and lamp glows in the same colour as in the reference image. {plain} The whole building in the picture, centred, plain white background. {notes}",
+    "building_no_sign": "The walls are plain, without lettering or signs.",
+    "building_sign_picture": "with its banner or symbol",
+    "building_sign_words": "with its \"{words}\" sign",
+    "building_side": "The side elevation of the building in the reference image, turned by 90 degrees and seen straight on at eye level, the narrow side wall flat to the viewer. The front of the building points to the left edge of the picture, so nothing of the front is seen flat: this wall has no sign, no lettering and no symbol. The side wall is made of the same materials as the front, with a few lit windows and pipes, and the roofs and towers stand one behind the other. Keep the art style, the materials, the colours and the lit windows of the reference image: every wall is as worn and detailed as the front. Standing on the same flat dark base. The whole building in the picture, centred, plain white background. {notes}",
     "building_back": "The rear elevation of the building in the reference image, turned around by 180 degrees and seen straight on at eye level, the back wall flat to the viewer. The back has no sign, no lettering, no symbol and no main entrance: walls of the same materials as the front, with a small service door, pipes, vents and a few lit windows. The same roofs and towers rise above it, in mirrored order. Keep the art style, the materials, the colours and the lit windows of the reference image: every wall is as worn and detailed as the front. Standing on the same flat dark base. The whole building in the picture, centred, plain white background. {notes}",
     "texture": ["project"]}
 
@@ -558,7 +561,11 @@ def run_turnaround(job):
                 continue
             set_stage(job, f"{model} {view} ({vi + 1}/3)" + (f", model {mi + 1}/{len(models)}" if len(models) > 1 else ""))
             prompt = f"{s['prompt']} {tc['front']}" if view == "front" else tc[view].replace("{prompt}", s["prompt"]).replace("{notes}", s["prompt"] if p.get("from_image") else view_notes(s["prompt"])).strip()
-            if house: prompt = tc["building_" + view].replace("{notes}", s["prompt"]).strip()
+            if house:
+                sign = p.get("sign") or "none"; plain = sign == "none"      # naming the sign's words keeps the letters right; colours named for one building must not reach another
+                said = "" if plain else tc["building_sign_" + sign].replace("{words}", p.get("sign_words") or "")
+                notes = " ".join(x for x in (p.get("front_notes") if view == "front" else "", s["prompt"]) if x)
+                prompt = " ".join(tc["building_" + view].replace("{sign}", said).replace("{plain}", tc["building_no_sign"] if plain else "").replace("{notes}", notes).split())
             if who and view == "front": prompt = characters.words(who, prompt)
             fname = f"{job['name']}_{model}_{slot}"
             out = os.path.join(job["dir"], fname + ".png")
@@ -1903,6 +1910,9 @@ class TurnReq(BaseModel):
     then3d: bool = False                        # also build a 3D model from the views
     subject: str = ""                           # "building": other wording, and the front is drawn again: straight on, whole, on a base
     keep_front: bool = False                    # with a building: use the picture as the front as it is
+    sign: str = ""                              # with a building: none | picture (a banner or symbol, no words) | words
+    sign_words: str = ""                        # the exact words on its sign: image models make up letters otherwise
+    front_notes: str = ""                       # with a building: what glows on its front and in which colour; not told to the side and back
     shape: list[str] = []
     texture: list[str] = []
     tex_prompt: str = ""
@@ -1924,6 +1934,9 @@ def api_turnaround(r: TurnReq):
     """Draw the side and back of what a picture shows, keeping that picture as the front."""
     if not readable(r.path) or not os.path.isfile(r.path): raise HTTPException(400, "that image is gone")
     if r.subject not in ("", "building"): raise HTTPException(400, "subject is building, or empty for anything else")
+    words = " ".join(r.sign_words.replace('"', "").split()); sign = r.sign or ("words" if words else "none")
+    if r.subject and sign not in ("none", "picture", "words"): raise HTTPException(400, "sign is none, picture or words")
+    if r.subject and sign == "words" and not 0 < len(words) <= 60: raise HTTPException(400, "say what the sign reads, in at most 60 characters")
     can = edit_models(); models = r.models or [m for m in default_t2i([]) if m in can] or present("t2i", can)[:1]
     if bad := [m for m in models if m not in can] or not models:
         raise HTTPException(400, "a turnaround from a picture needs an image model that can edit" + (f", not {', '.join(bad)}" if isinstance(bad, list) else ""))
@@ -1942,7 +1955,7 @@ def api_turnaround(r: TurnReq):
         journal(d, "FILE TRANSFER", ["what:  front view of a turnaround", f"from:  {r.path}", f"to:    {file_line(front)}"])
         params = {"prompt": " ".join(r.prompt.split()), "models": models, "count": 1, "seed": r.seed, "width": w, "height": h, "turnaround": True, "from_image": True} \
             | tune_params(r.tune, "t2i", "turnaround") | ({"views_only": True} if then is None else {"then3d": then}) \
-            | ({"subject": r.subject, "keep_front": r.keep_front} if r.subject else {})
+            | ({"subject": r.subject, "keep_front": r.keep_front, "sign": sign, "front_notes": r.front_notes.strip()[:400]} | ({"sign_words": words} if sign == "words" else {}) if r.subject else {})
         j = add_job("t2i", name, params, {"front": front}, front=r.front and auth.can("queue"), parent=job_that_made(r.path), folder=d, place=place)
     except HTTPException: shutil.rmtree(d, ignore_errors=True); raise
     except Exception as e: shutil.rmtree(d, ignore_errors=True); raise HTTPException(400, f"can't use that picture: {e}")

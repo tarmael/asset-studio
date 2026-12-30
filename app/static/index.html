@@ -1022,19 +1022,25 @@ function turnDialog(path, again) {
     <label for="turnkind">What it is</label><select id="turnkind"><option value="">Character, creature or object</option><option value="building"${again?.params.subject ? " selected" : ""}>Building</option></select>
     <div class="hint">For a prop drawn at an angle, such as a crate, sign or telephone, <b>Redraw</b> and then <b>→ 3D</b> from that one picture usually gives a better shape: the side often comes out as the front again.</div>
     <label class="inline" id="turnstraight"><input type="checkbox" id="turnfront"${again?.params.keep_front ? "" : " checked"}> Draw the front again: straight on, whole, on a flat base</label>
+    <div id="turnsigns"><label for="turnsign">Sign on its front</label><select id="turnsign">${[["none", "None"], ["picture", "A banner or symbol, no words"], ["words", "A sign with words"]].map(([k, t]) => `<option value="${k}"${again?.params.sign === k ? " selected" : ""}>${t}</option>`).join("")}</select>
+      <input type="text" id="turnwords" maxlength="60" aria-label="The exact words on the sign" placeholder="its exact words, e.g. FERROX SYNDICATE" value="${esc(again?.params.sign_words || "")}">
+      <div class="hint">Image models make up lettering unless they are told what it says, or that there is none.</div>
+      <label for="turnlights">Lights and colours on its front (optional)</label><input type="text" id="turnlights" maxlength="400" placeholder="e.g. a tall purple panel in the middle, two cyan windows in the gable" value="${esc(again?.params.front_notes || "")}">
+      <div class="hint">Without this, coloured windows often turn yellow.</div></div>
     <label for="turnnote">What the picture doesn't show (optional)</label><input type="text" id="turnnote" maxlength="500" value="${esc(again?.params.prompt || "")}" placeholder="e.g. a long braid down the back, a red rucksack">
     <label>Models</label><div class="checks">${models.map(m => `<label><input type="checkbox" name="turnm" value="${esc(m)}"${usual.includes(m) ? " checked" : ""}> ${esc(m)}</label>`).join("")}</div>
     <label for="turngoal">What to make</label><select id="turngoal"><option value="">Pictures only</option><option value="3d"${again && !again.params.views_only ? " selected" : ""}>Pictures, then 3D (${esc([...shapesOf(PIPE.job, "views"), ...texOf(PIPE.job)].join(" → "))})</option></select>`,
     "Add to queue", async f => {
       const m = [...f.querySelectorAll("[name=turnm]:checked")].map(c => c.value), then3d = f.querySelector("#turngoal").value === "3d";
       if (!m.length) { toast("Pick at least one model"); return false }
-      try { const j = await api("api/turnaround", {folder: target(), path, prompt: f.querySelector("#turnnote").value, models: m, subject: f.querySelector("#turnkind").value, keep_front: !f.querySelector("#turnfront").checked, name: again?.name || "", ...(then3d ? {then3d, ...viewSteps()} : {})});
+      if (!$("#turnsigns").hidden && $("#turnsign").value === "words" && !$("#turnwords").value.trim()) { toast("Type what the sign says"); $("#turnwords").focus(); return false }
+      try { const j = await api("api/turnaround", {folder: target(), path, prompt: f.querySelector("#turnnote").value, models: m, subject: f.querySelector("#turnkind").value, keep_front: !f.querySelector("#turnfront").checked, ...($("#turnsigns").hidden ? {} : {sign: $("#turnsign").value, front_notes: $("#turnlights").value, sign_words: $("#turnsign").value === "words" ? $("#turnwords").value : ""}), name: again?.name || "", ...(then3d ? {then3d, ...viewSteps()} : {})});
         toast(`Queued: ${j.name}` + (then3d ? " → 3D" : "")); refresh(); return true } catch (e) { toast(e.message); return false }
     });
-  const kind = $("#turnkind"), again1 = $("#turnfront"), say = () => { const b = kind.value === "building"; $("#turnstraight").hidden = !b;
-    $("#turnhow").textContent = b && again1.checked ? "The front is drawn again from this picture, without its ground. The side and back are made up to match. FLUX.2 klein is the one tested for buildings."
+  const kind = $("#turnkind"), again1 = $("#turnfront"), say = () => { const b = kind.value === "building"; $("#turnstraight").hidden = !b; $("#turnsigns").hidden = !b || !again1.checked; $("#turnwords").hidden = $("#turnsign").value !== "words";
+    $("#turnhow").textContent = b && again1.checked ? "The front is drawn again from this picture, without its ground. The side and back are made up to match. FLUX.2 klein turns a building to face you; FLUX 3 copies lettering and detail better but tends to keep the angle of the picture, so use it when the picture is already straight on."
       : "This picture is kept as the front. The side and back are drawn to match it, so it works best when the whole subject faces you." };
-  kind.onchange = again1.onchange = say; say();
+  kind.onchange = again1.onchange = $("#turnsign").onchange = say; say();
 }
 // ---------- repaint area: brush spheres on the model (in the shown file's coordinates), then klein/qwen
 // repaints just that part from close-up renders, guided by the job's reference images

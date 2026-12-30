@@ -16,6 +16,8 @@ A local web app with one GPU queue for game assets:
 - **Turnaround**: one prompt, or a picture you have (any image, or a ripped piece), → front, side and back views of the
   same character. Stop there, or go on to one view-set model, straight away or after a look at the pictures
   For houses and shops choose *Building*: the front is drawn again straight on and whole, on a flat base, and gets a real side and back.
+  Say what its sign reads, or that it has none: image models make up lettering otherwise.
+  Describe coloured lights too, or they often turn yellow.
 - **Game-ready models**: reduced to a face budget (default 20k) with the full detail baked into a normal
   map, a roughness map, origin at the feet, front +Z / up +Y, optional scale to real metres
 - **Asset ripping** (its own tab): drop a photo on a board and the assets in it are found and outlined (Segment Anything), or

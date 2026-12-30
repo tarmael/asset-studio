@@ -150,13 +150,16 @@ async def generate_image(ctx: Context, prompt: str, models: list[str] | None = N
 
 @mcp.tool()
 async def turnaround_from_image(ctx: Context, image: str, notes: str = "", models: list[str] | None = None, name: str = "", then_3d: bool = False,
-                                shapes: list[str] | None = None, texture: list[str] | None = None, folder: str = "", building: bool = False, keep_front: bool = False) -> dict:
+                                shapes: list[str] | None = None, texture: list[str] | None = None, folder: str = "", building: bool = False, keep_front: bool = False,
+                                sign: str = "", sign_words: str = "", front_notes: str = "") -> dict:
     """Queue the side and back views of a picture that is in the studio (a studio path), keeping that picture as the front.
     Works best when the whole subject faces the viewer. notes: what the picture doesn't show, e.g. "a braid down the back".
     models: image_editing models from list_models. then_3d: also build one model from the three views (shapes: view-set 3D models).
     Without it, look at the pictures first, then use model_from_turnaround. building: for houses, shops and towers; the front is then drawn
-    again straight on, whole and on a flat base, unless keep_front."""
-    return summary(await post(ctx, "/api/turnaround", {"path": image, "prompt": notes, "models": models or [], "name": name, "then3d": then_3d, "subject": "building" if building else "", "keep_front": keep_front,
+    again straight on, whole and on a flat base, unless keep_front. Look at the picture and say what is on its front, or lettering is made
+    up: sign none (the default), picture (a banner or symbol without words) or words, with the exact words in sign_words.
+    front_notes: what glows on the front and in which colour, e.g. "a purple panel in the middle"; without it coloured windows often turn yellow."""
+    return summary(await post(ctx, "/api/turnaround", {"path": image, "prompt": notes, "models": models or [], "name": name, "then3d": then_3d, "subject": "building" if building else "", "keep_front": keep_front, "sign": sign, "sign_words": sign_words, "front_notes": front_notes,
                                                        "shape": shapes or [], "texture": texture or [], "folder": folder}))
 
 @mcp.tool()
