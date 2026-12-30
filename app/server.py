@@ -2215,7 +2215,8 @@ async def api_3d(files: list[UploadFile] = File(...), views: str = Form(""), nam
     return add_job("3dmv", pname, params, inputs, front=front == "1", folder=d, place=place)
 
 def image_to_3d(path, params, front=False, source="ui", after=None, parent=None, place=""):
-    name, d = new_project("3d", os.path.splitext(os.path.basename(path))[0])
+    ref = boards.ref_of(path)                # a ripped piece: its own name, not that of the take's file
+    name, d = new_project("3d", ref["name"] if ref else os.path.splitext(os.path.basename(path))[0])
     p = transfer(path, d, why="image sent on to image → 3D")
     return add_job("3d", name, params, {"image": p}, source=source, front=front, after=after,
                    parent=parent or after or job_that_made(path), folder=d, place=place)

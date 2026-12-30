@@ -63,6 +63,7 @@ r = c.post(f"{at}/ripmany", json={"parent": src, "picks": [{"name": "crate", "lo
 check(r["ripped"] == 3 and [p["name"] for p in P] == ["crate", "crate 2", "Piece 1"], f"three at once, each with its own name {[p['name'] for p in P]}")
 t = P[0]["takes"][0]; a = np.asarray(Image.open(t["path"])); check(abs(t["w"] - 100) <= 8 and a[a.shape[0] // 2, a.shape[1] // 2].tolist() == [200, 40, 40, 255] and os.path.isfile(t["white"]), f"cut out with its own pixels {t['w']}x{t['h']}")
 check(a[..., 3][:, :1].max() < 200 or t["w"] <= 104, "nothing of the background comes along")
+j = c.post("/api/send3d", json={"path": t["path"], "shape": ["triposg"]}).json(); check(j.get("name") == "crate" and j["board"]["item"] == P[0]["id"], f"a 3D model gets the name of its piece {j.get('name')}")
 r = c.post(f"{at}/ripmany", json={"parent": src, "mode": "clean", "model": "klein", "picks": [{"name": "urn", "loops": sq(48, 48, 152, 152)}]}); check(r.status_code == 200 and any(p["name"] == "urn" and p["takes"][0]["job"] for p in r.json()["board"]["pieces"]), f"clean up queues a job {r.text[:120] if r.status_code != 200 else ''}")
 check(c.post(f"{at}/ripmany", json={"parent": src, "picks": []}).status_code == 400, "nothing picked is refused")
 c.post(f"{at}/items/{P[0]['id']}/find", json={}); c.delete(f"{at}/items/{P[0]['id']}"); check(not os.path.exists(server.boards.found_file(b["id"], P[0]["id"])), "deleting a piece takes what was found with it")
