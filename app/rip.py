@@ -295,7 +295,7 @@ def tint(a):
         ha, wa = np.array([z[:, c].mean() for z in mine]), np.array([z[:, c].mean() for z in orig])
         more = np.clip([(w[:, c].std() + .004) / (h[:, c].std() + .004) for h, w in zip(mine, orig)], .7, 1.5)
         here = np.interp(light, at, ha); to = np.interp(light, at, wa) + (new[:, c] - here) * np.interp(light, at, more)
-        new[:, c] += (to - new[:, c]) * np.clip((1 - light) / max(1 - at[-1], .06), 0, 1)      # less and less above the brightest step
+        new[:, c] += (to - new[:, c]) * np.clip((1 - new[:, 0]) / .06, 0, 1)      # what ends up pure white (a lamp's core) stays white
     px[on, :3] = from_lab(new).round().astype(np.uint8); save(Image.fromarray(px, "RGBA"), a.out)
     return {}
 

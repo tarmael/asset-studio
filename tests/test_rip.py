@@ -154,6 +154,10 @@ grey = rip.to_lab(np.array([[255., 255, 255], [128, 128, 128], [20, 20, 20]])); 
 Image.fromarray(np.dstack([was, (solid * 255).astype(np.uint8)])).save(at("post.png")); pale = np.where(was < 200, was + 60, was).astype(np.uint8); pale[60:64, 60:340] = (150, 145, 140)
 Image.fromarray(np.dstack([pale, (solid * 255).astype(np.uint8)])).save(at("post2.png")); rip.tint(NS(image=at("post.png"), out=at("post2.png"))); z = px("post2.png").astype(int)
 check(z[130, 130, :3].min() > 235 and abs(z[300, 300, :3] - (60, 50, 90)).max() < 12 and np.ptp(z[61, 200, :3]) < 70, f"colour match keeps white white and edges plain {z[130, 130, :3]} {z[300, 300, :3]} {z[61, 200, :3]}")
+# snow: an image model paints it cream, the original is a little blue. All of it goes back, not only the darker part
+rock = np.zeros((200, 200, 4), np.uint8); rock[20:180, 20:180] = (70, 72, 100, 255); rock[20:80, 20:180, :3] = (180, 189, 238); cream = rock.copy(); cream[20:80, 20:180, :3] = (252, 250, 238)
+Image.fromarray(rock).save(at("snow.png")); Image.fromarray(cream).save(at("cream.png")); rip.tint(NS(image=at("snow.png"), out=at("cream.png"))); z = px("cream.png")[50, 100, :3].astype(int)
+check(z[2] - z[0] > 35, f"redrawn snow gets the original's blue back, {tuple(z)}")
 rip.tint(NS(image=at("dark.png"), out=at("pale.png"))); z, w = px("pale.png"), px("dark.png")
 check(np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max() < 14, f"redraw: the original's darks and colours are back (off by {np.abs(z[10, 10:110, :3] - w[10, 10:110, :3]).max()})")
 check((z[..., 3] == 0).sum() == 600 and z[45, 60, 3] == 0 and tuple(px("pale_white.png")[45, 60]) == (255, 255, 255, 255), "and its gaps stay open")
