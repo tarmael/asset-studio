@@ -53,6 +53,13 @@ try:
     check("NOT EVERYTHING WORKS" in t and "FAILED:         texturing" in t and "Test card" in t and "It isn't running yet" in t and "--audio" in t, "the summary names what failed")
     native.note(checks={"the studio": True}); native.summary(True); t = open(j(T, "INSTALLED.txt"), encoding="utf-8").read(); check("FAILED" not in t and t.startswith("ASSET STUDIO IS INSTALLED\n"), "and says so when all is well")
     check(native.ask_start() is False, "it doesn't wait for an answer when nobody is there")
+    if os.name == "nt":          # a real shortcut, made and read back by Windows
+        desk = j(T, "it's a desktop"); os.makedirs(desk); open(j(T, "repo", "start.bat"), "w").close(); lnk = j(desk, "Asset Studio.lnk")
+        target = lambda: subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:AS_T).TargetPath"], env=os.environ | {"AS_T": lnk}, capture_output=True, text=True).stdout.strip()
+        check(native.shortcut(desk) and os.path.isfile(lnk) and os.path.samefile(target(), j(T, "repo", "start.bat")), "the desktop shortcut starts start.bat"); check(native.shortcut(desk), "making it again is fine")
+        old = native.repo; other = j(T, "other"); os.makedirs(other); native.repo = lambda *p: j(other, *p); check(not native.shortcut(desk) and os.path.samefile(target(), j(T, "repo", "start.bat")), "one for another copy is left alone")
+        os.remove(j(T, "repo", "start.bat")); check(native.shortcut(desk), "unless that copy is gone"); native.repo = old
+    else: check(native.shortcut(T) is False, "no Windows shortcut elsewhere")
 
     # without a card for 3D: pictures are offered, 3D is not, and it says why
     code = "import server as S; c=S.config(); print(S.absent('i2m','hy21',c), S.absent_text('m2t','project',c)); import downloads; print(downloads.problem('triposg')); print(S.plat.NATIVE)"

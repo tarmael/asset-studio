@@ -99,7 +99,7 @@ const GROUPS = [
   ["Pipeline", "What gets made, and how it looks", {_models: "Models and disk", t2i: "Text → image", styles: "Styles", turnaround: "Turnaround", i2m: "Image → 3D", m2t: "Texture", finish: "Finishing", material: "Materials", audio: "Audio"}],
   ["Hardware", "How the work fits this computer", {gpu: "Graphics card", system: "Limits and retries"}],
   ["Accounts", "Who can use the studio", {_me: "My account", _users: "Users", _access: "Auto-login"}],
-  ["Studio", "The program itself", {_update: "Updates"}],
+  ["Studio", "The program itself", {_start: "First steps", _update: "Updates"}],
   ["Expert", "", {_raw: "Raw config.json"}]];
 const TITLES = Object.assign({}, ...GROUPS.map(g => g[2]));
 const INTRO = {
@@ -118,7 +118,7 @@ let cfg = null, tab = null, dirty = false, ME = null, D = null;      // D: the w
 
 function setMsg(t, cls = "") { $("#msg").textContent = t; $("#msg").className = cls; }
 function markDirty() { dirty = true; setMsg("Unsaved changes", "dirty"); }
-const isAccount = t => ["_me", "_users", "_access", "_update", "_models"].includes(t);     // pages that save by themselves
+const isAccount = t => ["_me", "_users", "_access", "_update", "_models", "_start"].includes(t);     // pages that save by themselves
 // a section with the built-in values filled in where config.json leaves them out
 const sect = s => ({...(D?.defaults?.[s] || {}), ...(cfg[s] || {})});
 const inDefaults = sec => (D.in_defaults || []).includes(sec);
@@ -130,7 +130,7 @@ async function load(keepMsg) {
     D = await (await fetch("/api/config")).json(); cfg = D.config; 
   } else { cfg = {}; D = null; }
   dirty = false; if (!keepMsg) setMsg("");
-  const shown = t => t === "_me" ? true : isAccount(t) && !["_update", "_models"].includes(t) ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
+  const shown = t => t === "_me" ? true : isAccount(t) && !["_update", "_models", "_start"].includes(t) ? ME.can.users : ME.can.system && (t !== "audio" || !!cfg.audio);
   tab ||= new URLSearchParams(location.search).get("tab") || (location.hash === "#_me" ? "_me" : null);
   const all = GROUPS.map(([g, sub, items]) => [g, sub, Object.entries(items).filter(([t]) => shown(t))]).filter(g => g[2].length);
   if (!all.some(g => g[2].some(([t]) => t === tab))) tab = all[0][2][0][0];
@@ -351,13 +351,63 @@ Downloads run next to the job queue, are checked, and go on where they stopped.<
     mdlTimer = setTimeout(poll, 1500); };
   mdlTimer = setTimeout(poll, 1500);
 }
+// ---------------------------------------------------------------- first steps: questions, then the models that fit the answers
+const MAKES = {pictures: ["Pictures", "Concept art, sprites, textures"], ripping: ["Assets out of pictures", "Cut the things in a photo or sheet into files of their own"],
+  "3d": ["3D models", "Textured, ready for a game engine"], audio: ["Audio", "Music, sound effects, voices"]};
+let stAsk = null, stPlan = null, stOff = new Set(), stOn = new Set(), stErr = "";
+try { stAsk = JSON.parse(localStorage.startAsk) } catch {}
+stAsk = {make: ["pictures"], sell: false, region: false, ...(stAsk || {})};
+async function renderStart() {
+  localStorage.startSeen = "1";
+  if (!$("#stask")) { $("#body").innerHTML = `<div id="stask"></div><div id="stplan"></div>`; startQuestions() }
+  try { stPlan = stAsk.make.length ? await call("GET", `/api/setup?make=${stAsk.make.join(",")}&sell=${stAsk.sell}&region=${stAsk.region}`) : null; stErr = "" } catch (e) { stErr = e.message }
+  if (tab === "_start") startPlan();
+}
+function startQuestions() {
+  $("#stask").innerHTML = `<section><h2>First steps</h2>
+      <p class="help">The studio makes nothing until it has at least one model. Answer three questions, and it proposes the ones that suit you and your computer. You can come back here, or change any of it under Models and disk.</p>
+      <h3 class="stage">1. What do you want to make?</h3>
+      ${Object.entries(MAKES).map(([k, [t, d]]) => `<label class="row" style="flex-wrap:nowrap"><input type="checkbox" data-make="${k}"${stAsk.make.includes(k) ? " checked" : ""} style="margin:0"> <span><b>${t}</b> <span class="dim">${d}</span></span></label>`).join("")}
+      <h3 class="stage">2. Will you sell it, or use it in something that makes money?</h3>
+      <label class="row"><input type="radio" name="stsell" value=""${stAsk.sell ? "" : " checked"}> No, it's for myself</label>
+      <label class="row"><input type="radio" name="stsell" value="1"${stAsk.sell ? " checked" : ""}> Yes, or maybe later</label>
+      <h3 class="stage">3. Where?</h3>
+      <label class="row" style="flex-wrap:nowrap"><input type="checkbox" id="stregion"${stAsk.region ? " checked" : ""} style="margin:0"> <span>I'm in the EU, the UK or South Korea, or people there will get what I make <span class="dim">(true for a game sold worldwide)</span></span></label></section>`;
+  const ask = () => { stAsk = {make: [...$("#stask").querySelectorAll("[data-make]:checked")].map(x => x.dataset.make), sell: !!$('[name="stsell"]:checked').value, region: $("#stregion").checked};
+    localStorage.startAsk = JSON.stringify(stAsk); stOff.clear(); stOn.clear(); renderStart() };
+  $("#stask").querySelectorAll("input").forEach(i => i.onchange = ask);
+}
+function startPlan() {
+  const box = $("#stplan"), p = stPlan;
+  if (stErr || !p) { box.innerHTML = `<section>${stErr ? `<p class="err">${esc(stErr)}</p>` : `<p class="help">Tick something to make.</p>`}</section>`; return }
+  const on = x => !x.ready && !x.terms && (stOn.has(x.name) || x.ticked && !stOff.has(x.name)), some = p.models.filter(on);
+  const total = Object.values(Object.assign({}, ...some.map(x => x.files))).reduce((a, b) => a + b, 0), room = p.free === null || total + p.spare <= p.free;      // (files two models share count once)
+  box.innerHTML = `<section><h2>What we suggest</h2>
+      <p>${p.card.found ? `For your <b>${esc(p.card.name)}, ${+p.card.gb.toFixed(1)} GB</b>` : "For your computer"}${p.card.ram_gb ? ` and ${Math.round(p.card.ram_gb)} GB of ordinary memory` : ""}.</p>
+      ${p.notes.map(n => `<p class="note" style="color:var(--acc)">${esc(n)}</p>`).join("")}
+      ${p.models.map(x => `<label class="mdl row" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" data-pick="${esc(x.name)}"${on(x) || x.ready ? " checked" : ""}${x.ready || x.terms ? " disabled" : ""} style="margin-top:4px">
+        <span style="flex:1;min-width:0"><b>${esc(x.title)}</b> <span class="${x.ready ? "ok" : "dim"}">${x.ready ? "ready" : gb(x.bytes)}</span><br>${esc(x.for)}.
+        <span class="note" style="display:block">${esc(x.licence)}.${x.note ? " " + esc(x.note) : stAsk.sell ? " No limits on selling." : ""}${x.too_big ? ` <span class="err">Probably too big for your card.</span>` : ""}${x.terms ? " It asks you to accept its terms first: that is done under Models and disk." : ""}</span></span></label>`).join("") || `<p class="help">Nothing to download for this.</p>`}
+      ${p.left_out.length ? `<details><summary>Left out because of your answers (${p.left_out.length})</summary>${p.left_out.map(x => `<div class="note"><b>${esc(x.title)}</b>: ${esc(x.why)}.</div>`).join("")}</details>` : ""}
+      <div class="row"><button class="btn" id="stget"${some.length && room && p.writable ? "" : " disabled"}>${some.length ? `Download ${some.length} model${some.length === 1 ? "" : "s"} (${gb(total)})` : "Nothing to download"}</button>
+        <span id="stmsg" role="status" class="${room ? "dim" : "err"}">${p.free === null ? "" : room ? `${gb(p.free)} free on the disk` : `Not enough room: ${gb(p.free)} free on the disk. Untick something.`}</span></div>
+      <p class="help">This reads the licences in short, and isn't legal advice: read the full text before you sell something. Downloads go on by themselves; you can use the studio as soon as the first one is ready.</p></section>
+    <section><h2>Who can open this studio?</h2><p class="help">${ME.has_password ? "Your account has a password." : "Your account has no password yet."} Auto-login decides which computers get in without one.</p>
+      <div class="row">${ME.can.users ? `<button class="btn s" data-to="_access">Choose who gets in</button>` : ""}<button class="btn s" data-to="_me">${ME.has_password ? "Change password" : "Set a password"}</button></div></section>`;
+  box.querySelectorAll("[data-to]").forEach(b => b.onclick = () => go(b.dataset.to));
+  box.querySelectorAll("[data-pick]").forEach(i => i.onchange = () => { const n = i.dataset.pick; (i.checked ? stOn : stOff).add(n); (i.checked ? stOff : stOn).delete(n); startPlan(); $(`[data-pick="${n}"]`).focus() });
+  $("#stget").onclick = async () => { $("#stget").disabled = true; mdlError = {}; let ok = 0;
+    for (const x of some) try { await call("POST", `/api/models/${x.name}/download`, {size: x.size}); ok++ } catch (e) { if (!/being downloaded already/.test(e.message)) mdlError[x.name] = e.message; else ok++ }
+    localStorage.mdlShow = stAsk.sell ? "sell" : "all";          // (never hides one that is downloading)
+    stPlan = null; if (ok || Object.keys(mdlError).length) go("_models") };
+}
 // a finished download changes config.json: fetch it again, unless there are edits here that aren't saved
 async function reloadCfg() { if (!dirty && ME.can.system) try { D = await call("GET", "/api/config"); cfg = D.config } catch {} }
 function render() {
   document.querySelectorAll("#nav button").forEach(b => { b.classList.toggle("on", b.dataset.t === tab); b.toggleAttribute("aria-current", b.dataset.t === tab) });
   $("#navsel").value = tab;
   $("#save").style.display = $("#reload").style.display = isAccount(tab) ? "none" : "";
-  if (isAccount(tab)) return ({_me: renderMe, _users: renderUsers, _access: renderAccess, _update: renderUpdate, _models: renderModels})[tab]();
+  if (isAccount(tab)) return ({_me: renderMe, _users: renderUsers, _access: renderAccess, _update: renderUpdate, _models: renderModels, _start: renderStart})[tab]();
   if (tab === "_raw") {
     $("#body").innerHTML = `<section>${sectionHead("config.json")}<p class="help"><code>${esc(D.path)}</code>\nThe whole file. Edits here replace everything when you save.</p>
       <textarea class="raw" id="raw" aria-label="config.json">${esc(JSON.stringify(cfg, null, 2))}</textarea></section>`;

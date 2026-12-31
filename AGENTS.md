@@ -30,7 +30,8 @@ wrapper hides that. On Windows, without Docker:
 4. They double-click `install.bat` and leave the window open. It takes a while and ends with a summary headed **ASSET STUDIO IS INSTALLED**, which is also
    kept in `native\INSTALLED.txt`. Ask them to paste it. If it lists something as FAILED, ask for the lines under "Checking" too.
 5. The installer offers to start the studio; later it is `start.bat`. The page opens at `http://localhost:29995`. The black window is the studio: closing it stops it.
-6. They choose models under **Settings → Models and disk**. **Licences** there hides the ones they can't use. For a first try, FLUX.2 klein 4B is enough.
+6. The page opens at **First steps** (later: Settings → First steps): it asks what they want to make, whether they sell it and where, and suggests
+   models that fit. For a first try, FLUX.2 klein 4B alone is enough.
 7. They make one picture. Then **Settings → Updates → Report** gives text about the hardware, models and times that they can paste to you.
 
 You can't reach their studio at `localhost` or a `192.168…` address from a browser chat, and they shouldn't open it to the internet for that.
@@ -91,7 +92,7 @@ The script exits with an error and names the models that aren't complete: run it
 the disk is too small. One model by name: `bash scripts/download-models.sh triposg`. All models, files, versions, checksums and licences are in
 `scripts/models.json`; don't download model files any other way. An image model in another size: `bash scripts/download-models.sh klein --size Q4_K_M`.
 
-The user can also do all of this in the browser once the studio runs: Settings → Models and disk. Ask which they prefer; if they choose the browser, skip the
+The user can also do all of this in the browser once the studio runs: Settings → First steps suggests models from three questions, and Settings → Models and disk has them all. Ask which they prefer; if they choose the browser, skip the
 download here and go on with the build. Sizes other than the 8 GB choices for klein and Qwen are untested estimates: say so.
 
 The studio's code (`app/`, `scripts/`) is mounted, not built in: later updates are Settings → Updates, or `stop`, `git pull`, `start`,

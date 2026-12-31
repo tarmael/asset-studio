@@ -77,7 +77,8 @@ bash scripts/download-models.sh --plan   # what suits your card, with download s
 docker compose -f compose.nvidia.yaml up -d --build     # or compose.rocm.yaml
 ```
 
-Then open **Settings → Models and disk** and download the models you want. For each image model the size that suits your card is chosen
+The first time you open it, **Settings → First steps** suggests models from what you want to make, whether you sell it and where. Or open
+**Settings → Models and disk** and choose them yourself. For each image model the size that suits your card is chosen
 already, with settings to match; pick another (Q4_K_M, Q8_0…) if you like, and change to a different one later. Only the 8 GB choices for klein 4B and
 Qwen have been tested, the rest are estimates: **Tell us how it runs** on a model opens a GitHub issue to fill in. When a model is ready, **Settings** next to it opens
 its own settings. Downloads run next to the job queue and go on after a restart.
@@ -161,8 +162,9 @@ Get the code (`git clone`, or on GitHub **Code → Download ZIP** and unpack it,
 
 You only need an up-to-date graphics driver. The installer finds your card and puts everything (its own Python, PyTorch, stable-diffusion.cpp's
 ready-made build, the 3D models' code) into `native/`: about 14 GB for NVIDIA, 20 GB for AMD, 5 GB for pictures only. Nothing goes anywhere else, and
-no administrator rights are needed; deleting `native/` removes it. If it stops half-way, run it again. When it is done, start the studio, and download
-models under **Settings → Models and disk**.
+no administrator rights are needed; deleting `native/` removes it. If it stops half-way, run it again. It ends with a summary (also in
+`native/INSTALLED.txt`), and on Windows offers a desktop shortcut; `start.bat --shortcut` makes one later. The first time you open the studio,
+**First steps** asks what you want to make, whether you sell it and where, and suggests the models to download.
 
 Options for the installer: `--audio` adds music, sound effects and narration (8 GB more); `--gpu nvidia`, `rx7000`, `rx9000`, `strix` or `none` when it
 picked the wrong card. For starting: `--lan` lets other computers on your network in (otherwise only this one can open it), `--port 8000`, `--no-browser`.

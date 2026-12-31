@@ -58,7 +58,8 @@ function drawHome() {
   if (WS !== "home" || !boardList || !S.me) return; if (onBin()) { $("#jobsbox").hidden = $("#histbox").hidden = false; homeBox().classList.remove("wide"); return drawBin() }
   const mineToo = (S.folders || []).some(f => !f.parent && f.user === S.me.name), splash = !F && (location.hash === "#new" || !mineToo);
   $("#jobsbox").hidden = $("#histbox").hidden = splash; homeBox().classList.toggle("wide", splash);
-  const html = onTag() ? tagHtml() : F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml();
+  const html = (S.first && !F && !onTag() ? `<p class="firstrun" role="status"><span><b>No model is downloaded yet</b>, so nothing can be made.</span> ${S.me.can.system ? `<a class="btn" href="/settings?tab=_start">Choose your models</a>` : "Ask whoever runs this studio."}</p>` : "") +
+    (onTag() ? tagHtml() : F ? folderHtml() : splash ? splashHtml(mineToo) : projectsHtml());
   if (html === lastHome || (splash && lastHome && $("#projname")?.value)) return;      // (never wipe a name being typed)
   lastHome = html; typingIn(() => homeBox().innerHTML = html); bindHome();
 }

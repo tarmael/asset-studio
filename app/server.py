@@ -1859,7 +1859,7 @@ def api_state():
                 "default_models": defaults, "edit_models": edits, "extend": grow, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
-                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders(), "bin": len(trash.mine()), "bin_days": trash.days()}
+                "me": me(), "exports": meshes.exports(), "can_remesh": meshes.can_remesh(), "finders": boards.finders(), "first": not err and setup.first(c), "bin": len(trash.mine()), "bin_days": trash.days()}
 
 @app.post("/api/t2i")
 def api_t2i(r: T2IReq):
@@ -2751,8 +2751,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, extend, library, report, meshes, packs, storage, styles, tags, trash
-for m in (boards, characters, library, packs, meshes, storage, tags, trash, downloads, styles, report): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, extend, library, report, setup, meshes, packs, storage, styles, tags, trash
+for m in (boards, characters, library, packs, meshes, storage, tags, trash, downloads, styles, report, setup): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():

@@ -349,6 +349,8 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 .clips{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:2}
 .lic{max-height:210px;overflow:auto;margin-top:8px;font-size:13px}.lic div{margin:3px 0}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--acc);padding:9px 16px;border-radius:8px;display:none;z-index:10}
+.firstrun a{text-decoration:none}
+.firstrun{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;border:1px solid var(--acc);border-radius:9px;padding:10px 12px;margin:0 0 14px}
 </style>
 </head>
 <body>
@@ -734,6 +736,7 @@ async function refresh() {
   $("#ram").textContent = H.ram_total_gb ? `${H.ram_used_gb} / ${H.ram_total_gb} GB` : "–";
   $("#disk").textContent = H.disk_free_gb != null ? `${H.disk_free_gb} GB` : "–";
   const bad = (S.trouble || []).join(" · "), tb = $("#trouble"); tb.hidden = !bad; if (tb.textContent !== bad) tb.textContent = bad;
+  if (S.first && S.me?.can?.system && !localStorage.startSeen) { localStorage.startSeen = "1"; location.href = "/settings?tab=_start"; return }      // (only the first time: after that the Projects page says it)
   const gone = Object.keys(S.not_downloaded || {}).filter(k => !S.no_3d || !/^(i2m|m2t)\./.test(k)), nd = $("#notdl"); let nt = gone.length ? `Not downloaded, so not offered: ${[...new Set(gone.map(k => esc(k.split(".").slice(1).join("."))))].join(", ")}.${S.me?.can?.system ? ` <a href="/settings?tab=_models" target="_blank" rel="noopener" style="color:var(--acc)">Get them in Settings</a>` : ""}` : "";
   if (S.no_3d) { nt += (nt ? "<br>" : "") + esc(S.no_3d) + "." }
   nd.hidden = !nt; if (nd.dataset.t !== nt) { nd.dataset.t = nt; nd.innerHTML = nt }

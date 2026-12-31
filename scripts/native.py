@@ -5,8 +5,9 @@
             again after an update or to change something: what is there already is kept.
               --gpu auto|nvidia|rx7000|rx9000|strix|none    the card to install for (none: pictures, no 3D)
               --audio                                       also music, sound effects and narration
+              --shortcut                                    Windows: put a shortcut to start.bat on the desktop
   start     run the studio at http://localhost:29995
-              --lan          let other computers on your network use it too   --port N   --no-browser
+              --lan          let other computers on your network use it too   --port N   --no-browser   --shortcut (Windows: only make the desktop shortcut)
               --reset-password NAME     set a new password for a user, then stop
   check     does everything that was installed load?
   models    the model downloader: scripts/get_models.py with this install's folders
@@ -205,16 +206,49 @@ def summary(done):
     lines = ["ASSET STUDIO IS INSTALLED" if done else "ASSET STUDIO IS INSTALLED, BUT NOT EVERYTHING WORKS", f"  Folder:         {ROOT}", f"  Graphics card:  {s.get('card') or 'not found'} (installed for: {s.get('gpu')})",
              f"  Working:        {', '.join(good) or 'nothing'}"] + ([f"  FAILED:         {', '.join(bad)} (the reasons are above, under Checking)"] if bad else []) + [f"  Not installed:  {x}" for x in left] + \
             ["", "It isn't running yet.", f"  Start it:       {'start.bat' if WIN else './start.sh'}   (opens http://localhost:29995; close that window or press Ctrl+C to stop it)",
-             "  Then:           download models under Settings -> Models and disk. Nothing can be made without one."]
+             "  Then:           the page asks what you want to make, and suggests models to download. Nothing can be made without one."]
     t = "\n".join(lines)
     with open(at("INSTALLED.txt"), "w", encoding="utf-8") as f: f.write(t + "\n")
     print("\n" + "=" * 70 + "\n" + t + "\n" + "=" * 70 + f"\nThis is also in {at('INSTALLED.txt')}", flush=True)
 
+LINK = r"""
+$ErrorActionPreference = 'Stop'
+$dir = if ($env:AS_LINK_DIR) { $env:AS_LINK_DIR } else { [Environment]::GetFolderPath('Desktop') }
+if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { Write-Output 'no desktop folder'; exit 3 }
+$file = Join-Path $dir 'Asset Studio.lnk'
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut($file)
+if ((Test-Path -LiteralPath $file) -and $link.TargetPath -ne $env:AS_LINK_TARGET -and (Test-Path -LiteralPath $link.TargetPath)) { Write-Output $link.TargetPath; exit 4 }
+$link.TargetPath = $env:AS_LINK_TARGET
+$link.WorkingDirectory = $env:AS_LINK_ROOT
+$link.Description = 'Start Asset Studio'
+$link.IconLocation = $env:AS_LINK_ICON
+$link.Save()
+Write-Output $file
+"""
+
+def shortcut(folder=None):
+    """A desktop shortcut to start.bat (Windows). One that starts another copy of the studio is left alone. Returns whether there is one now."""
+    if not WIN: print("The desktop shortcut is for Windows. Here, start the studio with ./start.sh"); return False
+    env = {**os.environ, "AS_LINK_TARGET": repo("start.bat"), "AS_LINK_ROOT": ROOT, "AS_LINK_ICON": repo("app", "static", "studio.ico"), "AS_LINK_DIR": folder or ""}
+    try: r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LINK], env=env, capture_output=True, text=True, errors="replace", timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e: print(f"The desktop shortcut couldn't be made: {e}"); return False
+    said = (r.stdout.strip().splitlines() or [""])[-1]
+    if r.returncode == 0: print(f"On your desktop: {said}"); return True
+    print(f"There is an Asset Studio shortcut on the desktop already, for another copy: {said}. It was left as it is." if r.returncode == 4 else f"The desktop shortcut couldn't be made: {(r.stderr.strip() or said)[:300]}")
+    return False
+
+def someone(): return not os.environ.get("CI") and bool(sys.stdin and sys.stdin.isatty() and sys.stdout.isatty())
+
+def ask(question, yes):
+    """A yes/no question; `yes` is what Enter means."""
+    try: a = input(f"\n{question} [{'Y/n' if yes else 'y/N'}] ").strip().lower()
+    except EOFError: return False
+    return a in ("y", "yes") or yes and not a
+
 def ask_start():
     """Offer to start it now. Only when a person is there to answer."""
-    if os.environ.get("CI") or not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()): return False
-    try: return input("\nStart Asset Studio now? [Y/n] ").strip().lower() in ("", "y", "yes")
-    except EOFError: return False
+    return someone() and ask("Start Asset Studio now?", True)
 
 def ready():
     if not os.path.isfile(python_in(VENV)) or not state().get("gpu"): raise Problem(f"not installed yet: run {'install.bat' if WIN else './install.sh'} first")
@@ -272,15 +306,17 @@ def check():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest="do", required=True)
-    i = sub.add_parser("install"); i.add_argument("--gpu", choices=["auto", "nvidia", *AMD, "none"], default="auto"); i.add_argument("--audio", action="store_true")
-    s = sub.add_parser("start"); s.add_argument("--lan", action="store_true"); s.add_argument("--port", type=int, default=29995); s.add_argument("--no-browser", action="store_true"); s.add_argument("--reset-password", metavar="NAME")
+    i = sub.add_parser("install"); i.add_argument("--gpu", choices=["auto", "nvidia", *AMD, "none"], default="auto"); i.add_argument("--audio", action="store_true"); i.add_argument("--shortcut", action="store_true")
+    s = sub.add_parser("start"); s.add_argument("--lan", action="store_true"); s.add_argument("--port", type=int, default=29995); s.add_argument("--no-browser", action="store_true"); s.add_argument("--shortcut", action="store_true"); s.add_argument("--reset-password", metavar="NAME")
     sub.add_parser("check"); sub.add_parser("models", add_help=False)
     a, rest = p.parse_known_args()
     if rest and a.do != "models": p.error("unknown: " + " ".join(rest))
     try:
         if a.do == "install":
             install(a)
+            if a.shortcut or WIN and someone() and ask("Put a shortcut on your desktop?", True): shortcut()
             if ask_start(): return start(argparse.Namespace(port=29995, lan=False, no_browser=False, reset_password=None))
+        elif a.do == "start" and a.shortcut: return 0 if shortcut() else 1
         elif a.do == "start": return start(a)
         elif a.do == "check": ready(); return min(1, check())
         else: ready(); return subprocess.run([python_in(VENV), repo("scripts", "get_models.py"), *(rest or ["plan"])], env=environment(), cwd=ROOT).returncode

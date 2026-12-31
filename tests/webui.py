@@ -289,10 +289,21 @@ def scenario(me):
         p.locator("#hwsum").click(); r = p.locator(".hwbox").bounding_box(); assert r["x"] >= 0 and r["x"] + r["width"] <= 390, r; p.keyboard.press("Escape")
         for ws in ("home", "visual", "rip"):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
+    def first():
+        """Last: from here on the studio has a models folder with nothing in it."""
+        p.set_viewport_size({"width": 1440, "height": 900}); os.makedirs(T + "/models"); p.evaluate("localStorage.clear()"); asked = []
+        p.route("**/api/models/*/download", lambda r: (asked.append(r.request.url.split("/")[-2]), r.fulfill(json={})))      # (nothing is really downloaded)
+        try:
+            p.goto(me.url); p.wait_for_url("**/settings?tab=_start"); pick = lambda n: p.locator(f'[data-pick="{n}"]'); pick("qwen").wait_for(); assert pick("klein").is_checked() and not pick("qwen").is_checked()
+            p.locator('[data-make="3d"]').check(); pick("hy21").wait_for(); p.locator('[name="stsell"][value="1"]').check(); pick("qwen").wait_for(state="detached"); p.locator("#stregion").check(); pick("hy21").wait_for(state="detached"); assert pick("triposg").is_checked()
+            pick("upscaler").uncheck(); assert "Download 3 models" in p.locator("#stget").inner_text() or p.locator("#stget").is_disabled(), p.locator("#stget").inner_text()
+            if p.locator("#stget").is_enabled(): p.locator("#stget").click(); p.locator("#mdlshow").wait_for(); assert asked == ["klein", "klein-outpaint", "triposg"], asked
+            p.goto(me.url); p.locator(".firstrun a").wait_for(); assert "settings" not in p.url, "it only opens by itself once"
+        finally: p.unroute("**/api/models/*/download"); os.rmdir(T + "/models")
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
-                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("settings: licences, report, password, sign-in choices", settings), ("it fits a phone", phone)):
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("settings: licences, report, password, sign-in choices", settings), ("it fits a phone", phone), ("the first time: three questions, then the models that suit you", first)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
 
