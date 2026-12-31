@@ -11,17 +11,13 @@ KINDS = {"t2i": "Picture", "3d": "3D shape", "3dmv": "3D shape from views", "tex
 PEAK = re.compile(r"generated \S.*?peak VRAM ([\d.]+) GiB|textured \S.*?peak VRAM ([\d.]+) GiB")
 clock = lambda s: f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
 
-def peak(job):
-    """The highest "peak VRAM" in a job's own logs, or None: the picture models don't report it."""
-    top = None
-    try: names = [n for n in os.listdir(job["dir"]) if n.endswith(".log")]
+def peak(job, o):
+    """The "peak VRAM" in the log of the run that made this output, or None: the picture models don't report it."""
+    made = os.path.basename(o.get("work") or o.get("path") or "")
+    try:
+        with open(os.path.join(job["dir"], os.path.splitext(made)[0] + ".log"), encoding="utf-8", errors="replace") as f: found = [float(a or b) for a, b in PEAK.findall(f.read())]
     except (OSError, KeyError, TypeError): return None
-    for n in names:
-        try:
-            with open(os.path.join(job["dir"], n), encoding="utf-8", errors="replace") as f: found = [float(a or b) for a, b in PEAK.findall(f.read())]
-        except OSError: continue
-        top = max([top or 0, *found]) if found else top
-    return top
+    return max(found, default=None)
 
 def runs(jobs, per=3):
     """The latest finished runs of each model: (kind, model, how long they took, highest peak)."""
@@ -29,17 +25,11 @@ def runs(jobs, per=3):
     for j in sorted(jobs, key=lambda j: j.get("finished") or "", reverse=True):
         if j["status"] != "done" or j["kind"] not in KINDS: continue
         for o in j.get("outputs") or []:
-            who, s = o.get("method") or o.get("model"), o.get("seconds")
+            who, s = o.get("method") or o.get("shape") or o.get("model"), o.get("seconds")
             if not who or not s: continue
-            what = "Texture" if o.get("method") else KINDS[j["kind"]]
-            r = seen.setdefault((what, str(who)), {"times": [], "jobs": []})
-            if len(r["times"]) < per: r["times"].append(round(s)); r["jobs"].append(j)
-    out = []
-    for (what, who), r in seen.items():
-        # a job that made a shape and textured it has one peak for both, so it is only given where a job did a single thing
-        alone = [p for j in r["jobs"] if len({o.get("method") or o.get("model") for o in j["outputs"]}) == 1 and (p := peak(j))]
-        out.append((what, who, r["times"], max(alone) if alone else None))
-    return out
+            r = seen.setdefault(("Texture" if o.get("method") else KINDS[j["kind"]], str(who)), [])
+            if len(r) < per: r.append((round(s), peak(j, o)))
+    return [(what, who, [t for t, _ in r], max((p for _, p in r if p), default=None)) for (what, who), r in seen.items()]
 
 def text():
     c = S.config(); card = downloads.card(); g = S.gpu_cfg(); L = []

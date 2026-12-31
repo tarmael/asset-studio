@@ -19,11 +19,12 @@ c = TestClient(server.app, client=("127.0.0.1", 5000), base_url="http://localhos
 job = lambda i, kind, outs, **k: {"id": str(i), "kind": kind, "name": "Secret Dragon", "params": {"prompt": "a hidden dragon"}, "inputs": {}, "status": "done", "created": "2026-12-31T10:00:00",
                                   "finished": f"2026-12-31T10:0{i}:00", "outputs": outs, "dir": T + "/secretjob", "log": [], "error": None, "stage": None} | k
 server.state["jobs"] = [job(1, "t2i", [{"model": "klein", "path": T + "/x.png", "seconds": 42}]), job(2, "t2i", [{"model": "klein", "path": T + "/y.png", "seconds": 39}]),
-    job(3, "texture", [{"method": "hunyuan21", "path": T + "/z.glb", "seconds": 2189}]), job(4, "t2i", [], status="failed", error="no")]
-with open(T + "/secretjob/a.log", "w") as f: f.write(f"textured {T}/z.glb in 2170s, peak VRAM 6.52 GiB\n")
+    job(3, "3d", [{"shape": "hy21", "path": T + "/lib/d.glb", "work": T + "/secretjob/z.glb", "seconds": 825}, {"method": "hunyuan21", "path": T + "/lib/d_h.glb", "work": T + "/secretjob/z_h.glb", "seconds": 2189}]), job(4, "t2i", [], status="failed", error="no")]
+with open(T + "/secretjob/z_h.log", "w") as f: f.write(f"textured {T}/z_h.glb in 2170s, peak VRAM 6.52 GiB\n")
+with open(T + "/secretjob/z.log", "w") as f: f.write(f"generated {T}/z.glb in 820s (9 faces), peak VRAM 6.14 GiB\n")
 server.trouble["x"] = "x"; server.trouble["can't write /home/someone/studio/queue.json from 192.168.1.20"] = "y"
 r = c.get("/api/report"); t = r.json()["text"]
-check(r.status_code == 200 and "Picture, klein: 39 s, 42 s" in t, "times, the latest first"); check("Texture, hunyuan21: 36 min 29 s; peak VRAM 6.5 GB" in t, "peak memory from the job's log")
+check(r.status_code == 200 and "Picture, klein: 39 s, 42 s" in t, "times, the latest first"); check("Texture, hunyuan21: 36 min 29 s; peak VRAM 6.5 GB" in t, "peak memory from the job's log"); check("3D shape, hy21: 13 min 45 s; peak VRAM 6.1 GB" in t, "a shape and its texture each have their own")
 check("Failed jobs in the list: 1 (Picture)" in t, "failures are counted"); check("- Memory: " in t and "- Card profile: " in t, "memory and card profile")
 check(not any(w in t for w in ("Dragon", "dragon", T, "/home/", "someone", "192.168")), "no names, prompts, folders or addresses")
 check(report.clean(r"it is at C:\Users\someone\studio, sorry") == "it is at <path>, sorry", "nor Windows folders")
