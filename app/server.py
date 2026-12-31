@@ -2643,7 +2643,8 @@ def api_auth():
     return {"users": [auth.public_user(n, u) for n, u in s["users"].items()], "auto_login": s["auto_login"],
             "trusted_proxies": s.get("trusted_proxies", ""), "roles": tree,
             "you": {"ip": auth.request_info.get().get("ip"), "host": auth.request_info.get().get("host"),
-                    "lan_host": auth.lan_host(auth.request_info.get().get("host"))}}
+                    "lan_host": auth.lan_host(auth.request_info.get().get("host"))},
+            "this_computer_only": os.environ.get("HOST", "0.0.0.0") in ("127.0.0.1", "::1", "localhost")}
 
 class UserReq(BaseModel):
     roles: list[str] = []
@@ -2715,6 +2716,9 @@ def api_access(r: AccessReq):
     if r.enabled and r.user not in auth.store()["users"]: raise HTTPException(400, f"no user named {r.user}")
     bad = auth.check_spec(r.allow) + auth.check_spec(r.trusted_proxies)
     if bad: raise HTTPException(400, "can't read: " + ", ".join(bad))
+    me = auth.request_info.get()
+    if not (r.enabled and auth.address_matches(me.get("ip") or "", r.allow)) and not auth.password_manager():
+        raise HTTPException(400, "this would lock you out: no user who can manage accounts has a password yet. Set one under My account first")
     with auth.lock:
         auth.store()["auto_login"] = {"enabled": r.enabled, "user": r.user, "allow": r.allow.strip(), "hosts": r.hosts.strip()}
         auth.store()["trusted_proxies"] = r.trusted_proxies.strip(); auth.save()
@@ -2747,8 +2751,8 @@ def api_jobs(status: str = "", kind: str = "", user: str = "", limit: int = 100)
     return out[-max(1, min(limit, 1000)):]
 
 # ---------------------------------------------------------------- asset ripping (boards.py), projects and folders (library.py)
-import sys, boards, characters, downloads, extend, library, meshes, packs, storage, styles, tags, trash
-for m in (boards, characters, library, packs, meshes, storage, tags, trash, downloads, styles): m.mount(app, sys.modules[__name__])
+import sys, boards, characters, downloads, extend, library, report, meshes, packs, storage, styles, tags, trash
+for m in (boards, characters, library, packs, meshes, storage, tags, trash, downloads, styles, report): m.mount(app, sys.modules[__name__])
 
 # ---------------------------------------------------------------- MCP for agents, at /mcp
 def mount_mcp():

@@ -256,6 +256,8 @@ function stylesPage() {
 }
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
 const SELL = {yes: "may be sold", limited: "may be sold, with limits", unknown: "not known", no: "not for commercial use"};
+// which licences to show; "limited" ones may be sold, but some rule out countries or a large income
+const SHOW = {all: ["All models", () => true], sell: ["Leave out non-commercial", x => ["yes", "limited"].includes(x.licence.sell)], free: ["Only without limits on selling", x => x.licence.sell === "yes"]};
 let mdlTimer = null, mdlError = {}; const mdlPick = {};                    // the size chosen per model, until it is downloaded
 const mdlBusy = d => d.status === "queued" || d.status === "downloading";
 const mdlLeft = s => s === undefined ? "" : s > 5400 ? `, about ${Math.round(s / 3600)} hours left` : s > 90 ? `, about ${Math.round(s / 60)} minutes left` : ", nearly there";
@@ -265,8 +267,9 @@ const mdlState = m => JSON.stringify(m.downloads.map(d => [d.model, d.size, d.st
 // what a size needs on this card, in words
 function sizeNotes(z, c) {
   const card = `${[8, 11, 18].includes(Math.round(c.gb)) ? "an" : "a"} ${Math.round(c.gb)} GB`;
+  const short = z.ram_gb && c.ram_gb && z.ram_gb + 4 > c.ram_gb;      // 4 GB for the system and the studio: a guess
   return `${z.recommended ? (z.tested ? `<b class="ok">Suits your card.</b> Tested on ${card} card.` : `<b>Our pick for ${card} card.</b> An estimate, not tested yet.`) : z.fits ? "Should fit your card. An estimate, not tested." : `<b class="err">Probably too big for ${card} card.</b> It may run out of memory.`}
-    Needs about ${z.vram_gb} GB on the card${z.ram_gb ? ` and ${z.ram_gb} GB of ordinary memory, where the text encoder runs` : ", with the text encoder on it too, which is faster"}.${c.amd && z.over_4gib ? ` <span class="err">It is one file over 4 GB, which some AMD drivers can't load.</span>` : ""}`;
+    Needs about ${z.vram_gb} GB on the card${z.ram_gb ? ` and ${z.ram_gb} GB of ordinary memory, where the text encoder runs` : ", with the text encoder on it too, which is faster"}.${c.amd && z.over_4gib ? ` <span class="err">It is one file over 4 GB, which some AMD drivers can't load.</span>` : ""}${short ? ` <span class="err">This computer has ${Math.round(c.ram_gb)} GB, so that is tight: close other programs, or pick a size that puts the text encoder on the card.</span>` : ""}`;
 }
 function modelCard(x, m) {
   const d = m.downloads.find(q => q.model === x.name), Z = m.sizes[x.name], busy = d && mdlBusy(d), why = m.problems[x.name], c = m.card;
@@ -301,9 +304,17 @@ async function renderModels() {
 }
 function drawModels(m, st) {
   const kinds = {t2i: "Pictures", i2m: "3D shapes", m2t: "Textures", audio: "Audio"}, by = {}, c = m.card; m.models.forEach(x => (by[kinds[x.kind] || "Other"] ??= []).push(x));
+  let show = localStorage.mdlShow; if (!SHOW[show]) show = "all";
+  const hidden = m.models.filter(x => !SHOW[show][1](x)), inUse = hidden.filter(x => x.state === "here" && x.profiles.length);
+  for (const k in by) { by[k] = by[k].filter(SHOW[show][1]); if (!by[k].length) delete by[k] }
   const D_ = st.folders, blocked = m.checked && !m.writable, whys = Object.values(m.problems).filter(w => !/^(3D shapes|Accept)/.test(w));
   $("#body").innerHTML = `<section>${sectionHead("Models")}
       <p>${c.found ? `Your card: <b>${esc(c.name)}, ${+c.gb.toFixed(1)} GB</b>.` : `Your card couldn't be read, so this assumes <b>${c.gb} GB</b>.`} ${c.chosen ? `Sizes are chosen for the card profile you picked, ${esc(c.profile)}.` : ""} <button class="btn s" data-goto="gpu">Graphics card</button></p>
+      ${c.ram_gb ? `<p>Ordinary memory: <b>${Math.round(c.ram_gb)} GB</b>.${c.ram_gb < 30 ? " Pictures work with 16 GB. For 3D and textures we recommend 32 GB: with less they may be slow or stop, and nobody has reported yet how they do." : ""}</p>` : ""}
+      <div class="row"><label>Licences <select id="mdlshow">${Object.entries(SHOW).map(([k, [t]]) => `<option value="${k}"${k === show ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+        ${hidden.length ? `<span class="dim">${hidden.length} hidden</span>` : ""}</div>
+      ${show === "sell" ? `<p class="help">Some of these have limits on selling, such as countries or yearly income: read the line under each name.</p>` : ""}
+      ${inUse.length ? `<p class="err">Hidden here, but downloaded and still offered in the studio: ${esc(inUse.map(x => x.title).join(", "))}.</p>` : ""}
       <p class="help">The size that suits your card is chosen already, with settings to match. Except where it says tested, that is our estimate: <b>Tell us how it runs</b> helps us correct it. Bigger sizes are more exact and need more memory.
 Downloads run next to the job queue, are checked, and go on where they stopped.</p>
       ${m.checked ? "" : `<p class="err">The models folder isn't there, so what is downloaded can't be checked.</p>`}
@@ -317,6 +328,7 @@ Downloads run next to the job queue, are checked, and go on where they stopped.<
         ${st.leftovers.length ? `<details class="files"><summary>Show them</summary>${st.leftovers.map(x => `<div><code>${esc(x)}</code></div>`).join("")}</details><div class="row"><button class="btn s bad" id="clean">Delete them</button><span id="cleanmsg"></span></div>` : ""}</div></div></section>`;
   const on = (sel, ev, fn) => $("#body").querySelectorAll(sel).forEach(b => b[ev] = () => fn(b));
   const send = async (n, what, body) => { mdlError = {}; try { await call("POST", `/api/models/${n}/${what}`, body) } catch (e) { mdlError[n] = e.message } await reloadCfg(); renderModels() };
+  $("#mdlshow").onchange = e => { localStorage.mdlShow = e.target.value; drawModels(m, st); $("#mdlshow").focus() };
   on("[data-size]", "onchange", b => { mdlPick[b.dataset.size] = b.value; drawModels(m, st); $(`[data-size="${b.dataset.size}"]`).focus() });
   on("[data-get]", "onclick", b => { b.disabled = true; const n = b.dataset.get, s = $(`[data-size="${n}"]`); send(n, "download", {size: s ? s.value : null}) });
   on("[data-stop]", "onclick", b => send(b.dataset.stop, "stop", {}));
@@ -452,6 +464,7 @@ Unity and Unreal use both; Godot makes its own levels of detail; plain .glb and 
     <section><h2>Password</h2>
       ${m.has_password ? `<label class="f"><span>Current</span><input type="password" id="pwcur" autocomplete="current-password"></label>` :
         `<p class="help">No password set: this account can only be used through auto-login or the API. Set one to be able to sign in from anywhere else.</p>`}
+      ${m.how === "auto-login" ? `<p class="help">${m.has_password ? "A password is set, but it isn't asked for here: auto-login" : "Auto-login"} signs this browser in as ${esc(m.name)}.${m.can.users ? ` <button class="btn s" id="toaccess">Auto-login</button>` : ""}</p>` : ""}
       <label class="f"><span>New</span><input type="password" id="pwnew" autocomplete="new-password"></label>
       <label class="f"><span>Again</span><input type="password" id="pwnew2" autocomplete="new-password"></label>
       <div class="row"><button class="btn s" id="pwsave">Change password</button><span id="pwmsg"></span></div>
@@ -471,9 +484,10 @@ Without a key, send the header <code>X-User: ${esc(m.name)}</code>; that only wo
   $("#pwsave").onclick = async () => {
     if ($("#pwnew").value !== $("#pwnew2").value) return flash($("#pwmsg"), "the two new passwords differ", false);
     try { await call("POST", "/api/me/password", {current: $("#pwcur")?.value || "", new: $("#pwnew").value});
-          flash($("#pwmsg"), "Saved"); ME = await (await fetch("/api/me")).json(); }
+          const gone = !$("#pwnew").value; ME = await (await fetch("/api/me")).json(); renderMe(); flash($("#pwmsg"), gone ? "Password removed" : "Password set"); }
     catch (e) { flash($("#pwmsg"), e.message, false); }
   };
+  if ($("#toaccess")) $("#toaccess").onclick = () => go("_access");
   $("#apion").onchange = async e => { try { await call("POST", "/api/me/api", {enabled: e.target.checked}); flash($("#apimsg"), e.target.checked ? "API on" : "API off"); }
     catch (err) { flash($("#apimsg"), err.message, false); } };
   $("#keynew").onclick = async () => {
@@ -561,12 +575,19 @@ Users without a password can only come in through auto-login or the API. Role ch
   };
 }
 
+const HOME_NETS = "127.0.0.1, ::1, 10.*, 172.16.0.0/12, 192.168.*";
+const WHO = {me: ["Only this computer", ip => `Only a browser at ${ip} is signed in by itself. Everyone else needs a password.`],
+  home: ["My home network", () => "Every computer, phone and guest on a private network is signed in by itself, with everything that user may do. Only for a network where you trust everyone."],
+  ask: ["Always ask for a password", () => "Nobody is signed in by itself, on this computer either. Set a password under My account first."]};
 async function renderAccess() {
   try { await loadAuth(); } catch (e) { $("#body").innerHTML = `<section class="err">${esc(e.message)}</section>`; return; }
   const a = AUTH.auto_login;
   $("#body").innerHTML = `<section><h2>Auto-login on the LAN</h2>
     <p class="help">Browsers on these computers are signed in as the chosen user without a password. Anyone else gets the sign-in page.
 Signing out from a browser stops auto-login there until someone signs in on it again.</p>
+    ${AUTH.this_computer_only ? `<p class="ok">The studio was started for this computer only, so no other computer can reach it. (Starting it with --lan opens it to your network.)</p>` : ""}
+    <div class="row"><span>Quick choice:</span>${Object.entries(WHO).map(([k, [t]]) => `<button class="btn s" data-who="${k}">${t}</button>`).join("")}</div>
+    <p class="help" id="alwho">These fill in the form below. Nothing changes until you press Save.</p>
     <label class="row"><input type="checkbox" id="alon"${a.enabled ? " checked" : ""}> Auto-login on</label>
     <label class="f"><span>Sign in as</span><select id="aluser">${AUTH.users.map(u => `<option${u.name === a.user ? " selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
     <label class="f"><span>Allow list</span><textarea id="alallow" rows="3" style="font:13px ui-monospace,monospace">${esc(a.allow || "")}</textarea>
@@ -588,6 +609,9 @@ Signing out from a browser stops auto-login there until someone signs in on it a
       then an allow list can't tell computers apart; switch auto-login off and use passwords.`;
   };
   check();
+  $("#body").querySelectorAll("[data-who]").forEach(b => b.onclick = () => { const k = b.dataset.who, ip = AUTH.you.ip, local = ip === "127.0.0.1" || ip === "::1";
+    $("#alon").checked = k !== "ask"; if (k !== "ask") $("#alallow").value = k === "home" ? HOME_NETS : local ? "127.0.0.1, ::1" : ip;
+    $("#alwho").textContent = WHO[k][1](ip) + " Press Save to use it."; flash($("#almsg"), "") });
   $("#alsave").onclick = async () => {
     try { await call("PUT", "/api/auth/access", {enabled: $("#alon").checked, user: $("#aluser").value, allow: $("#alallow").value,
             hosts: $("#alhosts").value, trusted_proxies: $("#alproxy").value}); flash($("#almsg"), "Saved"); }
@@ -597,6 +621,7 @@ Signing out from a browser stops auto-login there until someone signs in on it a
 
 // ---------------------------------------------------------------- updates
 let upBranches = null, upPick = false;       // the repository's branches (or why there are none); upPick: "Another branch" ticked, none chosen yet
+let upReport = "";
 let upTimer = null, upFrom = null;           // upFrom: the version running when an update was started from this page
 async function renderUpdate() {
   clearTimeout(upTimer);
@@ -640,7 +665,14 @@ async function renderUpdate() {
         ${names.map(b => `<option value="${esc(b)}"${u.channel === "branch" && b === u.branch ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
         <button class="btn s" id="uprefresh">Refresh list</button></div>${upBranches && upBranches.error ? `<p class="err">${esc(upBranches.error)}</p>` : ""}` : ""}
       <p class="help">Choosing here changes what the next check looks at. With automatic updates on, it's installed straight away, in the queue.</p></section>
+    <section><h2>Report</h2>
+      <p class="help">Your hardware, versions, models, and how long finished jobs took, as text to paste when you ask for help or tell us how a card does. It leaves out project names, prompts, folders and addresses. Nothing is sent.</p>
+      <div class="row"><button class="btn s" id="repmake">Make a report</button><button class="btn s" id="repcopy" hidden>Copy</button><span id="repmsg" role="status"></span></div>
+      <textarea class="raw" id="reptext" aria-label="Report" readonly hidden style="min-height:260px"></textarea></section>
     ${L && L.notes && u.compare === "newer" ? `<section><h2>What's new in ${esc(L.name)}</h2><p class="help" style="white-space:pre-wrap;color:var(--text)">${esc(L.notes)}</p></section>` : ""}`;
+  const showReport = () => { $("#reptext").value = upReport; $("#reptext").hidden = $("#repcopy").hidden = !upReport }; showReport();
+  $("#repmake").onclick = async () => { try { upReport = (await call("GET", "/api/report")).text; showReport() } catch (e) { flash($("#repmsg"), e.message, false) } };
+  $("#repcopy").onclick = async () => { try { await navigator.clipboard.writeText(upReport) } catch { $("#reptext").select(); document.execCommand("copy") } flash($("#repmsg"), "Copied") };   // (no clipboard over plain http)
   const start = kind => async () => {
     if (kind !== "check") upFrom = name;
     try { await call("POST", "/api/update/" + kind); } catch (e) { setMsg(e.message, "err"); }

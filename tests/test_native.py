@@ -48,6 +48,12 @@ try:
     check(native.start(args) == 0 and os.path.getsize(j(T, "runs")) == 3, "a restart asked for by the updater is done")
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
+    # the end of an install says what works, what doesn't and what to do now, also in a file
+    native.note(gpu="nvidia", card="Test card", audio=False, checks={"the studio": True, "texturing": False}); native.summary(False); t = open(j(T, "INSTALLED.txt"), encoding="utf-8").read()
+    check("NOT EVERYTHING WORKS" in t and "FAILED:         texturing" in t and "Test card" in t and "It isn't running yet" in t and "--audio" in t, "the summary names what failed")
+    native.note(checks={"the studio": True}); native.summary(True); t = open(j(T, "INSTALLED.txt"), encoding="utf-8").read(); check("FAILED" not in t and t.startswith("ASSET STUDIO IS INSTALLED\n"), "and says so when all is well")
+    check(native.ask_start() is False, "it doesn't wait for an answer when nobody is there")
+
     # without a card for 3D: pictures are offered, 3D is not, and it says why
     code = "import server as S; c=S.config(); print(S.absent('i2m','hy21',c), S.absent_text('m2t','project',c)); import downloads; print(downloads.problem('triposg')); print(S.plat.NATIVE)"
     env = os.environ | {"AS_NATIVE": "1", "AS_3D": "0", "STUDIO": j(T, "s"), "DATA": j(T, "s", "system"), "CONFIG": j(REPO, "config", "config.json"), "MODELS_ROOT": T, "GPU_SYSFS": "/nonexistent", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}

@@ -10,6 +10,32 @@ Three different jobs, three places to look:
 You are setting this up on the user's machine. Work through these steps in order, check each result,
 and stop to ask the user where a step says so.
 
+**Which of these are you?**
+- **You can run commands on the user's computer** (Claude Code, Codex and the like): do the steps below yourself.
+- **You are a chat in a browser and can't** (ChatGPT, claude.ai and the like): you guide, the user does. Read
+  [If you can't run commands there](#if-you-cant-run-commands-there) first; it replaces steps 1, 3 and 4.
+- **The studio already runs and you should use it over MCP or HTTP**: you don't need this file, see [docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md).
+
+## If you can't run commands there
+
+Give one step at a time, in the user's own words for things, and wait for what they see before the next. Don't say a step worked until they have
+told you or pasted the output. Don't write an installer or wrapper of your own: the ones here check their downloads and say what failed, and a
+wrapper hides that. On Windows, without Docker:
+
+1. Ask for the graphics card and its memory (Task Manager → Performance → GPU), the ordinary memory, and the free space on the drive they want to use.
+   Compare with the table and "Needs" under step 1.
+2. Go through the licences (step 2) before anything is downloaded, above all if they want to sell what they make.
+3. Have them get the code: `git clone https://github.com/tarmael/asset-studio`, or **Code → Download ZIP** on GitHub, unpacked into a short path
+   such as `D:\Asset-Studio`.
+4. They double-click `install.bat` and leave the window open. It takes a while and ends with a summary headed **ASSET STUDIO IS INSTALLED**, which is also
+   kept in `native\INSTALLED.txt`. Ask them to paste it. If it lists something as FAILED, ask for the lines under "Checking" too.
+5. The installer offers to start the studio; later it is `start.bat`. The page opens at `http://localhost:29995`. The black window is the studio: closing it stops it.
+6. They choose models under **Settings → Models and disk**. **Licences** there hides the ones they can't use. For a first try, FLUX.2 klein 4B is enough.
+7. They make one picture. Then **Settings → Updates → Report** gives text about the hardware, models and times that they can paste to you.
+
+You can't reach their studio at `localhost` or a `192.168…` address from a browser chat, and they shouldn't open it to the internet for that.
+To connect an agent, they need one that runs on their own computer or network (step 5).
+
 ## 1. Find out the hardware
 
 ```bash
@@ -133,7 +159,8 @@ If the user doesn't want MCP, the same steps work over HTTP with the key (see "W
 ## 6. Hand over
 
 Tell the user the URL (`http://<host>:29995`), that the `studio` user has no password and is
-auto-logged-in from private network addresses (Settings → My account / Access to lock it down, `docs/ACCOUNTS.md`), the drop folders
+auto-logged-in from private network addresses (Settings → My account for a password, and Settings → Auto-login for who gets in without one: `docs/ACCOUNTS.md`).
+A password alone locks nothing while auto-login still signs that computer in. Without a container the studio only answers its own computer, unless started with `--lan`. Tell them too: the drop folders
 (`inbox/images`, `inbox/models`, `inbox/textures`), that deleted things stay in the **Bin** for 30 days and take up disk until then, that `config.json` is where models are
 added (see `docs/MODELS.md`), which agents you connected and as which user, what you tested and what you didn't.
 

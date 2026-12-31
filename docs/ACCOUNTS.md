@@ -1,6 +1,6 @@
 # Accounts, auto-login and the API
 
-Everything is under **Settings**: *My account* for everyone, *Users* and *Access* for a User administrator.
+Everything is under **Settings**: *My account* for everyone, *Users* and *Auto-login* for a User administrator.
 Accounts are stored in `asset-studio/system/auth.json` (not `config.json`). Passwords are scrypt hashes and
 session tokens and API keys are stored only as hashes, so a copy of the file can't be used to sign in.
 
@@ -11,7 +11,8 @@ private network ranges (`127.0.0.1, ::1, 10.*, 172.16.0.0/12, 192.168.*`). So on
 like before: open the page and you're in. To lock it down:
 
 1. *My account*: give `studio` a password.
-2. *Access*: narrow the allow list to your own computer(s), or switch auto-login off.
+2. *Auto-login*: choose **Only this computer** or **Always ask for a password**, or write your own allow list. A password alone locks
+   nothing: a computer on the list is still signed in without it.
 3. *Users*: add an account for each other person, with only the roles they need.
 
 ## Roles
@@ -51,7 +52,9 @@ Browsers on the allow list are signed in as the chosen user. The allow list take
 - **Docker and addresses.** With Docker's normal port publishing the container sees each computer's real
   address, and requests from the host itself come from the Docker gateway (e.g. `172.17.0.1`). Some setups
   (rootless Docker, the userland proxy) show *every* caller as the gateway; then an allow list can't tell
-  computers apart. *Access → Check* shows the address the server sees: open it from two computers.
+  computers apart. *Auto-login → Check* shows the address the server sees: open it from two computers.
+- The studio refuses a change that would lock you out: one that ends auto-login for your own browser while nobody who can manage accounts has a password.
+- Installed without a container, the studio only answers its own computer unless it is started with `--lan`, whatever this list says.
 - Behind a reverse proxy, list the proxy under *Trusted proxies* so its `X-Forwarded-For` is believed.
 
 ## API

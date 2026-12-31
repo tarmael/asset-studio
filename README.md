@@ -58,7 +58,7 @@ Two ways to run it: in a **container** (Linux with Docker), or **without one** o
 | AMD RX 5000 / RX 6000 (RDNA 1/2) | Linux | `compose.rocm.yaml` with `DOCKERFILE=docker/Dockerfile.rocm-dev GFX=gfx1012` (RX 5500–5700) or `gfx1030` etc.; uses AMD's development builds | `./install.sh`: pictures only |
 | AMD RX 5000 / RX 6000, Intel and others | Windows | – | `install.bat`: pictures only |
 
-**Only the RX 5500 – 5700 container row has been confirmed on a real card.** [docs/TESTED.md](docs/TESTED.md) lists what has been run, on what, and how to add yours.
+**Confirmed on real cards so far: the RX 5500 – 5700 container row, and pictures and asset ripping on an RTX 4070 SUPER under Windows.** [docs/TESTED.md](docs/TESTED.md) lists what has been run, on what, and how to add yours.
 
 The app itself detects the GPU family at start-up (see `app/gpuinfo.py`) and adapts its stats and fan
 control; what differs per vendor is the Dockerfile, or what the install script fetches.

@@ -25,7 +25,11 @@ def card():
     except Exception: pass
     chosen = g.get("profile", "auto") in g["profiles"]
     return {"gb": float(prof.get("vram_gb") or 8) if chosen or not total else float(total), "name": S.gpu.name, "found": bool(total), "profile": name,
-            "profile_tested": bool(prof.get("verified")), "chosen": chosen, "amd": S.gpu.family.startswith("amd")}
+            "profile_tested": bool(prof.get("verified")), "chosen": chosen, "amd": S.gpu.family.startswith("amd"), "ram_gb": ram_gb()}
+
+def ram_gb():
+    try: return round(plat.memory()[0] / 2**30, 1)
+    except (OSError, KeyError, ValueError): return None
 
 def writable(): return os.path.isdir(catalog.ROOT) and os.access(catalog.ROOT, os.W_OK)
 

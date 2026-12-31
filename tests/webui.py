@@ -274,6 +274,15 @@ def scenario(me):
         p.keyboard.press("Escape"); assert not p.locator("#disk").is_visible(); p.locator("#hwsum").click(); p.locator("main").click(position={"x": 3, "y": 3}); assert not p.locator("#disk").is_visible(); p.set_viewport_size({"width": 1440, "height": 900})
     def back():
         p.goto(me.url); p.locator("#home", has_text="Goblin Market").wait_for(); p.goto(me.url + "/settings"); p.wait_for_load_state("networkidle"); assert p.locator("body").inner_text().strip()
+    def settings():
+        p.goto(me.url + "/settings?tab=_models"); p.locator("#mdlshow").wait_for(); shown = lambda: p.locator("[data-mdl]").count(); n = shown(); assert "Ordinary memory" in p.locator("#body").inner_text()
+        p.locator("#mdlshow").select_option("free"); assert 0 < shown() < n and not p.locator('[data-mdl="hy21"]').count() and p.locator('[data-mdl="triposg"]').count(); p.reload(); p.locator("#mdlshow").wait_for(); assert shown() < n
+        p.locator("#mdlshow").select_option("all"); assert shown() == n
+        p.goto(me.url + "/settings?tab=_update"); p.locator("#repmake").click(); p.locator("#reptext").wait_for(); assert "Asset Studio report" in p.locator("#reptext").input_value(); p.locator("#repcopy").click(); p.get_by_text("Copied").wait_for()
+        p.goto(me.url + "/settings?tab=_me"); p.get_by_text("No password set").wait_for(); p.locator("#pwnew").fill("test-pass-1"); p.locator("#pwnew2").fill("test-pass-1"); p.locator("#pwsave").click()
+        p.get_by_text("Password set", exact=True).wait_for(); assert not p.get_by_text("No password set").count(); p.locator("#pwcur").fill("test-pass-1"); p.locator("#pwsave").click(); p.get_by_text("No password set").wait_for()
+        p.goto(me.url + "/settings?tab=_access"); p.locator('[data-who="me"]').click(); assert p.locator("#alallow").input_value() == "127.0.0.1, ::1"; p.locator('[data-who="ask"]').click(); assert not p.locator("#alon").is_checked()
+        p.locator("#alsave").click(); p.get_by_text("lock you out").wait_for()
     def phone():
         p.set_viewport_size({"width": 390, "height": 844}); p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click()
         assert p.evaluate("document.querySelector('header').offsetHeight") < 170, "the header is too tall for a phone"
@@ -283,7 +292,7 @@ def scenario(me):
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
                      ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
-                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("it fits a phone", phone)):
+                     ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("settings: licences, report, password, sign-in choices", settings), ("it fits a phone", phone)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
 

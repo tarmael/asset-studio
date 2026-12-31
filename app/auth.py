@@ -298,6 +298,10 @@ def lockout_check(users):
               any(r in ("admin", "users") for r in u.get("roles", []))]
     if not admins: raise ValueError("at least one enabled user must keep Admin or User administrator")
 
+def password_manager():
+    """Is there someone who can sign in with a password and manage accounts?"""
+    return any(u.get("password") and not u.get("disabled") and any(r in ("admin", "users") for r in u.get("roles", [])) for u in store()["users"].values())
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "reset":
         import getpass

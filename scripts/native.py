@@ -170,7 +170,7 @@ def install(a):
     if WIN and len(ROOT) > 90: print(f"   Note: {ROOT} is a long path, and Windows has a limit. If files go missing below, move the studio to a shorter one, like C:\\AssetStudio.")
     if old.get("gpu") not in (None, kind): shutil.rmtree(VENV, ignore_errors=True); shutil.rmtree(at("audio"), ignore_errors=True); note(torch=None)
     if not os.path.isfile(python_in(VENV)): say("Python"); uv("venv", VENV, "-p", PY)
-    note(gpu=kind, done=False)
+    note(gpu=kind, card=name, checks={}, done=False)
     say("PyTorch (the largest part)"); get_torch(kind)
     say("Python packages"); uv("pip", "install", "-p", VENV, *PACKAGES); uv("pip", "install", "-p", VENV, "--no-deps", "spandrel==0.4.2")
     say("stable-diffusion.cpp"); get_sd(kind)
@@ -182,9 +182,8 @@ def install(a):
     shutil.copy(repo("docker", "IMAGE_VERSION"), at("IMAGE_VERSION")); note(audio=audio)
     for d in ("cache", "tmp"): shutil.rmtree(at(d), ignore_errors=True)
     say("Checking"); bad = check()
-    note(done=not bad)
+    note(done=not bad); summary(not bad)
     if bad: raise Problem("installed, but not everything works: see above")
-    print(f"\nReady. Start it with  {'start.bat' if WIN else './start.sh'}  and download the models under Settings -> Models and disk.")
 
 # ---------------------------------------------------------------- start
 def environment(port=29995, host="127.0.0.1"):
@@ -197,6 +196,25 @@ def environment(port=29995, host="127.0.0.1"):
     if s.get("gpu") in AMD: e |= {"MIOPEN_USER_DB_PATH": os.path.join(data, "cache", "miopen"), "MIOPEN_CUSTOM_CACHE_DIR": os.path.join(data, "cache", "miopen")}
     e["PATH"] = os.pathsep.join([at("bin", "sd"), os.path.dirname(python_in(VENV)), os.environ.get("PATH", "")])
     return {k: v for k, v in os.environ.items() if k not in ("ASSET_STUDIO_BASE", "PYTHONHOME", "PYTHONPATH")} | e
+
+def summary(done):
+    """How the install went, printed at the end and kept in native/INSTALLED.txt."""
+    s = state(); checks = s.get("checks") or {}; good, bad = [n for n, ok in checks.items() if ok], [n for n, ok in checks.items() if not ok]
+    left = [] if s.get("audio") else [f"audio: {'install.bat' if WIN else './install.sh'} --audio adds it"]
+    if s.get("gpu") == "none": left.insert(0, "3D shapes and texturing: they need an NVIDIA card, or an AMD RX 7000, RX 9000 or Strix Halo")
+    lines = ["ASSET STUDIO IS INSTALLED" if done else "ASSET STUDIO IS INSTALLED, BUT NOT EVERYTHING WORKS", f"  Folder:         {ROOT}", f"  Graphics card:  {s.get('card') or 'not found'} (installed for: {s.get('gpu')})",
+             f"  Working:        {', '.join(good) or 'nothing'}"] + ([f"  FAILED:         {', '.join(bad)} (the reasons are above, under Checking)"] if bad else []) + [f"  Not installed:  {x}" for x in left] + \
+            ["", "It isn't running yet.", f"  Start it:       {'start.bat' if WIN else './start.sh'}   (opens http://localhost:29995; close that window or press Ctrl+C to stop it)",
+             "  Then:           download models under Settings -> Models and disk. Nothing can be made without one."]
+    t = "\n".join(lines)
+    with open(at("INSTALLED.txt"), "w", encoding="utf-8") as f: f.write(t + "\n")
+    print("\n" + "=" * 70 + "\n" + t + "\n" + "=" * 70 + f"\nThis is also in {at('INSTALLED.txt')}", flush=True)
+
+def ask_start():
+    """Offer to start it now. Only when a person is there to answer."""
+    if os.environ.get("CI") or not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()): return False
+    try: return input("\nStart Asset Studio now? [Y/n] ").strip().lower() in ("", "y", "yes")
+    except EOFError: return False
 
 def ready():
     if not os.path.isfile(python_in(VENV)) or not state().get("gpu"): raise Problem(f"not installed yet: run {'install.bat' if WIN else './install.sh'} first")
@@ -240,14 +258,15 @@ LOADS = {"the studio": "import sys; sys.path.insert(0, 'app'); import server, ri
 
 def check():
     """Load every part in a process of its own. Returns how many failed."""
-    kind = state().get("gpu"); env = environment() | {"CUDA_MODULE_LOADING": "LAZY"}; bad = 0
+    kind = state().get("gpu"); env = environment() | {"CUDA_MODULE_LOADING": "LAZY"}; bad = 0; results = {}
     todo = [(n, [python_in(VENV), "-c", c] if c else [at("bin", "sd", "sd-cli" + (".exe" if WIN else "")), "--version"]) for n, c in LOADS.items()
             if kind != "none" or n in ("the studio", "pictures")]
     if state().get("audio"): todo += [("audio " + n, [python_in(at("audio", n)), "-c", c]) for n, c in (("tts", "import torchaudio, kokoro, chatterbox"), ("sa3", "import torchaudio, stable_audio_3"), ("ace", "import torchaudio, acestep"))]
     for n, cmd in todo:
         try: r = subprocess.run(cmd, env=env, cwd=ROOT, capture_output=True, text=True, errors="replace", timeout=400); ok = r.returncode == 0; out = (r.stdout + r.stderr).strip().splitlines()
         except (OSError, subprocess.TimeoutExpired) as e: ok, out = False, [str(e)]
-        bad += not ok; print(f"   {'ok    ' if ok else 'FAILED'} {n}" + (f": {out[-1][:400]}" if out and (not ok or n == "the graphics card") else ""), flush=True)
+        bad += not ok; results[n] = ok; print(f"   {'ok    ' if ok else 'FAILED'} {n}" + (f": {out[-1][:400]}" if out and (not ok or n == "the graphics card") else ""), flush=True)
+    note(checks=results)
     if bad and not WIN: print("   A missing lib….so comes from your system. On Debian and Ubuntu:  sudo apt install libgl1 libopengl0 libegl1 libgomp1 libvulkan1 mesa-vulkan-drivers")
     return bad
 
@@ -259,7 +278,9 @@ def main():
     a, rest = p.parse_known_args()
     if rest and a.do != "models": p.error("unknown: " + " ".join(rest))
     try:
-        if a.do == "install": install(a)
+        if a.do == "install":
+            install(a)
+            if ask_start(): return start(argparse.Namespace(port=29995, lan=False, no_browser=False, reset_password=None))
         elif a.do == "start": return start(a)
         elif a.do == "check": ready(); return min(1, check())
         else: ready(); return subprocess.run([python_in(VENV), repo("scripts", "get_models.py"), *(rest or ["plan"])], env=environment(), cwd=ROOT).returncode
