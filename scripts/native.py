@@ -235,6 +235,10 @@ def shortcut(folder=None):
     except (OSError, subprocess.TimeoutExpired) as e: print(f"The desktop shortcut couldn't be made: {e}"); return False
     said = (r.stdout.strip().splitlines() or [""])[-1]
     if r.returncode == 0: print(f"On your desktop: {said}"); return True
+    if r.returncode == 4:                     # the same file can have two names: C:\\Users\\RUNNER~1 is C:\\Users\\runneradmin
+        try: same = os.path.samefile(said, repo("start.bat"))
+        except OSError: same = False
+        if same: print("The shortcut is on your desktop already."); return True
     print(f"There is an Asset Studio shortcut on the desktop already, for another copy: {said}. It was left as it is." if r.returncode == 4 else f"The desktop shortcut couldn't be made: {(r.stderr.strip() or said)[:300]}")
     return False
 
