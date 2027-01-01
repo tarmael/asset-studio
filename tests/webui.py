@@ -300,7 +300,7 @@ def scenario(me):
         p.locator("#alsave").click(); p.get_by_text("lock you out").wait_for()
     def phone():
         p.set_viewport_size({"width": 390, "height": 844}); p.goto(me.url); p.locator("#home a", has_text="Goblin Market").first.click()
-        assert p.evaluate("document.querySelector('header').offsetHeight") < 170, "the header is too tall for a phone"
+        h = p.evaluate("[document.querySelector('header').offsetHeight, document.querySelector('header').innerText]"); assert h[0] < 170, f"the header is too tall for a phone: {h}"
         p.locator("#hwsum").click(); r = p.locator(".hwbox").bounding_box(); assert r["x"] >= 0 and r["x"] + r["width"] <= 390, r; p.keyboard.press("Escape")
         for ws in ("home", "visual", "rip"):
             tab(ws); p.wait_for_timeout(400); over = p.evaluate("document.documentElement.scrollWidth - innerWidth"); assert over <= 1, f"{ws} is {over}px too wide for a phone"
@@ -311,8 +311,8 @@ def scenario(me):
         try:
             p.goto(me.url); p.wait_for_url("**/settings?tab=_start"); pick = lambda n: p.locator(f'[data-pick="{n}"]'); pick("qwen").wait_for(); assert pick("klein").is_checked() and not pick("qwen").is_checked()
             p.locator('[data-make="3d"]').check(); pick("hy21").wait_for(); p.locator('[name="stsell"][value="1"]').check(); pick("qwen").wait_for(state="detached"); p.locator("#stregion").check(); pick("hy21").wait_for(state="detached"); assert pick("triposg").is_checked()
-            pick("upscaler").uncheck(); assert "Download 3 models" in p.locator("#stget").inner_text() or p.locator("#stget").is_disabled(), p.locator("#stget").inner_text()
-            if p.locator("#stget").is_enabled(): p.locator("#stget").click(); p.locator("#mdlshow").wait_for(); assert asked == ["klein", "klein-outpaint", "triposg"], asked
+            pick("upscaler").uncheck(); assert "Download 4 models" in p.locator("#stget").inner_text() or p.locator("#stget").is_disabled(), p.locator("#stget").inner_text()
+            if p.locator("#stget").is_enabled(): p.locator("#stget").click(); p.locator("#mdlshow").wait_for(); assert asked == ["klein", "klein-outpaint", "triposg", "kandinsky3d-tex"], asked
             p.goto(me.url); p.locator(".firstrun a").wait_for(); assert "settings" not in p.url, "it only opens by itself once"
         finally: p.unroute("**/api/models/*/download"); os.rmdir(T + "/models")
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),

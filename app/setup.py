@@ -30,7 +30,7 @@ def wishes(make, gb, region):
         add("find-outlines", True, "Finds and outlines the things in a photo"); add("find-names", True, "Finds things by name"); add("upscaler", True, "Makes pieces sharper and larger")
     if "3d" in make:
         add("hy21", True, "Makes a 3D shape from one picture"); add("hy2mv-turbo", True, "Makes a 3D shape from front, side and back pictures")
-        add("paint-turbo", True, "Colours a 3D shape in a few minutes"); add("paint21", False, "Better colours, with metal and roughness, but slow"); add("kandinsky3d-tex", region, "Colours a 3D shape, with metal and roughness and no limit on where you sell, but slow and large"); add("triposg", region, "Makes a 3D shape from one picture, with no limits on selling")
+        add("paint-turbo", True, "Colours a 3D shape in a few minutes"); add("paint21", False, "Better colours, with metal and roughness, but slow"); add("triposg", region, "Makes a 3D shape from one picture, with no limits on selling"); add("kandinsky3d-tex", region, "Colours a 3D shape, with metal and roughness and no limit on where you sell, but slow and large")
     if "audio" in make:
         add("ace-step", True, "Music, with or without singing"); add("kokoro", True, "Clear narration"); add("chatterbox", True, "Character voices"); add("stable-audio", True, "Sound effects")
     return out
