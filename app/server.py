@@ -286,14 +286,49 @@ DEFAULT_SYSTEM = {
     "_help": "Settings for the computer Asset Studio runs on. free_ram_extra_gb: GiB of RAM your system frees on demand but doesn't report as available in /proc/meminfo (some filesystem caches work like this); it's added to free RAM before a texture profile's min_free_gb check. 0 = believe the kernel. "
              "max_attempts: how often each step of a job is tried before it counts as failed (2 = one retry, 1 = none); steps that worked aren't repeated. "
              "min_free_disk_gb: the queue waits while less disk space than this is free. 0 = don't check. "
-             "bin_days: what is deleted in the app stays in the bin this many days. 0 = until someone empties it.",
-    "free_ram_extra_gb": 0, "max_attempts": 2, "min_free_disk_gb": 2, "bin_days": 30}
+             "bin_days: what is deleted in the app stays in the bin this many days. 0 = until someone empties it. "
+             "rest_at_c: a running job is held when the graphics card's hottest point reaches this temperature, and goes on once the card is down to rest_until_c. 0 = never (not on Windows).",
+    "free_ram_extra_gb": 0, "max_attempts": 2, "min_free_disk_gb": 2, "bin_days": 30, "rest_at_c": 0, "rest_until_c": 62}
 
 def system_cfg(): return {**DEFAULT_SYSTEM, **config().get("system", {})}
 
 def max_attempts():
     try: return min(10, max(1, int(system_cfg()["max_attempts"])))
     except Exception: return DEFAULT_SYSTEM["max_attempts"]         # config.json is being edited
+
+# ---- a card that gets too hot: the running job is held until it has cooled down
+def rest_limits():
+    """(hold at, go on at) in degrees, or None when that is switched off."""
+    try: c = system_cfg(); hot, cool = float(c["rest_at_c"] or 0), float(c["rest_until_c"] or 0)
+    except Exception: return rest_limits.last                        # config.json is being edited: as it was
+    rest_limits.last = (hot, min(cool, hot - 5)) if hot > 0 else None
+    return rest_limits.last
+rest_limits.last = None
+
+REST_BLIND = 60          # seconds without a reading while resting: the card has gone to sleep, so it is cool
+def rest_watch(job, proc, done, every=1.0):
+    """Runs beside one step. done: set when the step is over."""
+    held, since, blind = False, 0, 0
+    while not done.wait(every):
+        lim = rest_limits()
+        if not lim and not held: continue
+        try: g = gpu_stats()
+        except Exception: g = {}
+        edge, spot = g.get("edge_c"), g.get("hotspot_c") or g.get("edge_c")
+        if not held:
+            if spot is None or spot < lim[0] or job.get("cancel"): continue
+            if not plat.hold(proc, True): return                     # can't be held here (Windows), or it just ended
+            held, since, blind = True, time.time(), 0
+            with lock: job["resting"] = spot; job["rests"] = job.get("rests", 0) + 1; save()
+            if job["rests"] == 1: log(f"'{job['name']}': the graphics card reached {spot} degrees: resting until it is down to {lim[1]:g}")
+        else:
+            blind = blind + every if edge is None else 0
+            if lim and not job.get("cancel") and blind < REST_BLIND and (edge is None or edge > lim[1]): continue
+            plat.hold(proc, False); held = False
+            with lock: job["resting"] = None; job["rest_seconds"] = job.get("rest_seconds", 0) + round(time.time() - since); save()
+    if held:
+        plat.hold(proc, False)
+        with lock: job["resting"] = None
 
 def disk_stats():
     try: u = shutil.disk_usage(ROOT)
@@ -1103,7 +1138,8 @@ def run_once(job, cmd, logfile, extra_env=None):
           f"{BAR} MODEL OUTPUT {BAR}")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 start_new_session=True, env={**os.environ, **genv, **xenv})
-        current["proc"] = proc
+        current["proc"] = proc; done = threading.Event()
+        threading.Thread(target=rest_watch, args=(job, proc, done), daemon=True, name="rest").start()
         try:
             buf = ""
             while True:
@@ -1136,7 +1172,7 @@ def run_once(job, cmd, logfile, extra_env=None):
             if proc.poll() is None:
                 plat.kill_tree(proc, force=True)
                 proc.wait()
-            current["proc"] = None
+            current["proc"] = None; done.set()
         made = sorted(p for w in watch if w and os.path.isdir(w) for p in (os.path.join(w, f) for f in os.listdir(w))
                       if os.path.isfile(p) and p != logfile and os.path.basename(p) != JOURNAL and before.get(p) != os.path.getmtime(p))
         secs = round(time.time() - t0)
@@ -1233,7 +1269,7 @@ def work():
         if job:
             job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
                        steps_total=plan_steps(job), weight={"plan": plan_weight(job), "past": 0, "now": 0}, error=None, log=[])
-            job.pop("cancel", None); job.pop("retries", None)
+            [job.pop(k, None) for k in ("cancel", "retries", "resting", "rests", "rest_seconds")]
             current["job"] = job
             save()
     if not job:
@@ -1731,6 +1767,9 @@ def check_config(cfg):
     if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 3650: errs.append("system.bin_days must be a whole number of days, 0 to keep everything")
     least = (cfg.get("system") or {}).get("min_free_disk_gb", 0)
     if not isinstance(least, (int, float)) or isinstance(least, bool) or least < 0: errs.append("system.min_free_disk_gb must be a number, 0 or more")
+    hot, cool = ((cfg.get("system") or {}).get(k, v) for k, v in (("rest_at_c", 0), ("rest_until_c", 62)))
+    if any(not isinstance(x, (int, float)) or isinstance(x, bool) for x in (hot, cool)) or hot and not 50 <= hot <= 110 or not 30 <= cool <= 105 or hot and cool > hot - 5:
+        errs.append("system.rest_at_c must be 0 (never) or 50 to 110 degrees, and system.rest_until_c at least 5 degrees lower (30 or more)")
     extra = (cfg.get("system") or {}).get("free_ram_extra_gb", 0)
     if not isinstance(extra, (int, float)) or isinstance(extra, bool) or extra < 0:
         errs.append("system.free_ram_extra_gb must be a number, 0 or more")
@@ -2513,7 +2552,7 @@ def api_cancel(jid: str):
         elif j["status"] == "running":
             j["cancel"] = True
             if (proc := current["proc"]):
-                plat.kill_tree(proc)
+                plat.kill_tree(proc); plat.hold(proc, False)        # a job that rests can't end before it is let go
         save()
     return {"ok": True}
 

@@ -882,7 +882,7 @@ function bindQueue() {
 const openLogs = new Set();
 let lastQueueSig = "";
 function statusText(j) {
-  const st = j.status === "running" ? (j.stage || "running") + (j.steps_total > 1 ? ` · step ${Math.min(j.step_i || 1, j.steps_total)} of ${j.steps_total}` : "") + (j.overall != null ? ` · ${j.overall}% overall` : "") :
+  const st = j.status === "running" ? (j.resting ? `resting: the graphics card is hot (${j.resting}°) · ` : "") + (j.stage || "running") + (j.steps_total > 1 ? ` · step ${Math.min(j.step_i || 1, j.steps_total)} of ${j.steps_total}` : "") + (j.overall != null ? ` · ${j.overall}% overall` : "") :
     j.status === "done" ? `done${j.outputs.some(o => o.seconds != null) ? " · " + j.outputs.filter(o => o.seconds != null).map(o => o.seconds + "s").join(", ") : ""}` : j.status;
   return `${j.retries ? `<span class="warn" title="Steps that failed and were tried again (Settings → Limits and retries)">tried again ${j.retries}×</span> · ` : ""}${esc(st)} · ${j.error ? esc(j.error) : describe(j)}`;
 }

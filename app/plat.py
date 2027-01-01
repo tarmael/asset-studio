@@ -57,6 +57,12 @@ def kill_tree(proc, force=False):
         try: proc.kill()
         except OSError: pass
 
+def hold(proc, on):
+    """Stop a process started with start_new_session=True and everything it started, or let it go on. True if that worked; not on Windows."""
+    if WIN or proc.poll() is not None: return False
+    try: os.killpg(proc.pid, signal.SIGSTOP if on else signal.SIGCONT); return True
+    except OSError: return False
+
 def memory():
     """(total, available) bytes of ordinary memory."""
     if WIN:

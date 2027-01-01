@@ -238,6 +238,8 @@ bones keep them in the `.fbx` and in every level of detail.
 
 - **A step fails**: it is tried once more, then the job fails. Settings → Limits and retries → *Attempts* (`system.max_attempts`, 2) changes that;
   each failed try keeps its log as `….try1.log`. Steps that worked aren't repeated.
+- **The card gets too hot**: Settings → Limits and retries → *Rest at* (`system.rest_at_c`, off by default) holds the running job at that temperature
+  and lets it go on once the card has cooled down to `system.rest_until_c`. For a card with weak cooling or a broken fan. Linux only.
 - **The disk fills up**: the queue waits while less than 2 GB is free (`system.min_free_disk_gb`) and goes on by itself. Settings → Models and disk
   shows what takes the space and can delete working folders that nothing uses any more.
 - **Deleted by mistake**: what you delete in the app goes to the bin (on the Projects page), where it can be put back for 30 days (Settings → Limits
