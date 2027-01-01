@@ -195,6 +195,7 @@ def scenario(me):
         shown('#home [data-exmenu]'); p.locator("#history .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
         shown('#home [data-exmenu]'); m = p.locator("#home [data-exmenu]").first       # in one go: the list may be drawn again at any moment
         p.evaluate("document.querySelector('#home [data-exmenu]').scrollIntoView({block: 'center'})"); p.wait_for_timeout(500); m.click()
+        p.evaluate("scrollBy(0, scrollY > 20 ? -20 : 20)"); p.wait_for_timeout(200); assert p.locator(".exmenu").count() == 1, "a small shift of the page doesn't shut the menu"
         with p.expect_download(timeout=60000) as got: p.locator('.exmenu [data-to="stl"]').click()
         assert got.value.suggested_filename.endswith(".stl") and os.path.getsize(got.value.path()) > 84, "a model downloads as .stl"
         shown('#home [data-exmenu]'); p.wait_for_timeout(500); p.locator("#home [data-exmenu]").first.click()

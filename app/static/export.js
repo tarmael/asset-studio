@@ -15,13 +15,15 @@ async function exportModel(path, to, btn) {
 }
 let exMenu = null;
 function closeExMenu(focus) { if (!exMenu) return; const {el, from} = exMenu; exMenu = null; el.remove(); from.setAttribute("aria-expanded", "false"); if (focus) from.focus() }
+function placeExMenu() {                      // (fixed: a card cuts off what sticks out of it)
+  const {el, from} = exMenu, b = from.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(b.right - w, innerWidth - w - 8)) + "px"; el.style.top = Math.max(8, b.bottom + h + 8 > innerHeight ? b.top - h - 4 : b.bottom + 4) + "px";
+}
 function openExMenu(from) {
   if (exMenu?.from === from) return closeExMenu(true); closeExMenu();
   const el = document.createElement("div"), path = from.dataset.exmenu, d = exportDefault(); el.className = "exmenu"; el.setAttribute("role", "menu"); el.setAttribute("aria-label", "Export as");
   el.innerHTML = Object.entries(S.exports || {}).map(([k, x]) => `<button role="menuitem" data-to="${esc(k)}"><b>${esc(x.name)}${k === d ? " <i>default</i>" : ""}</b><span>${esc(x.description)}</span></button>`).join("") + `<a role="menuitem" href="/settings#_me">Change my default…</a>`;
-  document.body.append(el); const b = from.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;      // (fixed: a card cuts off what sticks out of it)
-  el.style.left = Math.max(8, Math.min(b.right - w, innerWidth - w - 8)) + "px"; el.style.top = Math.max(8, b.bottom + h + 8 > innerHeight ? b.top - h - 4 : b.bottom + 4) + "px";
-  exMenu = {el, from}; from.setAttribute("aria-expanded", "true"); const items = [...el.children]; items[0]?.focus({preventScroll: true});
+  document.body.append(el); exMenu = {el, from}; placeExMenu(); from.setAttribute("aria-expanded", "true"); const items = [...el.children]; items[0]?.focus({preventScroll: true});
   el.onclick = e => { const it = e.target.closest("[data-to]"); if (!it) return; const main = from.previousElementSibling; closeExMenu(true); exportModel(path, it.dataset.to, main) };
   el.onkeydown = e => { const i = items.indexOf(document.activeElement), to = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1}[e.key];
     if (to !== undefined) { e.preventDefault(); items[(to + items.length) % items.length].focus() } else if (e.key === "Escape") { e.stopPropagation(); closeExMenu(true) } else if (e.key === "Tab") closeExMenu(true) };
@@ -31,7 +33,8 @@ document.addEventListener("click", e => {
   if (m) return openExMenu(m); if (x) return exportModel(x.dataset.export, "", x);
   if (exMenu && !exMenu.el.contains(e.target)) closeExMenu();
 });
-addEventListener("scroll", () => closeExMenu(), {passive: true}); addEventListener("resize", () => closeExMenu());
+// it goes along with its button: a picture that loads higher up moves the page too, and that shouldn't shut it
+addEventListener("scroll", () => { if (!exMenu?.from.isConnected) return; const b = exMenu.from.getBoundingClientRect(); b.bottom < 0 || b.top > innerHeight ? closeExMenu() : placeExMenu() }, {passive: true}); addEventListener("resize", () => closeExMenu());
 
 // ---------- your own model
 const MODEL_FILES = ".glb,.gltf,.obj,.stl,.ply,.off,.3mf,.zip", isModelFile = f => MODEL_FILES.split(",").includes((f.name.toLowerCase().match(/\.\w+$/) || [""])[0]);
