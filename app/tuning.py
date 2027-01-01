@@ -49,6 +49,14 @@ def m2t_fields(prof):
     method, pbr = prof.get("method"), "paintpbr" in prof.get("paint_model", "")
     turbo = "turbo" in prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo")
     out = []
+    if method == "views":
+        return [STEPS | {"default": 20},
+                F("use_refs", "Your pictures go straight on", "choice", "all: every picture. front: only the front one. none: they only show the model what to paint.", "all", choices=["all", "front", "none"]),
+                F("min_free_gb", "Free RAM needed to start (GB)", "float", "Refuses to start below this, instead of being killed half-way. 0 = don't check.", 0, hw=True, min=0, max=4096, step=1),
+                F("seed", "Texture seed", "int", "Blank = random. Keep one to repeat a result.", min=0, max=2**31 - 1),
+                F("size", "Texture size (px)", "choice", "Width of the texture image.", 2048, choices=ATLAS),
+                F("faces", "Most faces while texturing", "int", "Denser meshes are reduced to this before unwrapping.", 40000, min=500, max=500000, step=1000),
+                F("uv_padding", "Gap between texture islands (px)", "int", "", 2, "UV_PADDING", min=0, max=32)]
     if method == "hunyuan-paint":
         if pbr or not turbo: out.append(STEPS | {"default": 15 if pbr else 30})
         out += [F("use_refs", "Your pictures replace", "choice", "Which of the model's own views your pictures are baked over.", "all",

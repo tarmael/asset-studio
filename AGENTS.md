@@ -72,8 +72,8 @@ Before downloading, tell the user:
 - Hunyuan3D (all 3D and Paint models) uses Tencent's community licence: commercial use is allowed under
   1M monthly users, but **not in the EU, UK or South Korea**, and their output can't be distributed or
   displayed there (which rules it out for a game sold worldwide). Ask where they are and where they'll
-  sell. TripoSG (MIT, shapes) and klein (Apache-2.0, pictures) have no such limits, but **every texture method does, Project too**: they run
-  Hunyuan3D's renderer code. No limits either on asset ripping (Segment Anything, Grounding DINO)
+  sell. TripoSG (MIT, shapes) and klein (Apache-2.0, pictures) have no such limits. For textures only Kandinsky3D-tex
+  (Apache-2.0, `kandinsky3d-tex`, 37 GB, only downloaded when asked for) has none: **every other texture method does, Project too**, because they run Hunyuan3D's renderer code. No limits either on asset ripping (Segment Anything, Grounding DINO)
   and extending pictures (an add-on for klein 4B): all Apache-2.0.
 - FLUX.2 klein 9B (part of the download from 16 GB of VRAM up) is **non-commercial**: `SKIP_KLEIN9B=1` leaves it out.
 - FLUX 3 Image Klein (only downloaded when asked for) allows selling the pictures if the user makes under US$5M a year.

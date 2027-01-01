@@ -218,7 +218,7 @@ DEFAULT_I2M = {
         "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~25 min on an 8 GB card; octree 256 and 30 steps: ~9 min, coarser.", "input": "single",
                     "code": "triposg", "model": "TripoSG", "steps": 50, "guidance": 7.0, "octree": 512, "rotate": ""}}}
 DEFAULT_M2T = {
-    "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; offload and attn_mb come from the GPU profile (gpu section) unless set here; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
+    "_help": "Model -> texture profiles. method: project (paste your references on), views (Kandinsky3D-tex paints six views and the studio's own code puts them on, nothing of Hunyuan3D's; use_refs = all | front | none), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; offload and attn_mb come from the GPU profile (gpu section) unless set here; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
     "profiles": {
         "project": {"description": "Paints your reference image(s) straight on. ~1 min. Best with a view set.", "method": "project"},
@@ -232,6 +232,8 @@ DEFAULT_M2T = {
         "hunyuan21-own": {"description": "Hunyuan3D-2.1 Paint, PBR, 30 steps, ~40 min on an 8 GB card. Painted by the model on every side, then matched to your picture's colours. A looser redraw of your picture (faces hidden in hair or fur can get lost).",
                           "method": "hunyuan-paint", "paint_model": "hunyuan3d-paintpbr-v2-1", "min_free_gb": 12,
                           "steps": 30, "use_refs": "none"},
+        "kandinsky": {"description": "Kandinsky3D-tex, colour plus metal/roughness, 20 steps, about 1 hour on an 8 GB card. Your picture goes straight onto the front, the model paints what it doesn't show. No limits on where you sell.",
+                      "method": "views", "model": "/models/Kandinsky3D-tex", "min_free_gb": 14, "steps": 20, "use_refs": "all"},
         "klein": {"description": "FLUX.2 klein repaints 4 renders to match the reference. ~35 min. Covers every side; some seams.",
                   "method": "repaint", "t2i": "klein"},
         "qwen": {"description": "Qwen-Image-2.1 repaints 4 renders (non-commercial licence). Untested; expect well over an hour.",
@@ -323,7 +325,8 @@ def rest_watch(job, proc, done, every=1.0):
             if job["rests"] == 1: log(f"'{job['name']}': the graphics card reached {spot} degrees: resting until it is down to {lim[1]:g}")
         else:
             blind = blind + every if edge is None else 0
-            if lim and not job.get("cancel") and blind < REST_BLIND and (edge is None or edge > lim[1]): continue
+            if lim and not job.get("cancel") and blind < REST_BLIND and (edge is None or edge > lim[1]):
+                plat.hold(proc, True); continue                      # again: something else may have woken it up
             plat.hold(proc, False); held = False
             with lock: job["resting"] = None; job["rest_seconds"] = job.get("rest_seconds", 0) + round(time.time() - since); save()
     if held:
@@ -892,15 +895,20 @@ def run_texturing(job, mesh, refs, methods, prompt):
             if method != "repaint": failures.append(f"{m}: area repaint needs a repaint (klein/qwen) profile"); continue
             method = "repaint-area"
         tuned = job_tune(job, "m2t", m); prof = {**prof, **tuned}
-        cmd = ["python", here("texture3d.py"), mesh, out, *(["--keep-mesh"] if job["params"].get("keep_mesh") else []), "--method", method,
-               "--seed", str(prof["seed"] if prof.get("seed") not in (None, "") else random.randrange(2**31))]
+        own = method == "views"              # the studio's own renderer: nothing of Hunyuan3D's (paint6.py)
+        seed = prof["seed"] if prof.get("seed") not in (None, "") else -1 if own else random.randrange(2**31)
+        cmd = ["python", here("paint6.py" if own else "texture3d.py"), mesh, out, *(["--keep-mesh"] if job["params"].get("keep_mesh") else []),
+               *(["--model", prof.get("model") or "/models/Kandinsky3D-tex"] if own else ["--method", method]), "--seed", str(seed)]
         if method == "repaint-area":
             cmd += ["--start", mesh, "--strength", str(jp.get("strength", 0.6))]
             if jp.get("area"): cmd += ["--area", jp["area"]]
             if jp.get("angles"): cmd += ["--views", str(jp["angles"])]
         for v, f in refs.items(): cmd += ["--" + v, f]
         full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
-        if full_prompt: cmd += ["--prompt", full_prompt]
+        if full_prompt and not own: cmd += ["--prompt", full_prompt]
+        if own:
+            cmd += ["--use-refs", prof.get("use_refs") or "all", "--steps", str(prof.get("steps") or 20), "--min-free-gb", str(prof.get("min_free_gb", 0)),
+                    "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
         if method == "hunyuan":
             cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo"),
                     "--min-free-gb", str(prof.get("min_free_gb", 0)),
@@ -1042,8 +1050,8 @@ def update_overall(job):
     step done, from its sub-step count and the current percentage."""
     i, w = job.get("step_i") or 0, job.get("weight") or {}
     if i < 1: job["overall"] = 0; return
-    sub_i, sub_n, pct = job.get("sub_i"), job.get("sub_n"), (job.get("progress") or 0) / 100
-    frac = (sub_i - 1 + pct) / sub_n if sub_i and sub_n else pct
+    sub_i, sub_n, pct, span = job.get("sub_i"), job.get("sub_n"), (job.get("progress") or 0) / 100, job.get("sub_span")
+    frac = (span[0] + (span[1] - span[0]) * pct) / 100 if span else (sub_i - 1 + pct) / sub_n if sub_i and sub_n else pct
     past, now_ = w.get("past", i - 1), w.get("now", 1)
     job["overall"] = min(99, round(100 * (past + now_ * min(1, frac)) / max(w.get("plan") or job.get("steps_total") or 1, past + now_)))
 
@@ -1055,7 +1063,7 @@ def set_stage(job, stage):
         job["steps_total"] = max(job.get("steps_total") or 1, job["step_i"])
         w = job.setdefault("weight", {"plan": job["steps_total"], "past": job["step_i"] - 1, "now": 0})
         w.update(past=w["past"] + w["now"], now=QUICK if quick(job, stage) else 1)
-        job["progress"] = job["sub_i"] = job["sub_n"] = None
+        job["progress"] = job["sub_i"] = job["sub_n"] = job["sub_span"] = None
         update_overall(job)
         save()
     journal(job.get("dir"), f"STAGE {job['step_i']}/{job['steps_total']}: {stage}")
@@ -1069,6 +1077,7 @@ def set_substage(job, info):
         job["stage"] = f"{step} › {sub}" if step else sub
         job["progress"] = None      # the previous sub-step's percentage no longer applies
         job["sub_i"], job["sub_n"] = info.get("n"), info.get("of")
+        job["sub_span"] = [info["at"], info["to"]] if "to" in info else None      # a part that says itself from which to which % of the step it runs
         update_overall(job)
         save()
 
@@ -1152,7 +1161,7 @@ def run_once(job, cmd, logfile, extra_env=None):
                         try:
                             info = json.loads(line[2:]); set_substage(job, info)
                             lf.write(f"\n---- {info.get('stage')}" + (f" ({info['n']}/{info['of']})" if info.get("n") else "") + f" ----  {datetime.now():%T}\n")
-                            if set(info) - {"stage", "n", "of"}: lf.write(line + "\n")       # what the step found out: boards.py reads it back from the log
+                            if set(info) - {"stage", "n", "of", "at", "to"}: lf.write(line + "\n")       # what the step found out: boards.py reads it back from the log
                         except ValueError:
                             lf.write(line + "\n")
                         lf.flush(); continue
@@ -1267,7 +1276,7 @@ def work():
         stop = paused()                  # an update may still run: it doesn't use the graphics card
         job = None if low else next((j for j in state["jobs"] if j["status"] == "queued" and (not stop or j["kind"] == "update")), None)
         if job:
-            job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
+            job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, sub_span=None, overall=0,
                        steps_total=plan_steps(job), weight={"plan": plan_weight(job), "past": 0, "now": 0}, error=None, log=[])
             [job.pop(k, None) for k in ("cancel", "retries", "resting", "rests", "rest_seconds")]
             current["job"] = job
@@ -1732,8 +1741,8 @@ def check_config(cfg):
         for name, p in prof.items():
             if not isinstance(p, dict): errs.append(f"{sec}.{name}: must be an object"); continue
             if sec == "m2t":
-                if p.get("method") not in ("project", "hunyuan-paint", "repaint"):
-                    errs.append(f"m2t.{name}: method must be project, hunyuan-paint or repaint")
+                if p.get("method") not in ("project", "hunyuan-paint", "repaint", "views"):
+                    errs.append(f"m2t.{name}: method must be project, hunyuan-paint, repaint or views")
                 if p.get("offload", "model") not in ("model", "sequential", "none"):
                     errs.append(f"m2t.{name}: offload must be model, sequential or none")
                 if not isinstance(p.get("min_free_gb", 0), (int, float)):

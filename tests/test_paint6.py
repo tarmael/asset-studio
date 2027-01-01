@@ -1,0 +1,45 @@
+"""Texturing with Kandinsky3D-tex (app/paint6.py): the studio's own renderer and baker on a simple shape, and what the queue starts.
+The model itself is a stand-in. No GPU needed. Run: python tests/test_paint6.py"""
+import ast, json, os, shutil, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.join(HERE, "..", "app"); T = tempfile.mkdtemp(); CFG = T + "/config.json"; shutil.copy(os.path.join(HERE, "..", "config", "config.json"), CFG)
+os.environ.update(STUDIO=T, DATA=T + "/system", CONFIG=CFG, GPU_SYSFS="/nonexistent", MODELS_ROOT=T + "/models"); os.makedirs(T + "/system"); os.makedirs(T + "/models"); sys.path.insert(0, APP)
+import numpy as np, trimesh
+from PIL import Image
+import paint6 as P, catalog, server as S, tuning
+fails = []
+def check(ok, what): print("ok  " if ok else "FAIL", what, flush=True); fails.extend([] if ok else [what])
+
+# nothing of Hunyuan3D, in it or in what it imports
+seen, todo = set(), ["paint6"]
+while todo:
+    n = todo.pop(); p = os.path.join(APP, n + ".py")
+    if n in seen or not os.path.exists(p): continue
+    seen.add(n); tree = ast.walk(ast.parse(open(p, encoding="utf-8").read()))
+    for x in tree: todo += [a.name.split(".")[0] for a in x.names] if isinstance(x, ast.Import) else [x.module.split(".")[0]] if isinstance(x, ast.ImportFrom) and x.module else []
+    bad = [t for t in todo if t.startswith(("hy3d", "hunyuan", "texture3d", "custom_rasterizer", "mesh_processor"))]; check(not bad, f"{n}.py runs nothing of Hunyuan3D's {bad or ''}")
+
+# a block, each of its sides painted another colour
+box = trimesh.creation.box((.6, 1., .4)); box.export(T + "/box.glb"); m = P.prepare(T + "/box.glb", 40000, 256, False)
+check(len(m.faces) == 12 and m.visual.uv.min() >= 0 and m.visual.uv.max() <= 1, "the shape is laid out"); names = {"front": (0, 0, 1), "left": (1, 0, 0), "back": (0, 0, -1), "right": (-1, 0, 0), "top": (0, 1, 0), "bottom": (0, -1, 0)}
+pic = lambda w, h, c: (lambda i: (i.paste(c + (255,), (100, 100, 100 + w, 100 + h)), i)[1])(Image.new("RGBA", (w + 200, h + 200), (0, 0, 0, 0))); red = pic(600, 1000, (230, 20, 20)); g = P.guides(m, red)
+check(g["position"].shape == (6, 512, 512, 3) and g["mask"][0].sum() > g["mask"][1].sum() > 0 and np.ptp(np.nonzero(g["mask"][0])[0]) == 511, "the model sees six views, the front one widest and as tall as the picture")
+paint = np.array([(.2, .2, .2), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1), (0, 1, 1)]); maps = np.zeros((6, 512, 512, 6)); maps[..., :3] = paint[:, None, None]; maps[..., 3], maps[..., 4] = .25, .75
+def colours(pics):
+    P.bake(m, g, maps, pics, 256, T + "/out.glb"); o = trimesh.load(T + "/out.glb", force="mesh"); mat = o.visual.material; a, b = (np.asarray(t.convert("RGB")) for t in (mat.baseColorTexture, mat.metallicRoughnessTexture)); out = {}
+    for n, d in names.items():
+        f = np.flatnonzero(o.face_normals @ d > .9); uv = o.visual.uv[o.faces[f[0]]].mean(0); x, y = int(uv[0] * 256), int((1 - uv[1]) * 256); out[n] = (a[y, x], b[y, x])
+    return out
+c = colours({}); near = lambda x, want: np.abs(np.asarray(x, int) - np.asarray(want)).max() < 12
+check(near(c["front"][0], (51,) * 3) and near(c["top"][0], (255, 0, 255)) and len({tuple(v[0]) for v in c.values()}) == 6, "every side gets its own view's colour"); check(near(c["front"][1], (255, 191, 64)), "metal and roughness go where a game engine looks for them")
+k = {n: int(np.argmin([np.abs(v[0] / 255 - q).max() for q in paint])) for n, v in c.items()}; check(all(k[n] == i for n, i in P.SIDE.items()), f"left is the model's own left, and your pictures go to the same side {k}")
+check(near(colours({"front": red})["front"][0], (230, 20, 20)) and near(colours({"back": red})["back"][0], (230, 20, 20)), "your picture goes straight on"); check(near(colours({"front": pic(1000, 400, (230, 20, 20))})["front"][0], (51,) * 3), "one of another shape is left out")
+
+# what the queue starts
+cfg = S.config(); check(not S.check_config(cfg) and S.DEFAULT_M2T["profiles"]["kandinsky"] == cfg["m2t"]["profiles"]["kandinsky"] == catalog.MODELS["kandinsky3d-tex"]["profiles"]["m2t"]["kandinsky"], "the profile is the same everywhere")
+check(catalog.licence("m2t", "kandinsky", cfg)["sell"] == "yes" and S.absent("m2t", "kandinsky", cfg), "it may be sold anywhere, and is left out until it is downloaded"); ran = []
+def fake(job, cmd, logfile, env=None): ran.append((cmd, env)); open(cmd[3], "w").close(); return 0
+S.run_logged = fake; S.job_tune = lambda job, sec, name: {"steps": 12, "use_refs": "front", "uv_padding": 5, "size": 1024}; shutil.copy(T + "/box.glb", T + "/thing.glb")
+job = {"id": "x", "name": "t", "kind": "texture", "dir": T, "params": {}, "outputs": [], "status": "running"}; S.run_texturing(job, T + "/thing.glb", {"front": "f.png", "back": "b.png"}, ["kandinsky"], "words"); cmd, env = ran[0]; arg = lambda k: cmd[cmd.index(k) + 1]
+check(cmd[1].endswith("paint6.py") and "--method" not in cmd and "--prompt" not in cmd and [arg(x) for x in ("--steps", "--use-refs", "--size", "--front", "--back")] == ["12", "front", "1024", "f.png", "b.png"] and env.get("UV_PADDING") == "5", f"the settings reach the program {cmd[4:]} {env}")
+check(job["outputs"] and job["outputs"][0]["method"] == "kandinsky", "and the result is kept")
+shutil.rmtree(T, ignore_errors=True); print("\n" + ("all good" if not fails else f"{len(fails)} failed")); sys.exit(bool(fails))

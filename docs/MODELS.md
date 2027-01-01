@@ -105,9 +105,10 @@ Without this section the five built-in ones are used.
 |---|---|---|
 | `project` | none | Fits your reference image(s) to the model and paints them on. Fast; best with a view set. |
 | `hunyuan-paint` | `paint_model`: `hunyuan3d-paint-v2-0-turbo` or `hunyuan3d-paint-v2-0` | Hunyuan Paint fills every side; uses your back/side images when you have them. |
+| `views` | `model`: the folder of Kandinsky3D-tex; `use_refs`: `all`, `front` or `none`; `steps` (20); `min_free_gb` | Your pictures go straight onto the shape; Kandinsky3D-tex paints six views for what they don't show, with metal and roughness. Runs nothing of Hunyuan3D's, so there is no limit on where you sell. 37 GB, about an hour on an 8 GB card. Takes no `prompt`. |
 | `repaint` | `t2i`: a t2i profile name | That image model repaints renders of the model to match the reference. Slow; some seams. |
 
-Optional on any: `prompt` (always added for this method), `faces` (mesh is reduced to this before
+Optional on any: `prompt` (always added for this method; not `views`), `faces` (mesh is reduced to this before
 painting, default 40000), `size` (texture size, default 2048).
 
 A new image model can texture models with no code: add a `t2i` profile for it, then an `m2t` profile

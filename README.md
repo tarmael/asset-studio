@@ -10,7 +10,7 @@ A local web app with one GPU queue for game assets:
 - **Edit image**: change a picture with a prompt, using up to three more as references; the original is kept
 - **Characters** (optional, klein 4B and 9B): save one from 1 to 4 pictures and draw it again in new poses and scenes
 - **Image → 3D** with Hunyuan3D-2.1 or TripoSG (one image), or Hunyuan3D-2mv turbo (a front/back[/left/right] view set)
-- **Texturing** with four methods you pick per job: project your references, Hunyuan3D-2.0 Paint,
+- **Texturing** with five methods you pick per job: project your references, Kandinsky3D-tex (may be sold anywhere), Hunyuan3D-2.0 Paint,
   klein repaint, Qwen repaint
 - **Full pipeline**: one prompt → an image per model → a 3D model per image → textured `.glb` files
 - **Extend a picture** past its edges (outpainting): drag the edges out or pick a shape such as 16:9, and FLUX.2 klein 4B draws the
@@ -300,7 +300,7 @@ stage, each a set of named profiles that appear as tick boxes in the UI:
 - `m2t`: texturing. `method` is `project`, `hunyuan-paint` (with `paint_model`: the turbo or full Paint
   2.0 folder, or `hunyuan3d-paintpbr-v2-1` for Paint 2.1, which also paints a metal/roughness map; on an
   8 GB card it needs `attn_mb` ~192 and takes ~40 min at 30 steps; `use_refs` = `all`, `front` or `none` says which
-  of your pictures replace the model's own views in the bake: `hunyuan21` uses `front`, keeping faces exact; `hunyuan21-own` uses `none`: Paint 2.1 paints every side, and the result is matched to your picture's range of colours, unless `color_match` is false) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
+  of your pictures replace the model's own views in the bake: `hunyuan21` uses `front`, keeping faces exact; `hunyuan21-own` uses `none`: Paint 2.1 paints every side, and the result is matched to your picture's range of colours, unless `color_match` is false), `views` (Kandinsky3D-tex, with the studio's own renderer) or `repaint` (with `t2i`: which image profile repaints). A new image model can repaint
   textures just by adding an `m2t` profile that names it.
 
 Prompt files use the same names: `models:` (t2i), `shape3d:` (i2m) and `texture:` (m2t).
@@ -369,7 +369,8 @@ Other things to tune:
 | TripoSG | MIT | Yes, anywhere |
 | Hunyuan3D-2.1, 2mv, 2.0 Paint, 2.1 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
 | Finishing, materials, bones, clean topology | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
-| Every texture method, **Project and klein repaint too** | Tencent Hunyuan Community | They run Hunyuan3D's renderer code, so the same limits: **not in the EU, UK or South Korea** |
+| Kandinsky3D-tex (`kandinsky`) | Apache-2.0 | No limits. The one texture method that runs nothing of Hunyuan3D's |
+| Every other texture method, **Project and klein repaint too** | Tencent Hunyuan Community | They run Hunyuan3D's renderer code, so the same limits: **not in the EU, UK or South Korea** |
 | Blender | GPL | Yes, anywhere: its licence doesn't cover what you make with it |
 | RealESRGAN x4 (upscaling) | BSD-3-Clause | Yes, anywhere |
 | ACE-Step 1.5, Chatterbox | MIT | Yes, anywhere |
@@ -379,7 +380,7 @@ Other things to tune:
 The studio works from the same list (`scripts/models.json`) and shows it under Settings → Models and disk and in every pack.
 From 16 GB of VRAM up, klein 9B is ticked instead of 4B: untick it for anything you want to sell.
 
-For a game sold worldwide, klein → TripoSG is clear for the **shape**. Texturing isn't yet: earlier versions of this page said Project was, which was
-wrong. A texture step without Hunyuan3D's code is being made; until then, colour such models in another program.
+For a game sold worldwide, klein → TripoSG is clear for the **shape** and `kandinsky` for the **texture** (37 GB, about an hour a model on an 8 GB card).
+Earlier versions of this page said Project was too, which was wrong.
 
 This repository's own code is MIT licensed (see `LICENSE`); the models keep their own licences above.

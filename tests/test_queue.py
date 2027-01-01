@@ -142,6 +142,7 @@ try:
     else:
         heat.update(hotspot_c=60); setting(rest_at_c=88, rest_until_c=62); os.remove(beat); j = job("hot", long); until(lambda: size() > 3)
         heat.update(edge_c=74, hotspot_c=89); until(lambda: j.get("resting")); time.sleep(0.2); check(j.get("resting") == 89 and still() and j["status"] == "running", "a hot card: the job is held")
+        import subprocess as sp; sp.run(["pkill", "-CONT", "-f", beat]); time.sleep(1.5); check(still(), "something else woke it up: it is held again")
         heat.update(edge_c=66, hotspot_c=67); check(still(1.5), "not before the card itself is cool"); heat.update(edge_c=61, hotspot_c=62); until(lambda: not j.get("resting")); check(not still() and j["rests"] == 1 and j["rest_seconds"] >= 1, "then it goes on by itself")
         heat.update(edge_c=74, hotspot_c=90); until(lambda: j.get("resting")); S.REST_BLIND = 2; heat.clear(); until(lambda: not j.get("resting")); check(not still(), "no reading any more (a sleeping card): it goes on too")
         heat.update(edge_c=74, hotspot_c=90); until(lambda: j.get("resting")); t = time.time(); c.post(f"/api/jobs/{j['id']}/cancel"); until(lambda: ended(j)); check(j["status"] == "cancelled" and time.time() - t < 5 and not j.get("resting"), "a job that rests can be cancelled")

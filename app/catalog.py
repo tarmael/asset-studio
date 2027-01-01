@@ -8,7 +8,7 @@ import json, os, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 GET = "models.bat get" if os.name == "nt" else "bash scripts/download-models.sh"     # how to get a model without the page
 ROOT = os.environ.get("MODELS_ROOT", "/models")
-# every texture method (app/texture3d.py) renders and bakes with Hunyuan3D's own code, so its licence counts whatever drew the picture
+# every texture method in app/texture3d.py (all but the method "views", app/paint6.py) renders and bakes with Hunyuan3D's own code, so its licence counts whatever drew the picture
 RENDERER = {"name": "Tencent Hunyuan Community (renderer code)", "sell": "limited", "not_in": ["the EU", "the UK", "South Korea"],
             "note": "The colours were put on with Hunyuan3D's code. Free under 1M monthly users. Not in the EU, UK or South Korea."}
 UNKNOWN = {"name": "unknown", "sell": "unknown", "note": "Not in the studio's list of models: check its licence yourself."}
@@ -34,6 +34,7 @@ def inside(path):
 def folder(sec, prof):
     """The model folder a profile uses, relative to the models folder (None: it has none, or loads from the internet)."""
     if sec == "audio": return inside(prof.get("model"))
+    if sec == "m2t" and prof.get("method") == "views": return inside(prof.get("model") or "/models/Kandinsky3D-tex")
     if sec == "i2m":
         m = prof.get("model", "")
         if m.startswith("/") or os.path.isabs(m): return inside(m)
@@ -58,7 +59,7 @@ def licence(sec, name, cfg):
     if sec == "m2t" and prof and prof.get("method") == "project": return RENDERER
     m = model_of(sec, name, cfg)
     lic = MODELS[m]["licence"] if m else UNKNOWN
-    return RENDERER if sec == "m2t" and lic["sell"] == "yes" else lic          # klein's repaint is baked with the same code
+    return RENDERER if sec == "m2t" and lic["sell"] == "yes" and prof.get("method") != "views" else lic          # klein's repaint is baked with the same code
 
 def _gone(rel):
     """True if a file isn't there, or is a cut-off download."""

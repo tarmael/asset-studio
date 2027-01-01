@@ -30,7 +30,7 @@ def wishes(make, gb, region):
         add("find-outlines", True, "Finds and outlines the things in a photo"); add("find-names", True, "Finds things by name"); add("upscaler", True, "Makes pieces sharper and larger")
     if "3d" in make:
         add("hy21", True, "Makes a 3D shape from one picture"); add("hy2mv-turbo", True, "Makes a 3D shape from front, side and back pictures")
-        add("paint-turbo", True, "Colours a 3D shape in a few minutes"); add("paint21", False, "Better colours, with metal and roughness, but slow"); add("triposg", region, "Makes a 3D shape from one picture, with no limits on selling")
+        add("paint-turbo", True, "Colours a 3D shape in a few minutes"); add("paint21", False, "Better colours, with metal and roughness, but slow"); add("kandinsky3d-tex", region, "Colours a 3D shape, with metal and roughness and no limit on where you sell, but slow and large"); add("triposg", region, "Makes a 3D shape from one picture, with no limits on selling")
     if "audio" in make:
         add("ace-step", True, "Music, with or without singing"); add("kokoro", True, "Clear narration"); add("chatterbox", True, "Character voices"); add("stable-audio", True, "Sound effects")
     return out
@@ -56,7 +56,7 @@ def plan(make, sell, region):
     if "3d" in make:
         if plat.NO_3D: notes.append(plat.NO_3D_TEXT + ". So no 3D models are listed.")
         else:
-            if region: notes.append("For 3D, TripoSG makes the shape, and it may be sold anywhere. But every way the studio has to colour a shape, Project too, uses code from Hunyuan3D, whose licence leaves out the EU, the UK and South Korea. To sell there, colour it in another program for now. TripoSG works from one picture, so the turnaround's 3D step isn't available.")
+            if region: notes.append("For 3D, TripoSG makes the shape, and it may be sold anywhere. Colour it with Kandinsky3D-tex: every other way to colour a shape, Project too, uses code from Hunyuan3D, whose licence leaves out the EU, the UK and South Korea. TripoSG works from one picture, so the turnaround's 3D step isn't available.")
             if ram and ram < RAM_3D: notes.append(f"This computer has {ram:.0f} GB of ordinary memory. We recommend 32 GB for 3D: with less it may be slow or stop. Try one model before you plan around it.")
             if gb < 7.5: notes.append("3D needs a graphics card with about 8 GB or more.")
     if "audio" in make and not os.path.isdir(plat.AUDIO):
