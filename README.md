@@ -38,8 +38,9 @@ A local web app with one GPU queue for game assets:
 - **Bones and animation**: gives a standing two-legged character a skeleton and the clips idle, walk, run and wave
 - **Styles and batches**: one look for a whole set, and a list of prompts queued in one go
 - **Materials**: seamless tiling colour textures plus normal, roughness, height and AO maps, from a prompt or from part of a photo (its own pixels, made to tile; no AI model needed)
+- **Pause queue** (top of the page, and for agents): before the next job or after the waiting ones, for a set time or until you resume it
 - Drag-to-reorder queue, drop folders for prompt files and images, GPU/CPU/RAM stats, fan control on
-  discrete Radeons
+  discrete Radeons (can be switched off under **GPU** at the top, if your system looks after the fan)
 
 Open it at `http://<host>:29995`.
 

@@ -91,6 +91,31 @@ try:
     j = job("waits", "pass"); time.sleep(1); check(j["status"] == "queued" and "disk" in c.get("/api/health").json()["warnings"], "too little disk: the queue waits")
     setting(min_free_disk_gb=0); S.wake.set(); until(lambda: ended(j)); check(j["status"] == "done" and S.disk_low() is None, "min_free_disk_gb 0: it doesn't"); S.disk_stats = stats
 
+    # pausing
+    pause = lambda **kw: c.post("/api/queue/pause", json=kw); view = lambda: c.get("/api/queue/pause").json()["pause"]; slow = "import time;time.sleep(30)"
+    r = pause(); check(r.json() == {"pause": view(), "cancelled": None} and view()["paused"] and view()["left"] is None, "paused with nothing running: it starts at once, with no end")
+    j = job("held", "pass"); time.sleep(.6); check(j["status"] == "queued" and c.get("/api/state").json()["pause"]["paused"], "a new job waits, and the page can say so")
+    check(json.load(open(T + "/system/queue.json"))["pause"]["since"] > 0, "a restart keeps the pause")
+    r = c.post("/api/queue/resume").json(); until(lambda: ended(j)); check(r["was_paused"] and j["status"] == "done" and view() is None, "Resume lets it go on")
+    a = job("runs", slow); until(lambda: a["status"] == "running"); b = job("next", "pass"); pause(minutes=15); v = view()
+    check((v["paused"], v["after"], v["left"]) == (False, 1, 900) and a["status"] == "running", "the running job is left to finish, and the time hasn't started")
+    r = pause(minutes=15, cancel_current=True).json(); until(lambda: ended(a)); until(lambda: view()["paused"]); check(r["cancelled"] == a["id"] and a["status"] == "cancelled" and b["status"] == "queued", "cancel_current stops it, and the next one waits")
+    S.state["pause"]["since"] -= 890; check(view()["left"] in (9, 10), "the time counts down"); S.state["pause"]["since"] -= 20; S.wake.set(); until(lambda: ended(b)); check(b["status"] == "done" and view() is None, "and then the queue goes on by itself")
+    a = job("one", "import time;time.sleep(.5)"); b = job("two", "pass"); pause(top=False); d = job("later", "pass"); until(lambda: view()["paused"]); check((a["status"], b["status"], d["status"]) == ("done", "done", "queued"), "top false: the waiting jobs first, later ones wait")
+    u = S.add_job("update", "update", {"what": "check"}); until(lambda: ended(u)); check(ended(u) and d["status"] == "queued", "an update still runs"); c.post("/api/queue/resume"); until(lambda: ended(d)); check(d["status"] == "done", "then the later one")
+    check([pause(minutes=m).status_code for m in (0, 10081, "x")] == [422] * 3 and view() is None, "a silly time is refused")
+    can = auth.can; auth.can = lambda p: p != "queue" and can(p); codes = (pause().status_code, c.post("/api/queue/resume").status_code, c.get("/api/queue/pause").status_code); auth.can = can; check(codes == (403, 403, 200), f"only a Queue manager may: {codes}")
+
+    # the fan: switched off, the studio doesn't touch it
+    class Card:
+        fan_controllable, set = True, []
+        def set_fan(self, p): self.set.append(p)
+        def stats(self): return {}
+    real_gpu, S.gpu, card = S.gpu, Card(), Card.set; fan = lambda **kw: c.post("/api/fan", json=kw).json()
+    time.sleep(.3); fan(percent=90, auto_when_idle=False); check(card[-1] == 90, "the fan speed is set"); r = fan(percent=90, auto_when_idle=False, control=False); check(card[-1] is None and r["control"] is False, "switched off: given back to the card")
+    n = len(card); fan(percent=70, auto_when_idle=False); j = job("no-fan", "pass"); until(lambda: ended(j)); S.wake.set(); time.sleep(.3); check(len(card) == n and c.get("/api/state").json()["fan"]["control"] is False, "and then left alone, also during jobs")
+    fan(percent=80, auto_when_idle=True, control=True); j = job("fan", "pass"); until(lambda: ended(j)); check(80 in card[n:], "switched on again: back to the set speed"); S.gpu = real_gpu
+
     # models that aren't there
     check(S.absent("t2i", "klein") == [], "no models folder at all: nothing is checked")
     os.makedirs(T + "/models"); catalog.ROOT = T + "/models"; catalog._seen.clear(); s = c.get("/api/state").json()

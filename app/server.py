@@ -11,7 +11,7 @@ from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageChops, ImageOps
 from PIL.PngImagePlugin import PngInfo
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # this folder: the studio's code, wherever it is mounted
 here = lambda *p: os.path.join(HERE, *p)
@@ -193,7 +193,7 @@ gpu = _GPU(GPU)
 _fan_last = ["unset"]
 def fan_set(percent=None):
     """percent None = hand the fan back to the card's automatic curve. No-op where the fan can't be set."""
-    if not gpu.fan_controllable or _fan_last[0] == percent: return
+    if not gpu.fan_controllable or not state["fan"].get("control", True) or _fan_last[0] == percent: return
     _fan_last[0] = percent
     err = gpu.set_fan(percent)
     if err: log(f"fan control failed: {err}")
@@ -1201,6 +1201,25 @@ def worker():
             except Exception as e2: log(f"the queue can't be saved: {e2}")
             time.sleep(1)
 
+def paused():
+    """Is the queue on pause right now? Called between jobs, so the time only starts once the queue has really stopped. (with lock)"""
+    p = state.get("pause")
+    if not p: return False
+    if not p.get("since"):
+        if any(j["id"] in p["after"] and j["status"] in ("queued", "running") for j in state["jobs"]): return False
+        p["since"] = time.time(); save(); log("the queue is paused" + (f" for {p['minutes']} minutes" if p["minutes"] else ""))
+    if p["minutes"] and time.time() >= p["since"] + p["minutes"] * 60:
+        state["pause"] = None; save(); log("the pause is over"); return False
+    return True
+
+def pause_view():
+    """The pause in words a page or an agent can use, or None. after: jobs that still run before it starts. (with lock)"""
+    p = state.get("pause")
+    if not p: return None
+    left = None if not p["minutes"] else p["minutes"] * 60 if not p.get("since") else max(0, round(p["since"] + p["minutes"] * 60 - time.time()))
+    return {"paused": bool(p.get("since")), "minutes": p["minutes"], "left": left, "by": p["by"], "at": p["at"],
+            "after": 0 if p.get("since") else sum(j["status"] == "running" or j["status"] == "queued" and j["id"] in p["after"] for j in state["jobs"])}
+
 def work():
     """One round of the queue: the next job, or a short wait when there is none."""
     if updater.ready.is_set(): restart_for_update()
@@ -1209,7 +1228,8 @@ def work():
     if low: trouble["disk"] = low
     else: trouble.pop("disk", None)
     with lock:
-        job = None if low else next((j for j in state["jobs"] if j["status"] == "queued"), None)
+        stop = paused()                  # an update may still run: it doesn't use the graphics card
+        job = None if low else next((j for j in state["jobs"] if j["status"] == "queued" and (not stop or j["kind"] == "update")), None)
         if job:
             job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
                        steps_total=plan_steps(job), weight={"plan": plan_weight(job), "past": 0, "now": 0}, error=None, log=[])
@@ -1520,9 +1540,15 @@ class DeleteReq(BaseModel):
 class Reorder(BaseModel):
     ids: list[str]
 
+class Pause(BaseModel):
+    top: bool = True                 # yes: before the next job. no: after the jobs that are waiting now
+    minutes: int | None = Field(None, ge=1, le=10080)   # none: until someone resumes it
+    cancel_current: bool = False
+
 class Fan(BaseModel):
     percent: int
     auto_when_idle: bool = True
+    control: bool | None = None      # false: the studio never touches the fan, something else looks after it; none: as it was
 
 class Send3D(BaseModel):
     path: str
@@ -1606,6 +1632,8 @@ def look_js(): return script("look.js")
 def tags_js(): return script("tags.js")
 @app.get("/jobs.js")
 def jobs_js(): return script("jobs.js")
+@app.get("/pause.js")
+def pause_js(): return script("pause.js")
 @app.get("/select.js")
 def select_js(): return script("select.js")
 @app.get("/export.js")
@@ -1869,7 +1897,7 @@ def api_state():
                       "views": [s for s in c["i2m"].get("default_views", []) if s in shapes]}
         except Exception as e:
             err = f"config.json: {e}"
-        return {"utc_offset": int(datetime.now().astimezone().utcoffset().total_seconds() // 60), "jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
+        return {"pause": pause_view(), "utc_offset": int(datetime.now().astimezone().utcoffset().total_seconds() // 60), "jobs": state["jobs"], "folders": state["folders"], "fan": state["fan"], "gpu": gpu_stats(), "host": host_stats() | disk_stats(), "trouble": list(trouble.values()), "no_3d": plat.NO_3D_TEXT if plat.NO_3D else None, "not_downloaded": gone, "profiles": cfg,
                 "default_models": defaults, "edit_models": edits, "extend": grow, "characters": chars, "folder_texture": state.get("folder_texture", []),
                 "tex_methods": tex, "repaint_methods": repaint, "shapes": shapes, "default_shapes": dshape, "config_error": err,
                 "finish": fin, "material_model": material_cfg()["model"], "rip_model": boards.cfg()["model"], "build": updater.BUILD, "styles": {k: v.get("description", "") for k, v in styles.cfg().items()} if not err else {}, "audio": {k: v for k, v in audio_info().items() if auth.can(f"gen.audio.{k}") and f"audio.{k}" not in gone},
@@ -2400,6 +2428,35 @@ def api_reorder(r: Reorder):
         save()
     return {"ok": True}
 
+@app.get("/api/queue/pause")
+def api_pause_state():
+    with lock: return {"pause": pause_view()}
+
+@app.post("/api/queue/pause")
+def api_pause(r: Pause):
+    """Pause the queue. Asking again replaces the pause, and its time starts again."""
+    require("queue")
+    with lock:
+        state["pause"] = {"minutes": r.minutes, "by": auth.current.get(), "at": now(), "since": None,
+                          "after": [] if r.top else [j["id"] for j in state["jobs"] if j["status"] in ("queued", "running") and j["kind"] != "update"]}
+        job = current["job"]; stop = job if r.cancel_current and job and job["kind"] != "update" else None
+        if not job and not state["pause"]["after"]: paused()      # nothing to wait for: it starts now
+        save()
+        if stop: api_cancel(stop["id"])
+        log(f"{state['pause']['by']} pauses the queue" + (f" for {r.minutes} minutes" if r.minutes else "") + ("" if r.top else ", after the waiting jobs"))
+        out = {"pause": pause_view(), "cancelled": stop and stop["id"]}
+    wake.set()
+    return out
+
+@app.post("/api/queue/resume")
+def api_resume():
+    require("queue")
+    with lock:
+        was = bool(state.get("pause")); state["pause"] = None; save()
+        if was: log(f"{auth.current.get()} resumes the queue")
+    wake.set()
+    return {"ok": True, "was_paused": was}
+
 def job_that_made(path):
     with lock:
         return next((j["id"] for j in state["jobs"] if any(o.get("path") == path for o in j["outputs"])), None)
@@ -2512,7 +2569,10 @@ def api_clear(r: ClearReq | None = None):
 def api_fan(f: Fan):
     require("system")
     with lock:
-        state["fan"] = {"percent": max(0, min(100, f.percent)), "auto_when_idle": f.auto_when_idle}; save()
+        was = state["fan"].get("control", True); on = was if f.control is None else f.control
+        if was and not on: fan_set(None)             # not left at a fixed speed: the card's own curve, until something else sets it
+        state["fan"] = {"percent": max(0, min(100, f.percent)), "auto_when_idle": f.auto_when_idle, "control": on}; save()
+        if on != was: _fan_last[0] = "unset"; log(f"fan control by the studio is {'on' if on else 'off'}")
     fan_set(state["fan"]["percent"] if current["job"] or not f.auto_when_idle else None)
     return state["fan"]
 

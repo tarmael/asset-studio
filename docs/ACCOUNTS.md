@@ -25,7 +25,7 @@ everything, including roles added in later versions.
 | Admin | everything |
 | User administrator | accounts, passwords, API keys, auto-login, allow list (only an Admin can give or change Admin) |
 | System administrator | the model settings (`config.json`), fan control, folder texturing |
-| Queue manager | reorder, put first, cancel, retry, remove and delete anyone's jobs and files |
+| Queue manager | pause the queue, reorder, put first, cancel, retry, remove and delete anyone's jobs and files |
 | Generation → 3D models → Text → image / Image → 3D / Texturing / Materials | each model by name, or all of a kind |
 | Generation → 3D models → Uploading models and clean topology | bring in models of your own, and lay a model again in quads |
 | Generation → 3D models → Asset ripping | make boards and rip pieces out of photos; Clean up also needs its image model |
@@ -109,7 +109,7 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 `scripts/mcp_server.py` gives an agent the studio as tools: `whoami`, `list_models`, `list_settings`, `generate_image`
 (optionally the whole image → 3D → texture pipeline), `image_to_3d` (a generated image, or local files to
 upload, single or a view set), `texture_model`, `generate_material`, `generate_audio`, `generate_batch`, `upload_model`, `clean_topology`, `rig_model`, `export_model`, `export_pack`, `list_folders`, `list_tagged`, `tag_assets`, `list_jobs`,
-`get_job`, `wait_for_job` (also waits for the 3D and texture jobs a job spawns), `cancel_job`, `view_image`
+`get_job`, `wait_for_job` (also waits for the 3D and texture jobs a job spawns), `cancel_job`, `pause_queue`, `resume_queue`, `queue_pause`, `view_image`
 (the agent sees the picture) and `download_output`. The studio serves them itself at `/mcp` (an agent's
 client needs only the URL and an `Authorization: Bearer` key), and the same file also runs on the agent's
 computer over stdio for clients that can't use a URL. Either way the agent gets exactly the roles of the

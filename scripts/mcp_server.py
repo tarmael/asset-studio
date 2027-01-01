@@ -468,7 +468,7 @@ async def wait_for_job(ctx: Context, job_id: str, timeout_seconds: int = 600, fo
             if j["status"] not in ("queued", "running") or time.time() >= end: break
         done[jid] = j
         if j["status"] in ("queued", "running"):
-            return {"timed_out": True, "jobs": [summary(x, 5) for x in done.values()]}
+            return {"timed_out": True, "jobs": [summary(x, 5) for x in done.values()]} | await get(ctx, "/api/queue/pause")
         if follow_pipeline:
             kids = [k for k in await get(ctx, "/api/jobs", limit=1000)
                     if k["id"] not in done and k["id"] not in pending and
@@ -482,6 +482,28 @@ async def wait_for_job(ctx: Context, job_id: str, timeout_seconds: int = 600, fo
 async def cancel_job(ctx: Context, job_id: str) -> dict:
     """Cancel a queued job or stop a running one (your own, or anyone's with Queue manager)."""
     return await post(ctx, f"/api/jobs/{job_id}/cancel")
+
+
+@mcp.tool()
+async def pause_queue(ctx: Context, top: bool = True, minutes: int | None = None, cancel_current: bool = False) -> dict:
+    """Pause the studio's queue for everyone (needs Queue manager). Only when your user asked for it.
+    top: true pauses before the next job, false first finishes the jobs that are waiting now.
+    minutes: how long (1 to 10080), counted from when the queue has really stopped; leave it out for no end.
+    cancel_current: also stop the job that is running now. Calling it again replaces the pause."""
+    return await post(ctx, "/api/queue/pause", {"top": top, "minutes": minutes, "cancel_current": cancel_current})
+
+
+@mcp.tool()
+async def resume_queue(ctx: Context) -> dict:
+    """End a pause, or call off one that hasn't started yet (needs Queue manager)."""
+    return await post(ctx, "/api/queue/resume")
+
+
+@mcp.tool()
+async def queue_pause(ctx: Context) -> dict:
+    """Is the queue paused? pause is null when it isn't. Otherwise: paused (false = it starts after `after` more jobs),
+    left (seconds, null = no end), and who paused it."""
+    return await get(ctx, "/api/queue/pause")
 
 
 @mcp.tool()

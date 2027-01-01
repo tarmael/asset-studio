@@ -45,7 +45,7 @@ ROLE_INFO = {
     "admin": "Admin: everything, including roles added later",
     "users": "User administrator: accounts, auto-login and allow list",
     "system": "System administrator: model settings (config.json), fan, folder texturing",
-    "queue": "Queue manager: reorder, put first, cancel, retry and delete anyone's jobs and files",
+    "queue": "Queue manager: pause the queue, reorder, put first, cancel, retry and delete anyone's jobs and files",
 }
 
 def _now(): return int(time.time())

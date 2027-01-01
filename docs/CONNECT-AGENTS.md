@@ -14,7 +14,7 @@ There are three ways in, easiest first:
 
 Either way the agent acts as **one studio user** and gets exactly that user's roles. The tools are
 `whoami`, `list_models`, `list_settings`, `generate_image`, `turnaround_from_image`, `extend_image`, `model_from_turnaround`, `image_to_3d`, `texture_model`, `generate_material`, `material_from_photo`,
-`generate_audio`, `list_tagged`, `tag_assets`, `list_jobs`, `get_job`, `wait_for_job`, `cancel_job`, `view_image` and `download_output`.
+`generate_audio`, `list_tagged`, `tag_assets`, `list_jobs`, `get_job`, `wait_for_job`, `cancel_job`, `pause_queue`, `resume_queue`, `queue_pause`, `view_image` and `download_output`.
 
 ## 1. The person: make the agent an account
 

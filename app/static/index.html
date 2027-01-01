@@ -88,7 +88,7 @@ button.go{width:100%;margin-top:14px}
 .hwmenu summary::-webkit-details-marker{display:none}.hwmenu summary::after{content:" ▾"}.hwmenu summary:hover{border-color:var(--acc)}.hwmenu summary b{color:var(--text)}
 .hwbox{position:absolute;right:0;top:calc(100% + 6px);width:320px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:0 12px 32px #0009}
 .hwbox dl{margin:0;font-variant-numeric:tabular-nums}.hwbox dl>div:not([hidden]){display:flex;justify-content:space-between;gap:14px;padding:4px 0}.hwbox dt{color:var(--dim);white-space:nowrap}.hwbox dd{margin:0;text-align:right}
-.hwbox .fan:not([hidden]){display:grid;gap:8px;margin:8px 0 0;padding-top:10px;border-top:1px solid var(--line)}.hwbox .fan input[type=range]{width:100%}
+.hwbox .fan:not([hidden]){display:grid;gap:8px;margin:8px 0 0;padding-top:10px;border-top:1px solid var(--line)}.hwbox .fan input[type=range]{width:100%}#fanset:not([hidden]){display:grid;gap:8px}
 .inline{display:flex;align-items:center;gap:6px;margin-top:10px;color:var(--dim);font-size:13px}
 .drop{border:2px dashed var(--line);border-radius:9px;padding:18px;text-align:center;color:var(--dim);cursor:pointer;transition:.15s;position:relative;min-height:90px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;background-size:contain;background-repeat:no-repeat;background-position:center}
 .drop.over{border-color:var(--acc);color:var(--text)}
@@ -345,6 +345,8 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 @media(max-width:700px){header{position:relative;gap:8px;padding:8px 12px}header h1{flex:1 0 calc(100% - 160px);white-space:nowrap}header .tabs.ws{order:5;margin:0}.hwmenu{position:static;margin:0;order:-1}header h1{order:-2}.hwbox{left:8px;right:8px;width:auto;top:calc(100% - 4px)}.tabs.ws{width:100%}.tabs.ws button{padding:7px 2px;font-size:13px}.grid,.grid.folders,.grid.boards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
 @media(max-width:1000px){.areawrap canvas{height:min(52vh,700px)}}
 @media(max-width:700px){.areawrap canvas{flex-basis:100%;height:50vh}.ripside{flex-basis:100%}}
+#pausebtn.on{border-color:var(--acc);color:var(--text)}#pausebar:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin:0 0 12px;border:1px solid var(--acc);border-radius:8px;font-size:14px}
+.pauseset{border:0;margin:0 0 14px;padding:0}.pauseset legend{padding:0;margin:0 0 6px;font-weight:600;font-size:14px}.pauseset .opts{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.pauseset .opt b{color:var(--text)}#pauseown{margin:-4px 0 14px}
 .trouble{margin:10px 16px 0;padding:9px 13px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);font-size:14px}
 .clips{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:2}
 .lic{max-height:210px;overflow:auto;margin-top:8px;font-size:13px}.lic div{margin:3px 0}
@@ -359,6 +361,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
   <div class="tabs ws" hidden><button data-ws="home" title="Everything in this folder">Overview</button><button data-ws="visual" title="Images, 3D models and materials">Images &amp; 3D</button><button data-ws="audio" title="Music, sound effects and narration">Audio</button><button data-ws="rip" title="Rip separate assets out of a photo">Asset ripping</button></div>
   <a class="btn s" href="/ideas" target="_blank" rel="noopener" title="Prompt descriptor library (config/IDEAS.md)" style="text-decoration:none">Ideas ↗</a>
   <a class="btn s" href="/settings" target="_blank" rel="noopener" title="Model defaults, hardware, your account, users and LAN access" style="text-decoration:none">Settings ↗</a>
+  <button class="btn s" id="pausebtn" hidden title="Stop the queue from starting its next job">Pause queue</button>
   <button class="btn s" id="newbuild" hidden title="The studio was updated while this page was open" onclick="location.reload()">Studio updated: reload</button>
   <span class="stat" id="whoami" title=""></span>
   <button class="btn s" id="signout" title="Sign out of this browser (it won't be auto-logged-in again until someone signs in)">Sign out</button>
@@ -376,9 +379,13 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
         <div title="Free disk space where the studio keeps its files"><dt>Disk free</dt><dd id="disk">–</dd></div>
       </dl>
       <div class="fan" id="fanbox">
+        <label class="inline" style="margin:0" title="Off: the studio never changes the fan. The card's own curve or your system looks after it"><input type="checkbox" id="fanctl"> Let the studio control the fan</label>
+        <div class="hint" id="fanoff" hidden>Off: the studio leaves the fan alone.</div>
+        <div id="fanset">
         <label for="fan" style="margin:0">Fan during jobs <b id="fanval">85%</b></label>
         <input type="range" id="fan" min="30" max="100" step="5">
         <label class="inline" style="margin:0" title="Hand the fan back to the card's own curve when the queue is empty"><input type="checkbox" id="fanauto"> auto when idle</label>
+        </div>
       </div>
     </div>
   </details>
@@ -538,6 +545,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 
 <section id="jobsbox">
   <h2>Jobs</h2>
+  <div id="pausebar" role="status" hidden><span id="pausetext"></span><button class="btn s" id="pauseresume">Resume</button></div>
   <div id="queue"></div>
   <div class="hint">Drag waiting jobs to change the order. Files dropped in the inbox folders join the queue automatically; their results go to Unsorted.</div>
   <div id="folderbox"><label>Models from the <code>inbox/models</code> and <code>inbox/textures</code> folders get textured with
@@ -605,6 +613,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
 <script src="find.js"></script>
 <script src="jobs.js"></script>
 <script src="select.js"></script>
+<script src="pause.js"></script>
 <script src="look.js"></script>
 <script src="tags.js"></script>
 <script>
@@ -759,7 +768,7 @@ async function refresh() {
     $("#hwtemp").textContent = t != null ? `· ${t}°` : ""; $("#hwtemp").className = hot ? "hot" : ""; $("#hwlow").hidden = !low; $("#hwlow").textContent = low ? `· ${H.disk_free_gb} GB disk left` : "" }
   $("#fannow").textContent = g.fan_pwm_percent != null ? `${g.fan_pwm_percent}% ${g.fan_mode}` : "–";
   if (!$("#fan").matches(":active")) { $("#fan").value = S.fan.percent; $("#fanval").textContent = S.fan.percent + "%" }
-  $("#fanauto").checked = S.fan.auto_when_idle;
+  $("#fanauto").checked = S.fan.auto_when_idle; { const on = S.fan.control !== false; $("#fanctl").checked = on; $("#fanset").hidden = !on; $("#fanoff").hidden = on }
   if (!audioBuilt && S.audio && Object.keys(S.audio).length) { audioBuilt = true; audioForm() }
   if (!modelsBuilt && Object.keys(S.profiles).length) {
     $("#models").innerHTML = Object.entries(S.profiles).map(([k, d]) =>
@@ -774,7 +783,7 @@ async function refresh() {
   buildTex();
   if (!dragId) renderQueue();
   if (!routed) { routed = true; route() }
-  renderResults(); ripTick(); homeTick(); jobsTick();
+  renderResults(); ripTick(); homeTick(); jobsTick(); pauseTick();
 }
 
 // ---------- queue
@@ -1678,11 +1687,11 @@ $("#i3dgo").onclick = async () => {
 // ---------- misc
 $("#clear").onclick = async () => { await api("api/clear-finished", {ids: pastHere().map(j => j.id)}); lastResKey = ""; refresh() };
 $("#signout").onclick = async () => { await fetch("/api/logout", {method: "POST"}); location.href = "/login" };
-const sendFan = () => api("api/fan", {percent: +$("#fan").value, auto_when_idle: $("#fanauto").checked});
+const sendFan = () => api("api/fan", {percent: +$("#fan").value, auto_when_idle: $("#fanauto").checked, control: $("#fanctl").checked}).then(refresh).catch(e => toast(e.message));
 addEventListener("click", e => { if (!e.target.closest?.("#hw")) $("#hw").open = false });
 addEventListener("keydown", e => { if (e.key === "Escape" && $("#hw").open) { $("#hw").open = false; $("#hwsum").focus() } });
 $("#fan").oninput = () => $("#fanval").textContent = $("#fan").value + "%";
-$("#fan").onchange = sendFan; $("#fanauto").onchange = sendFan;
+$("#fan").onchange = sendFan; $("#fanauto").onchange = $("#fanctl").onchange = sendFan;
 // whole-page drop: images go to the 3D tab
 document.addEventListener("dragover", e => { if (!dragId && e.dataTransfer.types.includes("Files")) e.preventDefault() });
 document.addEventListener("drop", e => {
