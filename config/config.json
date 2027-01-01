@@ -92,13 +92,13 @@
         "octree": 256
       },
       "triposg": {
-        "description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.",
+        "description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~25 min on an 8 GB card; octree 256 and 30 steps: ~9 min, coarser.",
         "input": "single",
         "code": "triposg",
         "model": "TripoSG",
-        "steps": 30,
+        "steps": 50,
         "guidance": 7.0,
-        "octree": 256,
+        "octree": 512,
         "rotate": ""
       }
     }

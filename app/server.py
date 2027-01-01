@@ -215,8 +215,8 @@ DEFAULT_I2M = {
                         "code": "hy3dgen", "model": "tencent/Hunyuan3D-2mv",
                         "load_args": {"subfolder": "hunyuan3d-dit-v2-mv-turbo", "variant": "fp16", "use_safetensors": True},
                         "steps": 10, "guidance": 5.0, "octree": 256},
-        "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~10 min.", "input": "single",
-                    "code": "triposg", "model": "TripoSG", "steps": 30, "guidance": 7.0, "octree": 256, "rotate": ""}}}
+        "triposg": {"description": "TripoSG (MIT licence: assets can be sold anywhere), one image. ~25 min on an 8 GB card; octree 256 and 30 steps: ~9 min, coarser.", "input": "single",
+                    "code": "triposg", "model": "TripoSG", "steps": 50, "guidance": 7.0, "octree": 512, "rotate": ""}}}
 DEFAULT_M2T = {
     "_help": "Model -> texture profiles. method: project (paste your references on), hunyuan-paint (paint_model = a Paint subfolder of tencent/Hunyuan3D-2; offload = model | sequential | none: how much stays in system RAM between steps; min_free_gb = refuse to start below this much free RAM; steps = diffusion steps for the full Paint model, default 30, turbo always runs 10, Paint 2.1 default 15; attn_mb = largest attention block in MiB, smaller slices to fit VRAM, 0 = fixed slices; offload and attn_mb come from the GPU profile (gpu section) unless set here; paint_model hunyuan3d-paintpbr-v2-1 = Paint 2.1, colour plus a metal/roughness map; use_refs = all | front | none: which of your pictures replace the model's own views in the bake, default all), repaint (an image model from the t2i section repaints renders; t2i = that profile's name).",
     "default_folder": [],
@@ -991,14 +991,26 @@ def plan_steps(job):
     except Exception:
         return 1
 
+QUICK = 0.02      # reducing and finishing take seconds, making and texturing take minutes: counted as this share of a step
+def quick(job, stage): return job.get("kind") in ("3d", "3dmv", "texture") and stage.startswith(("reducing", "finishing"))
+
+def plan_weight(job):
+    """The planned steps, with the quick ones counted as QUICK."""
+    n, p = plan_steps(job), job["params"]
+    if job["kind"] not in ("3d", "3dmv", "texture"): return n
+    t = len(p.get("texture") or [])
+    slow = min(n, max(1, t) if job["kind"] == "texture" else max(1, len(p.get("shape") or [])) * (1 + t))
+    return slow + QUICK * (n - slow)
+
 def update_overall(job):
     """Whole-job percentage (call with the lock held): finished steps, plus the share of the current
     step done, from its sub-step count and the current percentage."""
-    n, i = max(1, job.get("steps_total") or 1), job.get("step_i") or 0
+    i, w = job.get("step_i") or 0, job.get("weight") or {}
     if i < 1: job["overall"] = 0; return
     sub_i, sub_n, pct = job.get("sub_i"), job.get("sub_n"), (job.get("progress") or 0) / 100
     frac = (sub_i - 1 + pct) / sub_n if sub_i and sub_n else pct
-    job["overall"] = min(99, round(100 * (i - 1 + min(1, frac)) / n))
+    past, now_ = w.get("past", i - 1), w.get("now", 1)
+    job["overall"] = min(99, round(100 * (past + now_ * min(1, frac)) / max(w.get("plan") or job.get("steps_total") or 1, past + now_)))
 
 def set_stage(job, stage):
     """The job's current step (e.g. "texture klein (1/2)"). A helper script's own stages are shown under it."""
@@ -1006,6 +1018,8 @@ def set_stage(job, stage):
         job["step"] = job["stage"] = stage
         job["step_i"] = (job.get("step_i") or 0) + 1
         job["steps_total"] = max(job.get("steps_total") or 1, job["step_i"])
+        w = job.setdefault("weight", {"plan": job["steps_total"], "past": job["step_i"] - 1, "now": 0})
+        w.update(past=w["past"] + w["now"], now=QUICK if quick(job, stage) else 1)
         job["progress"] = job["sub_i"] = job["sub_n"] = None
         update_overall(job)
         save()
@@ -1105,8 +1119,8 @@ def run_once(job, cmd, logfile, extra_env=None):
                             if set(info) - {"stage", "n", "of"}: lf.write(line + "\n")       # what the step found out: boards.py reads it back from the log
                         except ValueError:
                             lf.write(line + "\n")
-                        continue
-                    lf.write(line + "\n")
+                        lf.flush(); continue
+                    lf.write(line + "\n"); lf.flush()       # so the log can be read while it runs
                     m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
                     with lock:
                         if m and m.re.pattern.startswith("(Sampling"):
@@ -1198,7 +1212,7 @@ def work():
         job = None if low else next((j for j in state["jobs"] if j["status"] == "queued"), None)
         if job:
             job.update(status="running", started=now(), stage="starting", step=None, progress=None, step_i=0, sub_i=None, sub_n=None, overall=0,
-                       steps_total=plan_steps(job), error=None, log=[])
+                       steps_total=plan_steps(job), weight={"plan": plan_weight(job), "past": 0, "now": 0}, error=None, log=[])
             job.pop("cancel", None); job.pop("retries", None)
             current["job"] = job
             save()

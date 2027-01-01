@@ -120,13 +120,27 @@ def run_triposg():
     canvas = Image.new("RGBA", (side, side), (255, 255, 255, 255))
     canvas.alpha_composite(crop, ((side - crop.size[0]) // 2, (side - crop.size[1]) // 2))
     image = canvas.convert("RGB").resize((512, 512), Image.LANCZOS)
-    progress("sampling")
+    pipe.set_progress_bar_config(disable=True)               # sampled() says it instead, as server.py reads it: "Sampling: 40%"
+    progress("sampling", n=1, of=2)
     steps_ = a.steps or int(os.environ.get("STEPS", "30"))
     depth = max(7, min(10, int(round(np.log2(max(a.octree, 128))))))   # octree 256 -> 256^3 grid, 512 -> 512^3
+    # Reading out the surface: a coarse grid first, then the points near the surface (about a fifth as many)
+    parts_, meter = iter([(0, 80), (80, 20)]), {}
+    plain = pipe.vae._decode
+    def _decode(z, sampled_points, num_chunks=50000, **kw):
+        lo, span = next(parts_, (100, 0)); meter.update(lo=lo, span=span, done=0, of=max(1, -(-sampled_points.shape[1] // num_chunks)))
+        return plain(z, sampled_points, num_chunks=num_chunks, **kw)
+    pipe.vae._decode = _decode
+    def chunk_done(*_):
+        torch.cuda.synchronize(); meter["done"] += 1         # without waiting, the count runs ahead of the card
+        pct = meter["lo"] + meter["span"] * min(1, meter["done"] / meter["of"])
+        if int(pct) != meter.get("said"): meter["said"] = int(pct); print(f"Decoding: {int(pct)}%", flush=True)
+    pipe.vae.decoder.register_forward_hook(chunk_done)
     def sampled(p, i, t, kw):                                # the shape is decided: the card is free for reading out its surface
+        torch.cuda.synchronize(); print(f"Sampling: {100 * (i + 1) // steps_}% (step {i + 1} of {steps_}, {time.time()-t0:.0f}s)", flush=True)
         if i == steps_ - 1:
             print(f"shape sampled at {time.time()-t0:.0f}s ({a.tokens} tokens), peak VRAM {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB", flush=True)
-            p.transformer.to("cpu"); p.image_encoder_dinov2.to("cpu"); torch.cuda.empty_cache(); progress("decoding")
+            p.transformer.to("cpu"); p.image_encoder_dinov2.to("cpu"); torch.cuda.empty_cache(); progress("decoding", n=2, of=2)
         return kw
     out = pipe(image=image, generator=torch.Generator(device="cuda").manual_seed(a.seed),
                num_inference_steps=steps_, guidance_scale=a.guidance, num_tokens=a.tokens, callback_on_step_end=sampled,
@@ -197,7 +211,8 @@ def swap_in(mod, *_a, **_k):
                 other.to("cpu"); other._on_gpu = False
         torch.cuda.empty_cache()
         to_gpu(mod); mod._on_gpu = True
-        progress({id(pipe.conditioner): "encoding", id(pipe.model): "sampling", id(pipe.vae): "decoding"}[id(mod)])
+        stage, half = {id(pipe.conditioner): ("encoding", {}), id(pipe.model): ("sampling", {"n": 1, "of": 2}), id(pipe.vae): ("decoding", {"n": 2, "of": 2})}[id(mod)]
+        progress(stage, **half)
 for m in parts:
     m.register_forward_pre_hook(swap_in, with_kwargs=True)
 pipe.device = torch.device("cuda")
