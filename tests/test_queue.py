@@ -55,6 +55,7 @@ try:
     for n in (1, 2): S.set_substage(d, {"stage": "part", "n": n, "of": 2}); at(); at(50); at(100)
     S.set_stage(d, "reducing to 20000 faces"); at(); S.set_stage(d, "finishing (1/1)"); at(); check(d["steps_total"] == 3 and pct == sorted(pct) and pct[2] in range(22, 27) and pct[6] >= 95, f"3D: the percentage follows the time it takes {pct}")
     j = job("bar", "print('Sampling: 40% (step 20 of 50, 300s)', flush=True);import time;time.sleep(1.5)"); until(lambda: j.get("progress") == 40, 5); check(j.get("progress") == 40, "TripoSG's own count is read"); check("Sampling: 40%" in open(j["dir"] + "/step.log", encoding="utf-8").read(), "and the log is current while it runs"); until(lambda: ended(j))
+    j = job("loads", "print('|####| 180/180 - 2.15GB/s');print('|==>   |  4/16 -  20.10s/it - ETA 04:00', flush=True);import time;time.sleep(1.5)"); seen = set(); until(lambda: (seen.add(j.get("progress")), ended(j))[1]); check(seen - {None} == {25}, f"loading the model isn't counted as drawing {seen}")
     setting(max_attempts=1); j = job("once", flaky("once", 2)); until(lambda: ended(j)); check(j["status"] == "failed" and tries("once") == 1, "max_attempts 1: no retry")
     setting(max_attempts=4); j = job("four", flaky("four", 4)); until(lambda: ended(j)); check(j["status"] == "done" and tries("four") == 4, "max_attempts 4")
     j = job("refused", f"import sys;open({T + '/refused'!r},'a').write('x');sys.exit({S.REFUSED})"); until(lambda: ended(j)); check(j["status"] == "failed" and tries("refused") == 1, "an input that can't work isn't tried again")

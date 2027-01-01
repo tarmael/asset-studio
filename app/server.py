@@ -1121,7 +1121,7 @@ def run_once(job, cmd, logfile, extra_env=None):
                             lf.write(line + "\n")
                         lf.flush(); continue
                     lf.write(line + "\n"); lf.flush()       # so the log can be read while it runs
-                    m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-", line)
+                    m = re.search(r"(Sampling|Decoding)\S*:\s+(\d+)%", line) or re.search(r"\|\s*(\d+)/(\d+)\s*-\s*[\d.]+\s*(?:s/it|it/s)", line)     # (not the bar for loading the model: that one counts GB/s)
                     with lock:
                         if m and m.re.pattern.startswith("(Sampling"):
                             job["progress"] = int(m.group(2))
