@@ -50,6 +50,10 @@ RUN pip install --no-cache-dir "mcp==2.4.0"
 # so updating it is stop, git pull, start.
 # Plenty of VRAM: keep the whole shape model on the GPU (RESIDENT_GB is only a cap)
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 RESIDENT_GB=64
+# Blender (GPL): adjusts shapes before they are textured. Official build, pinned in the script; the libraries are what it needs without a screen
+COPY scripts/get_blender.py /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libice6 libxkbcommon0 libegl1 libgl1 \
+ && rm -rf /var/lib/apt/lists/* && python /tmp/get_blender.py /opt/blender && rm /tmp/get_blender.py && ln -s /opt/blender/blender /usr/local/bin/blender && blender -b --version
 # read by the updater: raise docker/IMAGE_VERSION when app/ starts to need something new in the image
 COPY docker/IMAGE_VERSION /etc/asset-studio-image
 WORKDIR /opt/asset-studio/app

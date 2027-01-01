@@ -114,6 +114,10 @@ RUN pip install --no-cache-dir --no-deps "spandrel==0.4.2" && pip install --no-c
 # TORCH_BLAS_PREFER_HIPBLASLT=0: hipBLASLt has no kernels for older cards, so use rocBLAS
 ENV HY3DGEN_MODELS=/models/Hunyuan U2NET_HOME=/data/cache/rembg PYTHONUNBUFFERED=1 TORCH_BLAS_PREFER_HIPBLASLT=0 \
     MIOPEN_USER_DB_PATH=/data/cache/miopen MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen
+# Blender (GPL): adjusts shapes before they are textured. Official build, pinned in the script; the libraries are what it needs without a screen
+COPY scripts/get_blender.py /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libice6 libxkbcommon0 libegl1 libgl1 \
+ && rm -rf /var/lib/apt/lists/* && python /tmp/get_blender.py /opt/blender && rm /tmp/get_blender.py && ln -s /opt/blender/blender /usr/local/bin/blender && blender -b --version
 # read by the updater: raise docker/IMAGE_VERSION when app/ starts to need something new in the image
 COPY docker/IMAGE_VERSION /etc/asset-studio-image
 WORKDIR /opt/asset-studio/app

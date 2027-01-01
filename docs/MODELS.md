@@ -130,7 +130,7 @@ own environment (`/audio/<env>/bin/python`, built by `docker/Dockerfile.audio`) 
 | Profile | Licence | Notes |
 |---|---|---|
 | `ace-step` | MIT | ACE-Step 1.5 turbo, 8 steps. Caption = style; lyrics with `[verse]`/`[chorus]` tags, empty = instrumental. Runs without its 5 Hz LM (less VRAM). |
-| `stable-audio` | Stability AI Community (free under US$1M revenue) | Stable Audio 3 Small SFX. Gated download: token in `models/audio/hf/token`, then rerun the download script. |
+| `stable-audio` | Stability AI Community (free under US$1M revenue) | Stable Audio 3 Small SFX. Gated download: accept its terms on its page, then `hf auth login` on the computer that downloads (or put a token in `models/audio/hf/token`) and rerun the download script. |
 | `kokoro` | Apache-2.0 | 82M, fast; `voices` lists the presets shown in the UI (first letter = language: a US, b UK English). |
 | `chatterbox` | MIT | Give a 5–10 s reference `.wav` path (inside `/studio`) to clone a voice. |
 

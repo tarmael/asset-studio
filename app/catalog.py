@@ -8,8 +8,10 @@ import json, os, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 GET = "models.bat get" if os.name == "nt" else "bash scripts/download-models.sh"     # how to get a model without the page
 ROOT = os.environ.get("MODELS_ROOT", "/models")
+# every texture method (app/texture3d.py) renders and bakes with Hunyuan3D's own code, so its licence counts whatever drew the picture
+RENDERER = {"name": "Tencent Hunyuan Community (renderer code)", "sell": "limited", "not_in": ["the EU", "the UK", "South Korea"],
+            "note": "The colours were put on with Hunyuan3D's code. Free under 1M monthly users. Not in the EU, UK or South Korea."}
 UNKNOWN = {"name": "unknown", "sell": "unknown", "note": "Not in the studio's list of models: check its licence yourself."}
-OWN = {"name": "MIT (Asset Studio)", "sell": "yes", "note": ""}
 _seen = {}                      # model or path -> (when, what is missing); the page asks every few seconds
 
 def _load():
@@ -53,9 +55,10 @@ def model_of(sec, name, cfg):
 def licence(sec, name, cfg):
     prof = ((cfg.get(sec) or {}).get("profiles") or {}).get(name)
     if prof and prof.get("licence"): return UNKNOWN | prof["licence"] if isinstance(prof["licence"], dict) else UNKNOWN | {"name": str(prof["licence"])}
-    if sec == "m2t" and prof and prof.get("method") == "project": return OWN
+    if sec == "m2t" and prof and prof.get("method") == "project": return RENDERER
     m = model_of(sec, name, cfg)
-    return MODELS[m]["licence"] if m else UNKNOWN
+    lic = MODELS[m]["licence"] if m else UNKNOWN
+    return RENDERER if sec == "m2t" and lic["sell"] == "yes" else lic          # klein's repaint is baked with the same code
 
 def _gone(rel):
     """True if a file isn't there, or is a cut-off download."""

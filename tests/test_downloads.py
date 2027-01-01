@@ -66,6 +66,7 @@ try:
     g = cfg(); del g["i2m"]["profiles"]["triposg"]; del g["audio"]; json.dump(g, open(CFG, "w"))
     get("triposg"); check(done("triposg") and cfg()["i2m"]["profiles"]["triposg"] == man["models"]["triposg"]["profiles"]["i2m"]["triposg"], f"a 3D model missing from config.json is added: {dl('triposg')}")
     get("kokoro"); check(done("kokoro") and "kokoro" in cfg()["audio"]["profiles"], "and an audio model, with its section")
+    os.environ["HF_TOKEN_PATH"] = T + "/hf-login"; check(D.gm.token() == "", "no token yet"); open(T + "/hf-login", "w").write("hf_login_1\n"); check(D.gm.token() == "hf_login_1", "a login with `hf auth login` is found"); os.remove(T + "/hf-login")
     r = get("stable-audio"); check(r.status_code == 409 and "terms" in r.json()["detail"], "a model with terms asks for a token first")
     check(c.post("/api/models/token", json={"token": "../x y"}).status_code == 400, "nonsense isn't a token"); r = c.post("/api/models/token", json={"token": "test_only_1"}); f = T + "/models/audio/hf/token"
     check((os.name == "nt" or os.stat(f).st_mode & 0o777 == 0o600) and "test_only_1" not in r.text + c.get("/api/models").text, "it is kept private"); asked.clear(); get("stable-audio"); check(done("stable-audio") and all(a[2] == "Bearer test_only_1" for a in asked), f"and used: {dl('stable-audio')} {set(a[2] for a in asked)}")

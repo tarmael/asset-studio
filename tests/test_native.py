@@ -25,6 +25,18 @@ try:
     p = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time;subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);print(1,flush=True);time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True)
     p.stdout.readline(); plat.kill_tree(p, force=True); check(p.wait(10) is not None, "a model run can be stopped")
 
+    # Blender: unpacked whole or not at all, and the same one in every install
+    import get_blender as gb, tarfile, zipfile
+    for ext in (".tar.xz", ".zip"):
+        box = j(T, "blender-9-" + ext[1:3]); os.makedirs(box); open(j(box, os.path.basename(gb.program(""))), "w").close(); arc = j(T, "b" + ext)
+        if ext == ".zip":
+            with zipfile.ZipFile(arc, "w") as z: z.write(gb.program(box), "blender-9/" + os.path.basename(gb.program(box)))
+        else:
+            with tarfile.open(arc, "w:xz") as t: t.add(box, "blender-9")
+        gb.unpack(arc, j(T, "bl")); check(gb.here(j(T, "bl")) and not os.path.exists(j(T, "bl.new")), f"Blender unpacks from {ext}")
+    os.remove(j(T, "bl", "asset-studio-version")); check(not gb.here(j(T, "bl")), "one without its mark is fetched again")
+    check(all("get_blender.py /opt/blender" in open(os.path.join(REPO, "docker", n), encoding="utf-8").read() for n in ("Dockerfile.nvidia", "Dockerfile.rocm", "Dockerfile.rocm-dev")), "the containers use the same script")
+
     # the installer: right downloads, and the versions the Dockerfiles use
     docker = {n: open(os.path.join(REPO, "docker", n), encoding="utf-8").read() for n in ("Dockerfile.nvidia", "Dockerfile.rocm", "Dockerfile.audio")}
     ref = re.search(r"SDCPP_REF=(\w+)", docker["Dockerfile.nvidia"])[1]; check(all(ref[:7] in f for l in native.SD_FILES.values() for f, _ in l if f.startswith("sd-")), "stable-diffusion.cpp is the version of the Dockerfiles")

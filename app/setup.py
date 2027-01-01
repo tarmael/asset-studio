@@ -56,7 +56,7 @@ def plan(make, sell, region):
     if "3d" in make:
         if plat.NO_3D: notes.append(plat.NO_3D_TEXT + ". So no 3D models are listed.")
         else:
-            if region: notes.append("For 3D, use TripoSG for the shape and Project for the colours: Project needs no download, and neither has limits on selling. It makes shapes from one picture only, so the turnaround's 3D step isn't available.")
+            if region: notes.append("For 3D, TripoSG makes the shape, and it may be sold anywhere. But every way the studio has to colour a shape, Project too, uses code from Hunyuan3D, whose licence leaves out the EU, the UK and South Korea. To sell there, colour it in another program for now. TripoSG works from one picture, so the turnaround's 3D step isn't available.")
             if ram and ram < RAM_3D: notes.append(f"This computer has {ram:.0f} GB of ordinary memory. We recommend 32 GB for 3D: with less it may be slow or stop. Try one model before you plan around it.")
             if gb < 7.5: notes.append("3D needs a graphics card with about 8 GB or more.")
     if "audio" in make and not os.path.isdir(plat.AUDIO):

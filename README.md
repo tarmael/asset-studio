@@ -134,7 +134,7 @@ Each check or update is a job in the queue: it waits its turn, never overlaps an
 into its data folder (`asset-studio/system/updates/`), checks that it starts, then replaces its own process; the container isn't restarted. A version that fails to start three times is dropped for the
 one before it. Your `config.json` is left alone, so models added to the shipped one don't appear by themselves.
 
-The image holds the GPU software and the third-party model code, which an update can't change. If a version needs
+The image holds the GPU software, Blender and the third-party model code, which an update can't change. If a version needs
 a newer image, the Updates page says so; then, with the queue empty:
 
 ```bash
@@ -161,12 +161,12 @@ Get the code (`git clone`, or on GitHub **Code → Download ZIP** and unpack it,
 | Download models from the command line | `models.bat plan`, `models.bat get klein` | `bash scripts/download-models.sh` |
 
 You only need an up-to-date graphics driver. The installer finds your card and puts everything (its own Python, PyTorch, stable-diffusion.cpp's
-ready-made build, the 3D models' code) into `native/`: about 14 GB for NVIDIA, 20 GB for AMD, 5 GB for pictures only. Nothing goes anywhere else, and
+ready-made build, the 3D models' code, Blender) into `native/`: about 16 GB for NVIDIA, 22 GB for AMD, 7 GB for pictures only. Nothing goes anywhere else, and
 no administrator rights are needed; deleting `native/` removes it. If it stops half-way, run it again. It ends with a summary (also in
 `native/INSTALLED.txt`), and on Windows offers a desktop shortcut; `start.bat --shortcut` makes one later. The first time you open the studio,
 **First steps** asks what you want to make, whether you sell it and where, and suggests the models to download.
 
-Options for the installer: `--audio` adds music, sound effects and narration (8 GB more); `--gpu nvidia`, `rx7000`, `rx9000`, `strix` or `none` when it
+Options for the installer: `--audio` adds music, sound effects and narration (8 GB more); `--no-blender` leaves Blender out (1.5 GB); `--gpu nvidia`, `rx7000`, `rx9000`, `strix` or `none` when it
 picked the wrong card. For starting: `--lan` lets other computers on your network in (otherwise only this one can open it), `--port 8000`, `--no-browser`.
 
 What is different from the container:
@@ -365,7 +365,9 @@ Other things to tune:
 | Qwen-Image-2.1 | Qwen Research | **No**: research and evaluation only |
 | TripoSG | MIT | Yes, anywhere |
 | Hunyuan3D-2.1, 2mv, 2.0 Paint, 2.1 Paint | Tencent Hunyuan Community | Royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: output can't be used, distributed or displayed there |
-| Project texturing, finishing, materials, bones, clean topology | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
+| Finishing, materials, bones, clean topology | this repo (MIT) | Yes, anywhere (the picture's own model counts too) |
+| Every texture method, **Project and klein repaint too** | Tencent Hunyuan Community | They run Hunyuan3D's renderer code, so the same limits: **not in the EU, UK or South Korea** |
+| Blender | GPL | Yes, anywhere: its licence doesn't cover what you make with it |
 | RealESRGAN x4 (upscaling) | BSD-3-Clause | Yes, anywhere |
 | ACE-Step 1.5, Chatterbox | MIT | Yes, anywhere |
 | Kokoro | Apache-2.0 | Yes, anywhere |
@@ -374,7 +376,7 @@ Other things to tune:
 The studio works from the same list (`scripts/models.json`) and shows it under Settings → Models and disk and in every pack.
 From 16 GB of VRAM up, klein 9B is ticked instead of 4B: untick it for anything you want to sell.
 
-For a game sold worldwide, the clear route is klein → TripoSG (or a turnaround with the Hunyuan
-view-set model, if you'll never sell in those regions) → Project texturing.
+For a game sold worldwide, klein → TripoSG is clear for the **shape**. Texturing isn't yet: earlier versions of this page said Project was, which was
+wrong. A texture step without Hunyuan3D's code is being made; until then, colour such models in another program.
 
 This repository's own code is MIT licensed (see `LICENSE`); the models keep their own licences above.

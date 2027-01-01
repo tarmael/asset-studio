@@ -40,9 +40,13 @@ def usual(tier):
 
 def token():
     if os.environ.get("HF_TOKEN"): return os.environ["HF_TOKEN"].strip()
-    try:
-        with open(at("audio/hf/token")) as f: return f.read().strip()
-    except OSError: return ""
+    home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
+    for p in (at("audio/hf/token"), os.environ.get("HF_TOKEN_PATH") or os.path.join(home, "token")):      # the second is where `hf auth login` keeps it
+        try:
+            with open(p) as f:
+                if t := f.read().strip(): return t
+        except OSError: pass
+    return ""
 
 def original(dest):
     """The file as it was downloaded: patched files keep the original next to them."""

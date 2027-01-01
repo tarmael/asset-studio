@@ -136,11 +136,12 @@ The maps are worked out from the colours, so they suit stylised and painted text
 |---|---|---|
 | FLUX.2 klein | Apache-2.0 | Yes, anywhere |
 | TripoSG (`triposg`) | MIT | Yes, anywhere |
-| Project texturing, finishing, materials | this app's own code (MIT) | Yes, anywhere |
+| Finishing, materials | this app's own code (MIT) | Yes, anywhere |
+| Every texture method, Project too | runs Hunyuan3D's renderer code | As Hunyuan3D, below |
 | Hunyuan3D 2.1 / 2mv / Paint | Tencent Hunyuan Community | Yes, royalty-free under 1M monthly users, but **not in the EU, UK or South Korea**: their output can't be used, distributed or displayed there |
 | Qwen-Image-2.1 | non-commercial | No |
 
-For a game sold worldwide, the fully clear route is klein → TripoSG → Project texturing.
+For a game sold worldwide, klein → TripoSG is clear for the shape. Texturing is not yet: every method, Project and klein repaint too, runs Hunyuan3D's renderer code, and its licence leaves out the EU, the UK and South Korea.
 
 ## How stable-diffusion.cpp works
 

@@ -16,6 +16,7 @@ Nothing is installed outside native/, and nothing needs administrator rights: de
 library, the models and config/ are the same folders the container uses, so you can change between the two.
 """
 import argparse, hashlib, json, os, re, shutil, signal, socket, subprocess, sys, tarfile, threading, time, urllib.request, webbrowser, zipfile
+import get_blender
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); WIN = os.name == "nt"
 N = os.path.join(ROOT, "native"); STATE = os.path.join(N, "install.json"); PY = "3.12"
@@ -166,7 +167,7 @@ def install(a):
     say(f"Your card: {name}. Installing for: {kind}")
     if kind == "none": print("   Pictures, asset ripping, materials, rigging and packs. No 3D shapes or texturing: those need an NVIDIA card, or an AMD RX 7000,\n"
                              "   RX 9000 or Strix Halo. If that is what you have, run this again with --gpu nvidia, rx7000, rx9000 or strix." + ("" if WIN else "\n   An RX 5000 or 6000 can do 3D in the container (README)."))
-    need, free = {"nvidia": 14, "none": 5}.get(kind, 20) + (8 if a.audio else 0), shutil.disk_usage(ROOT).free / 1e9
+    need, free = {"nvidia": 14, "none": 5}.get(kind, 20) + (0 if a.no_blender else 2) + (8 if a.audio else 0), shutil.disk_usage(ROOT).free / 1e9
     if not old and free < need: raise Problem(f"this needs about {need} GB of disk space, and {free:.0f} GB is free (the models come on top)")
     if WIN and len(ROOT) > 90: print(f"   Note: {ROOT} is a long path, and Windows has a limit. If files go missing below, move the studio to a shorter one, like C:\\AssetStudio.")
     if old.get("gpu") not in (None, kind): shutil.rmtree(VENV, ignore_errors=True); shutil.rmtree(at("audio"), ignore_errors=True); note(torch=None)
@@ -176,6 +177,9 @@ def install(a):
     say("Python packages"); uv("pip", "install", "-p", VENV, *PACKAGES); uv("pip", "install", "-p", VENV, "--no-deps", "spandrel==0.4.2")
     say("stable-diffusion.cpp"); get_sd(kind)
     if kind != "none": say("Code of the 3D models (Tencent's and TripoSG's own licences: README, Licences)"); get_code()
+    blender = not a.no_blender and old.get("blender") is not False or a.blender
+    if blender and not get_blender.here(at("blender")): say("Blender (adjusts shapes before they are textured)"); z = fetch(get_blender.URL, get_blender.SHA); get_blender.unpack(z, at("blender")); os.remove(z)
+    note(blender=blender)
     audio = a.audio or old.get("audio", False)
     if audio: say("Audio"); get_audio(kind)
     for d in ("asset-studio/inbox/images", "asset-studio/inbox/models", "asset-studio/inbox/textures", "asset-studio/library", "asset-studio/boards", "asset-studio/jobs", "asset-studio/system", "models"):
@@ -195,6 +199,7 @@ def environment(port=29995, host="127.0.0.1"):
          "HF_MODULES_CACHE": os.path.join(data, "cache", "hf-modules"), "U2NET_HOME": os.path.join(data, "cache", "rembg"), "RESIDENT_GB": "64",
          "IMAGE_VERSION_FILE": at("IMAGE_VERSION"), "PORT": str(port), "HOST": host, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
     if s.get("gpu") in AMD: e |= {"MIOPEN_USER_DB_PATH": os.path.join(data, "cache", "miopen"), "MIOPEN_CUSTOM_CACHE_DIR": os.path.join(data, "cache", "miopen")}
+    if os.path.isfile(get_blender.program(at("blender"))): e["BLENDER"] = get_blender.program(at("blender"))
     e["PATH"] = os.pathsep.join([at("bin", "sd"), os.path.dirname(python_in(VENV)), os.environ.get("PATH", "")])
     return {k: v for k, v in os.environ.items() if k not in ("ASSET_STUDIO_BASE", "PYTHONHOME", "PYTHONPATH")} | e
 
@@ -202,6 +207,7 @@ def summary(done):
     """How the install went, printed at the end and kept in native/INSTALLED.txt."""
     s = state(); checks = s.get("checks") or {}; good, bad = [n for n, ok in checks.items() if ok], [n for n, ok in checks.items() if not ok]
     left = [] if s.get("audio") else [f"audio: {'install.bat' if WIN else './install.sh'} --audio adds it"]
+    if s.get("blender") is False: left.append(f"Blender: {'install.bat' if WIN else './install.sh'} --blender adds it")
     if s.get("gpu") == "none": left.insert(0, "3D shapes and texturing: they need an NVIDIA card, or an AMD RX 7000, RX 9000 or Strix Halo")
     lines = ["ASSET STUDIO IS INSTALLED" if done else "ASSET STUDIO IS INSTALLED, BUT NOT EVERYTHING WORKS", f"  Folder:         {ROOT}", f"  Graphics card:  {s.get('card') or 'not found'} (installed for: {s.get('gpu')})",
              f"  Working:        {', '.join(good) or 'nothing'}"] + ([f"  FAILED:         {', '.join(bad)} (the reasons are above, under Checking)"] if bad else []) + [f"  Not installed:  {x}" for x in left] + \
@@ -300,6 +306,7 @@ def check():
     todo = [(n, [python_in(VENV), "-c", c] if c else [at("bin", "sd", "sd-cli" + (".exe" if WIN else "")), "--version"]) for n, c in LOADS.items()
             if kind != "none" or n in ("the studio", "pictures")]
     if state().get("audio"): todo += [("audio " + n, [python_in(at("audio", n)), "-c", c]) for n, c in (("tts", "import torchaudio, kokoro, chatterbox"), ("sa3", "import torchaudio, stable_audio_3"), ("ace", "import torchaudio, acestep"))]
+    if state().get("blender"): todo.append(("Blender", [get_blender.program(at("blender")), "-b", "--version"]))
     for n, cmd in todo:
         try: r = subprocess.run(cmd, env=env, cwd=ROOT, capture_output=True, text=True, errors="replace", timeout=400); ok = r.returncode == 0; out = (r.stdout + r.stderr).strip().splitlines()
         except (OSError, subprocess.TimeoutExpired) as e: ok, out = False, [str(e)]
@@ -310,7 +317,7 @@ def check():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest="do", required=True)
-    i = sub.add_parser("install"); i.add_argument("--gpu", choices=["auto", "nvidia", *AMD, "none"], default="auto"); i.add_argument("--audio", action="store_true"); i.add_argument("--shortcut", action="store_true")
+    i = sub.add_parser("install"); i.add_argument("--gpu", choices=["auto", "nvidia", *AMD, "none"], default="auto"); i.add_argument("--audio", action="store_true"); i.add_argument("--no-blender", action="store_true"); i.add_argument("--blender", action="store_true"); i.add_argument("--shortcut", action="store_true")
     s = sub.add_parser("start"); s.add_argument("--lan", action="store_true"); s.add_argument("--port", type=int, default=29995); s.add_argument("--no-browser", action="store_true"); s.add_argument("--shortcut", action="store_true"); s.add_argument("--reset-password", metavar="NAME")
     sub.add_parser("check"); sub.add_parser("models", add_help=False)
     a, rest = p.parse_known_args()
