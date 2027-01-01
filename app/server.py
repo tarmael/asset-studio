@@ -795,7 +795,7 @@ def run_3d(job):
         else:
             cmd += ["--image", job["inputs"]["image"]]
         tuned = job_tune(job, "i2m", sname); fields = tuning.i2m_fields(prof)
-        for k in ("steps", "octree", "guidance", "seed"):
+        for k in ("steps", "octree", "guidance", "tokens", "seed"):
             v = next((x for x in (tuned.get(k), p.get(k), prof.get(k)) if x not in (None, "")), None)
             if v not in (None, ""): cmd += ["--" + k, str(v)]
         t0 = time.time()

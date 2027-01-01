@@ -38,7 +38,9 @@ def i2m_fields(prof):
            F("guidance", "Image strength (guidance)", "float", "How closely the shape follows the picture.", 5.0, min=0, max=30, step=0.5),
            F("octree", "Shape detail (octree)", "choice", "Resolution the surface is read out at. Higher: finer detail, slower, more memory.", 256,
              choices=[128, 192, 256, 384, 512])]
-    if prof.get("code") != "triposg":
+    if prof.get("code") == "triposg":
+        out.append(F("tokens", "Shape tokens", "choice", "How many pieces the shape is described with. More can keep small parts, such as fingers, apart; slower, more memory.", 2048, choices=[1024, 2048, 3072, 4096]))
+    else:
         out += [F("chunks", "Decoder chunk", "int", "Points decoded at once. Lower it if decoding runs out of memory.", 20000, "CHUNKS", min=1000, max=500000, step=1000),
                 F("flashvdm", "Fast decoder", "bool", "Only refines near the surface. Off: much slower, occasionally cleaner.", True, "FLASHVDM")]
     return out

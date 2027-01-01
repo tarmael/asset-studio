@@ -29,6 +29,7 @@ for v in ("front", "back", "left", "right"):
 ap.add_argument("--steps", type=int)
 ap.add_argument("--octree", type=int, default=int(os.environ.get("OCTREE", "256")))
 ap.add_argument("--guidance", type=float, default=5.0)
+ap.add_argument("--tokens", type=int, default=2048, help="TripoSG: how many pieces the shape is described with")
 ap.add_argument("--seed", type=int, default=1234)
 # which model: normally filled in from an "i2m" profile in config.json
 ap.add_argument("--code", choices=["hy3dshape", "hy3dgen", "triposg"],
@@ -122,8 +123,13 @@ def run_triposg():
     progress("sampling")
     steps_ = a.steps or int(os.environ.get("STEPS", "30"))
     depth = max(7, min(10, int(round(np.log2(max(a.octree, 128))))))   # octree 256 -> 256^3 grid, 512 -> 512^3
+    def sampled(p, i, t, kw):                                # the shape is decided: the card is free for reading out its surface
+        if i == steps_ - 1:
+            print(f"shape sampled at {time.time()-t0:.0f}s ({a.tokens} tokens), peak VRAM {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB", flush=True)
+            p.transformer.to("cpu"); p.image_encoder_dinov2.to("cpu"); torch.cuda.empty_cache(); progress("decoding")
+        return kw
     out = pipe(image=image, generator=torch.Generator(device="cuda").manual_seed(a.seed),
-               num_inference_steps=steps_, guidance_scale=a.guidance,
+               num_inference_steps=steps_, guidance_scale=a.guidance, num_tokens=a.tokens, callback_on_step_end=sampled,
                use_flash_decoder=False, dense_octree_depth=depth - 1, hierarchical_octree_depth=depth)
     v, f = out.samples[0]
     if v is None: sys.exit("TripoSG: the decoder found no surface")
