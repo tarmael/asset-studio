@@ -456,6 +456,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
     <textarea id="editprompt" placeholder="Make the armour gold and add a red cape. Keep the pose, face and background the same."></textarea>
     <div class="hint" id="edithint">Say what must stay the same. Call the pictures "image 1", "image 2"…: <i>give the knight in image 1 the helmet from image 2</i>.
       FLUX 3 wants the whole finished picture described, not just the change.</div>
+    <div class="hint warn" id="editrefs" role="status" hidden></div>
     <label>Models</label>
     <div class="checks" id="editmodels"></div>
     <label class="inline" id="editlorabox" hidden title="Keeps the picture closer to the original"><input type="checkbox" id="editlora"> Consistency LoRA (klein 9B only)</label>
@@ -1522,9 +1523,16 @@ $("#chardel").onclick = async () => {
 const editPics = [null, null, null, null];
 const showEdit = () => { setWs("visual"); showTab("edit"); window.scrollTo({top: 0, behavior: "smooth"}) };
 function editSet(i, pic) {
-  editPics[i] = pic; const el = $(`[data-edit="${i}"]`);
+  editPics[i] = pic; editRefs(); const el = $(`[data-edit="${i}"]`);
   el.classList.toggle("has", !!pic); el.style.backgroundImage = pic ? `url("${typeof pic === "string" ? fileUrl(pic) : URL.createObjectURL(pic)}")` : "";
 }
+// a reference nobody mentions gets copied whole, pose and background too: say so before it is queued
+function editRefs() {
+  const text = $("#editprompt").value, loose = editPics.filter(Boolean).map((_, i) => i + 1).slice(1).filter(n => !new RegExp(`\\b(image|picture|photo) ?${n}\\b`, "i").test(text)), el = $("#editrefs");
+  el.hidden = !(editPics[0] && loose.length && text.trim());
+  if (!el.hidden) el.textContent = `The prompt doesn't say what image ${loose.join(" and image ")} is for. Some models then copy it whole, or put it in place of your own picture. Name what to take from it, and what to leave: "the felt skin and eyes of image ${loose[0]}, not its pose, clothes or background".`;
+}
+$("#editprompt").addEventListener("input", editRefs);
 function editAccept(files, i) {            // the first file goes in the box it was dropped on, the rest in the empty ones
   files = [...files].filter(f => f.type.startsWith("image/")); if (!files.length) return toast("Those aren't pictures");
   editSet(i, files.shift());

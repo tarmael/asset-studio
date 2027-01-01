@@ -190,6 +190,14 @@ def scenario(me):
     def material():
         tab("visual"); p.locator('[data-tab="mat"]').click(); p.locator('[data-matmode="photo"]').click(); choose(p.locator("#matdrop").click, T + "/scene.png"); shown("#matcrop img, #matcrop canvas"); p.wait_for_timeout(300)
         js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]
+    def edit():
+        tab("visual"); p.locator('[data-tab="edit"]').click(); note = p.locator("#editrefs")
+        for i in (0, 1): choose(p.locator(f'[data-edit="{i}"]').click, T + "/scene.png")
+        p.locator("#editprompt").fill("Make me look like the puppet"); note.wait_for(); assert "image 2" in note.inner_text(), "a reference the prompt leaves out is pointed out"
+        p.locator("#editprompt").fill("Give image 1 the felt skin of Image 2"); note.wait_for(state="hidden")
+        p.locator("#editprompt").fill("Make it red"); note.wait_for(); p.locator('[data-edit="1"] .x').click(); note.wait_for(state="hidden")
+        js = me.queue(p.locator("#editgo").click); assert any(j["params"].get("edit") and j["status"] == "done" for j in js), js
+        p.locator('[data-edit="0"] .x').click(); p.locator("#editprompt").fill("")
     def upload():
         tab("home"); p.locator("#fup").click(); p.locator("#upfile").set_input_files(T + "/crate.obj"); modal.get_by_role("button", name="Upload").click(); modal.wait_for(state="hidden", timeout=30000)
         shown('#home [data-exmenu]'); p.locator("#history .job.done", has_text="crate").first.locator(".jl").click(); p.locator("#res-models .card.found", has_text="crate").wait_for(); tab("home")
@@ -303,7 +311,7 @@ def scenario(me):
         finally: p.unroute("**/api/models/*/download"); os.rmdir(T + "/models")
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
-                     ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("upload a model and export it for Godot", upload),
+                     ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("edit a picture with a reference", edit), ("upload a model and export it for Godot", upload),
                      ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("settings: licences, report, password, sign-in choices", settings), ("it fits a phone", phone), ("the first time: three questions, then the models that suit you", first)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest

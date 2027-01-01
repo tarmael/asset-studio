@@ -255,6 +255,7 @@ async def edit_image(ctx: Context, prompt: str, images: list[str] | None = None,
                      tune: dict | None = None, consistency: bool = False) -> dict:
     """Queue an edit of an existing picture: the prompt says what to change, and what must stay the same. The original is
     kept. Up to 4 pictures: the first is the one that is changed, the others are references ("the hat from image 2").
+    Say what to take from each reference and what to leave ("not its pose, clothes or background"): one that isn't mentioned tends to be copied whole.
     images: studio paths (from a job's outputs) or, local server only, files on this computer. images_base64: pictures of
     your own as base64, added after images. models: image_editing names from list_models. size: "1024x1024", empty = the
     shape of the first picture. consistency: add the consistency LoRA (klein 9B, if downloaded). FLUX 3 models work best with a description of the whole finished picture."""
