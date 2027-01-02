@@ -53,6 +53,7 @@ ap.add_argument("--area", help="repaint-area: JSON {points: [[x, y, z, radius], 
                 "brush spheres in the coordinates of a model with those bounds (the finished copy); none = whole model")
 ap.add_argument("--strength", type=float, default=0.6, help="repaint-area: 1 = repaint freely, lower keeps more of the current texture")
 ap.add_argument("--views", type=int, default=0, help="repaint-area: most camera angles to paint (0 = 3 for an area, 6 for the whole model)")
+ap.add_argument("--painted", help="repaint: folder with front/back/left/right.png painted earlier; only bake them")
 ap.add_argument("--sd-args", default="[]", help="JSON list: sd-cli model flags for klein/qwen")
 ap.add_argument("--faces", type=int, default=int(os.environ.get("PAINT_FACES", "40000")))
 ap.add_argument("--keep-mesh", action="store_true", help="don't clean or reduce the mesh: it was laid in quads (remesh.py), and that would break them")
@@ -212,9 +213,15 @@ def normal_view(view):
 
 def clay_view(view):
     """Plain light-grey clay shading (no colour hints for the image model to copy)."""
-    n = np.asarray(pipe.render.render_normal(0, AZIM[view], use_abs_coor=False, return_type="pl").convert("RGB")).astype(np.float32) / 127.5 - 1
+    # the mesh is cut apart where the texture is: shaded piece by piece, every cut shows as a crease that isn't there
+    at = np.unique(np.round(np.asarray(pipe.render.vtx_pos.cpu()), 5), axis=0, return_inverse=True)[1].ravel(); real = trimesh.geometry.mean_vertex_normals
+    trimesh.geometry.mean_vertex_normals = lambda vertex_count, faces, face_normals, **k: real(vertex_count=at.max() + 1, faces=at[np.asarray(faces)], face_normals=np.asarray(face_normals), **k)[at]
+    try: n = np.asarray(pipe.render.render_normal(0, AZIM[view], use_abs_coor=False, return_type="pl").convert("RGB")).astype(np.float32) / 127.5 - 1
+    finally: trimesh.geometry.mean_vertex_normals = real
     bg = (np.abs(n - 1).sum(-1) < 0.05)
-    light = np.array([-0.35, 0.45, 0.82]); light /= np.linalg.norm(light)
+    # In these normals x points to the picture's left and z away from the camera. (Lit as if z came towards it, the model was one
+    # near-black shape without a face: the image model had to guess where the eyes go, and took a side for a front.)
+    light = np.array([0.35, 0.45, -0.82]); light /= np.linalg.norm(light)
     shade = np.clip((n * light).sum(-1), 0, 1) * 0.65 + 0.3
     img = np.repeat((shade * 235)[..., None], 3, -1)
     img[bg] = 255
@@ -224,6 +231,7 @@ def mesh_mask(view):
     n = np.asarray(normal_view(view)).astype(int)
     return (np.abs(n - 255).sum(-1) > 6)      # background renders pure white
 
+MATCH = {}         # view -> how well the last picture's outline covered the model's, before it was bent to it (0..1)
 CONF = {}          # view image id -> per-pixel confidence (0..1), used by the bake
 _KEEP = []         # every image keyed in CONF/MIRRORED stays alive, so Python never reuses its id for another
                    # image (a reused id handed one view another view's mask: half a back left unpainted)
@@ -300,6 +308,7 @@ def fit_to_mesh(img_rgba, view, warp=True):
     am2 = rgba[..., 3] > 128
     iou1 = (am2 & mm).sum() / max((am2 | mm).sum(), 1)
     print(f"  {view}: overlap {iou0:.2f} after fit, {iou1:.2f} after warp", flush=True)
+    MATCH[view] = iou0
     # confidence: covered by the image, fading in from its edge (edges carry background halo)
     # (edges carry background halo; it grows with how far the picture was enlarged: 2 source pixels)
     e = max(2, int(round(2 * sc)))
@@ -311,6 +320,29 @@ def fit_to_mesh(img_rgba, view, warp=True):
     filled = cv2.inpaint(small, cv2.resize(hole, (256, 256), interpolation=cv2.INTER_NEAREST), 6, cv2.INPAINT_TELEA)
     rgb[hole > 0] = cv2.resize(filled, (R, R), interpolation=cv2.INTER_LINEAR)[hole > 0]
     out = Image.fromarray(rgb)
+    CONF[id(out)] = conf; _KEEP.append(out)
+    return out
+
+def sit(img, view):
+    """A matching outline says nothing about the face inside it: a model that repaints a grey render keeps the outline and draws the eyes,
+    nose and mouth where it likes. Shift the painted view until its features sit on the modelled ones (the grey render shows where those
+    are), then fill what the shift uncovered at the edge with the colour next to it. Returns a new picture with its own CONF."""
+    from paint6 import settle, spread
+    conf = CONF[id(img)]; R = conf.shape[0]; M = mesh_mask(view)
+    rgb = np.asarray(img).astype(np.float32) / 255; W = np.dstack([rgb, (conf > 0.5).astype(np.float32)])
+    dx, dy = settle(W, np.asarray(clay_view(view).resize((R, R))).astype(np.float32) / 255, M)
+    w = M.astype(np.float32); raw = dx * w, dy * w
+    for soft in (12, 20, 30, 45):                    # a face squeezed or folded is worse than one a little off: as smooth as it takes
+        k = cv2.GaussianBlur(w, (0, 0), soft * R / 1024) + 1e-3; dx, dy = (cv2.GaussianBlur(x, (0, 0), soft * R / 1024) / k for x in raw)
+        fold = ((1 + np.gradient(dx, axis=1)) * (1 + np.gradient(dy, axis=0)) - np.gradient(dx, axis=0) * np.gradient(dy, axis=1))[M]
+        if np.percentile(fold, 0.1) > 0.45 and np.percentile(fold, 99.9) < 1.9: break
+    else:
+        print(f"  {view}: its features can't be moved onto the shape without tearing, left where they were painted", flush=True); return img
+    gy, gx = np.mgrid[:R, :R].astype(np.float32); W = cv2.remap(W, gx + dx, gy + dy, cv2.INTER_LINEAR)
+    good = W[..., 3] > 0.99
+    if not good.any(): return img
+    iy, ix = spread(good); out = Image.fromarray((W[iy, ix, :3].clip(0, 1) * 255).astype(np.uint8))
+    print(f"  {view}: moved by up to {np.hypot(dx, dy)[M].max() / R * 100:.1f}% to sit on the shape", flush=True)
     CONF[id(out)] = conf; _KEEP.append(out)
     return out
 
@@ -929,30 +961,40 @@ extra_refs = {v: getattr(a, v) for v in ("back", "left", "right") if getattr(a, 
 want = (a.prompt.strip() + ". ") if a.prompt.strip() else ""
 side_words = {"front": "front view", "back": "back view, seen from behind", "left": "side view of its left side",
               "right": "side view of its right side"}
-views = {}
-for i, v in enumerate(("front", "back", "left", "right")):
-    progress(f"painting {v} view", n=i + 1, of=4)
+NEED = 0.7        # a painted view whose outline covers less of the model's than this shows another pose: a person's side came back as a front with both arms out (0.2), good views are 0.85 and up
+vdir = os.path.splitext(a.output)[0] + "_views"; os.makedirs(vdir, exist_ok=True)
+def painted(v, n, again=False):
+    """One side painted by the image model -> where the picture is. again: the second try, without the painted front, whose pose it may have copied."""
     render = os.path.join(work, f"{v}_render.png"); clay_view(v).save(render)
     refs = [ref, render]
     if v in extra_refs: refs.append(extra_refs[v])
-    if "front" in views: refs.append(os.path.join(work, "front_painted.png"))
+    agreed = "front" in views and not again
+    if agreed: refs.append(os.path.join(work, "front_painted.png"))
     prompt = (f"Image 1 shows a character. Image 2 is an unpainted grey clay sculpture of the same character, "
               f"{side_words[v]}. Paint the clay sculpture in image 2 so it looks exactly like the character in image 1: "
               f"the same skin colour, eye colour, clothing colours, materials and markings, each on the matching body part"
-              + (" (the painted front view in the last image shows the agreed colours)" if "front" in views else "")
+              + (" (the painted front view in the last image shows the agreed colours)" if agreed else "")
               + f". {want}Keep the exact outline, pose, proportions and camera angle of image 2; only change the "
               "surface colours. No grey clay left. Even, flat studio lighting. Plain white background.")
     out = os.path.join(work, f"{v}_painted.png")
-    cmd = ["sd-cli", "-p", prompt, "-o", out, "-W", str(R), "-H", str(R), "-s", str(a.seed + i)]
+    cmd = ["sd-cli", "-p", prompt, "-o", out, "-W", str(R), "-H", str(R), "-s", str(a.seed + n + (10 if again else 0))]
     for r in refs: cmd += ["-r", r]
     cmd += sd_args
     print(" ".join(cmd[:6]) + " ...", flush=True)
     rc = subprocess.run(cmd).returncode
-    if rc != 0 or not os.path.exists(out):
-        sys.exit(f"sd-cli failed on the {v} view (exit {rc})")
-    fitted = fit_to_mesh(cutout(Image.open(out)), v)
-    if fitted is None: sys.exit(f"nothing usable in the {v} view")
-    views[v] = fitted
-    vdir = os.path.splitext(a.output)[0] + "_views"; os.makedirs(vdir, exist_ok=True)
-    Image.open(out).save(os.path.join(vdir, f"{v}.png"))   # keep the painted views to look at
+    if rc != 0 or not os.path.exists(out): sys.exit(f"sd-cli failed on the {v} view (exit {rc})")
+    Image.open(out).save(os.path.join(vdir, f"{v}{'_2' if again else ''}.png"))   # keep the painted views to look at
+    return out
+views = {}
+for i, v in enumerate(("front", "back", "left", "right")):
+    progress(f"painting {v} view", n=i + 1, of=4)
+    for again in (False, True):
+        kept = os.path.join(a.painted, f"{v}.png") if a.painted else None          # (baking again from views painted earlier)
+        if kept and again: break
+        fitted = fit_to_mesh(cutout(Image.open(kept or painted(v, i, again))), v)
+        if fitted is not None and MATCH[v] >= NEED: views[v] = sit(fitted, v); break
+        print(f"  {v}: the painted view shows another pose than the model ({MATCH.get(v, 0):.0%} of the outline matches)", flush=True)
+    if v not in views:
+        if v == "front": sys.exit("the front could not be painted to match the model, two tries: use another texture method")
+        print(f"  {v}: left out, its surface is coloured from the other views", flush=True)
 bake(views)

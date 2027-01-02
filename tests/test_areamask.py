@@ -102,4 +102,23 @@ with tempfile.TemporaryDirectory() as t:
     st = am.preview(os.path.join(here, "models", "test_cube.glb"), {"points": [[3, 3, 3, 0.2]]}, os.path.join(t, "q"))
     check(st["too_small"], "preview: a brush off the model is flagged (the job would refuse it)")
 
+# texture3d.py's grey render and face fitting. The script itself needs Tencent's renderer, so its functions are taken out of it
+import ast, types
+tree = ast.parse(open(os.path.join(here, "..", "app", "texture3d.py"), encoding="utf-8").read())
+def take(name, **around):
+    exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name], []), "texture3d.py", "exec"), around); return around[name]
+g = (np.mgrid[:200, :200] - 99.5) / 80; r2 = (g ** 2).sum(0); ball = r2 < 1          # a ball, in that renderer's camera: x to the picture's left, z away from you
+n = np.where(ball[..., None], np.dstack([-g[1], -g[0], -np.sqrt(np.clip(1 - r2, 0, 1))]), 1)
+pipe = types.SimpleNamespace(render=types.SimpleNamespace(vtx_pos=types.SimpleNamespace(cpu=lambda: np.eye(3)), render_normal=lambda *_, **k: Image.fromarray(((n + 1) * 127.5).round().astype(np.uint8))))
+c = np.asarray(take("clay_view", np=np, Image=Image, trimesh=trimesh, pipe=pipe, AZIM={"front": 0})("front"))[..., 0].astype(int)
+check(c[100, 100] > 190 and c[60, 70] > c[140, 130] + 60 and c[0, 0] == 255, f"the grey render is lit from the front, upper left: {c[100, 100]}, {c[60, 70]} against {c[140, 130]}")
+import cv2, paint6
+M = np.zeros((256, 256), bool); M[20:236, 40:216] = True; im = Image.fromarray(np.full((256, 256, 3), 120, np.uint8)); said = []
+def sit(dx, dy):
+    conf = {id(im): M.astype(np.float32)}; real = paint6.settle; paint6.settle = lambda *a: (dx.astype(np.float32), dy.astype(np.float32))
+    try: return take("sit", np=np, cv2=cv2, Image=Image, CONF=conf, _KEEP=[], mesh_mask=lambda v: M, clay_view=lambda v: im)(im, "front"), conf
+    finally: paint6.settle = real
+z = np.zeros((256, 256)); out, conf = sit(z + 5, z); check(out is not im and id(out) in conf and np.asarray(out).min() > 110, "a shifted view is filled up to its edge")
+check(sit(40 * np.sin(np.arange(256) / 6)[None] + z, z)[0] is im, "a shift that would fold the face is not used")
+
 print("all passed" if not fails else f"{fails} failed"); sys.exit(1 if fails else 0)

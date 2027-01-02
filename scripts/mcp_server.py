@@ -507,6 +507,20 @@ async def queue_pause(ctx: Context) -> dict:
 
 
 @mcp.tool()
+async def studio_version(ctx: Context) -> dict:
+    """Which version the studio runs, which channel it follows, and whether a newer one is known (needs System administrator)."""
+    return await get(ctx, "/api/update")
+
+
+@mcp.tool()
+async def update_studio(ctx: Context, check_only: bool = False) -> dict:
+    """Update the studio to the newest version of the channel it follows (needs System administrator). Only when your user asked for it.
+    It waits its turn in the queue, then the studio restarts: calls fail for a minute or so, and waiting jobs stay in the queue.
+    Afterwards compare studio_version. check_only: just look whether there is a newer version."""
+    return await post(ctx, "/api/update/" + ("check" if check_only else "now"))
+
+
+@mcp.tool()
 async def view_image(ctx: Context, path: str) -> Image:
     """Look at a generated image (a studio path from a job's outputs: .png/.jpg/.webp)."""
     r = await call(ctx, "GET", "/file", params={"path": path})
