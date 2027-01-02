@@ -907,7 +907,7 @@ def run_texturing(job, mesh, refs, methods, prompt):
         full_prompt = " ".join(x for x in (prof.get("prompt", ""), prompt) if x)
         if full_prompt and not own: cmd += ["--prompt", full_prompt]
         if own:
-            cmd += ["--use-refs", prof.get("use_refs") or "all", "--steps", str(prof.get("steps") or 20), "--min-free-gb", str(prof.get("min_free_gb", 0)),
+            cmd += ["--use-refs", prof.get("use_refs") or "all", "--metal", prof.get("metal") or "model", "--steps", str(prof.get("steps") or 20), "--min-free-gb", str(prof.get("min_free_gb", 0)),
                     "--extra-free-gb", str(system_cfg().get("free_ram_extra_gb") or 0)]
         if method == "hunyuan":
             cmd += ["--paint-model", prof.get("paint_model", "hunyuan3d-paint-v2-0-turbo"),

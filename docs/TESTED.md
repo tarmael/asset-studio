@@ -23,6 +23,7 @@ GPU profile `8gb`, PyTorch 2.17 and ROCm 10.4 (AMD's development builds), Python
 | Texture | Hunyuan3D-2.0 Paint turbo | not recorded | 5 GB |
 | Texture | Hunyuan3D-2.0 Paint full | not recorded | 6.3 GB |
 | Texture | Hunyuan3D-2.1 Paint, 512 px views, 30 steps | about 40 min | 6.5 GB |
+| Texture | Kandinsky3D-tex, 20 steps, card limited to 62 W | 66 min | 6.6 GB |
 
 Known not to fit: Paint 2.1 with 768 px views runs out of memory on 8 GB.
 

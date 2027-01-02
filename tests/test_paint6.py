@@ -34,12 +34,19 @@ check(near(c["front"][0], (51,) * 3) and near(c["top"][0], (255, 0, 255)) and le
 k = {n: int(np.argmin([np.abs(v[0] / 255 - q).max() for q in paint])) for n, v in c.items()}; check(all(k[n] == i for n, i in P.SIDE.items()), f"left is the model's own left, and your pictures go to the same side {k}")
 check(near(colours({"front": red})["front"][0], (230, 20, 20)) and near(colours({"back": red})["back"][0], (230, 20, 20)), "your picture goes straight on"); check(near(colours({"front": pic(1000, 400, (230, 20, 20))})["front"][0], (51,) * 3), "one of another shape is left out")
 
+o = trimesh.load(T + "/out.glb", force="mesh", process=False); check(np.abs((o.vertex_normals[o.faces] * o.face_normals[:, None]).sum(2)).min() > .99, "a block's edges stay hard")
+ball = trimesh.creation.icosphere(3); ball.export(T + "/ball.glb"); P.prepare(T + "/ball.glb", 40000, 256, False).export(T + "/b2.glb", include_normals=True); b = P.load_mesh(T + "/b2.glb")
+check(len(b.vertices) > len(ball.vertices) and (b.vertex_normals * P.unit(b.vertices)).sum(1).min() > .995, "a ball stays smooth across its texture's cuts, also after saving")
+maps[..., 3] = .95; maps[..., 4] = .5; P.bake(m, g, maps, {}, 256, T + "/out.glb", "none"); mr = np.asarray(trimesh.load(T + "/out.glb", force="mesh").visual.material.metallicRoughnessTexture.convert("RGB"))
+check(mr[..., 2].max() == 0 and mr[..., 1].min() >= 203, "'none' leaves nothing metal"); rng = np.random.default_rng(1); flat = .3 + rng.normal(0, .01, 20000); shiny = .35 + rng.normal(0, .15, 20000)
+check(P.follow(flat, shiny)(flat).std() < .03 and abs(P.follow(flat, shiny)(flat).mean() - .35) < .01, "a shiny picture changes the colour of matt paint, and doesn't make it blotchy")
+
 # what the queue starts
 cfg = S.config(); check(not S.check_config(cfg) and S.DEFAULT_M2T["profiles"]["kandinsky"] == cfg["m2t"]["profiles"]["kandinsky"] == catalog.MODELS["kandinsky3d-tex"]["profiles"]["m2t"]["kandinsky"], "the profile is the same everywhere")
 check(catalog.licence("m2t", "kandinsky", cfg)["sell"] == "yes" and S.absent("m2t", "kandinsky", cfg), "it may be sold anywhere, and is left out until it is downloaded"); ran = []
 def fake(job, cmd, logfile, env=None): ran.append((cmd, env)); open(cmd[3], "w").close(); return 0
-S.run_logged = fake; S.job_tune = lambda job, sec, name: {"steps": 12, "use_refs": "front", "uv_padding": 5, "size": 1024}; shutil.copy(T + "/box.glb", T + "/thing.glb")
+S.run_logged = fake; S.job_tune = lambda job, sec, name: {"steps": 12, "use_refs": "front", "metal": "none", "uv_padding": 5, "size": 1024}; shutil.copy(T + "/box.glb", T + "/thing.glb")
 job = {"id": "x", "name": "t", "kind": "texture", "dir": T, "params": {}, "outputs": [], "status": "running"}; S.run_texturing(job, T + "/thing.glb", {"front": "f.png", "back": "b.png"}, ["kandinsky"], "words"); cmd, env = ran[0]; arg = lambda k: cmd[cmd.index(k) + 1]
-check(cmd[1].endswith("paint6.py") and "--method" not in cmd and "--prompt" not in cmd and [arg(x) for x in ("--steps", "--use-refs", "--size", "--front", "--back")] == ["12", "front", "1024", "f.png", "b.png"] and env.get("UV_PADDING") == "5", f"the settings reach the program {cmd[4:]} {env}")
+check(cmd[1].endswith("paint6.py") and "--method" not in cmd and "--prompt" not in cmd and [arg(x) for x in ("--steps", "--use-refs", "--metal", "--size", "--front", "--back")] == ["12", "front", "none", "1024", "f.png", "b.png"] and env.get("UV_PADDING") == "5", f"the settings reach the program {cmd[4:]} {env}")
 check(job["outputs"] and job["outputs"][0]["method"] == "kandinsky", "and the result is kept")
 shutil.rmtree(T, ignore_errors=True); print("\n" + ("all good" if not fails else f"{len(fails)} failed")); sys.exit(bool(fails))

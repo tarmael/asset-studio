@@ -52,6 +52,7 @@ def m2t_fields(prof):
     if method == "views":
         return [STEPS | {"default": 20},
                 F("use_refs", "Your pictures go straight on", "choice", "all: every picture. front: only the front one. none: they only show the model what to paint.", "all", choices=["all", "front", "none"]),
+                F("metal", "Metal parts", "choice", "model: the model decides what is metal. It can take dark skin for bronze. none: nothing is metal, for people, animals, cloth, wood and stone.", "model", choices=["model", "none"]),
                 F("min_free_gb", "Free RAM needed to start (GB)", "float", "Refuses to start below this, instead of being killed half-way. 0 = don't check.", 0, hw=True, min=0, max=4096, step=1),
                 F("seed", "Texture seed", "int", "Blank = random. Keep one to repeat a result.", min=0, max=2**31 - 1),
                 F("size", "Texture size (px)", "choice", "Width of the texture image.", 2048, choices=ATLAS),

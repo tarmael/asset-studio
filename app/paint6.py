@@ -13,7 +13,7 @@ import argparse, glob, hashlib, json, math, os, random, sys, time
 import numpy as np, trimesh
 from numba import njit
 from PIL import Image
-from scipy.ndimage import binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, label, map_coordinates, maximum_filter
+from scipy.ndimage import binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter
 from scipy.spatial import cKDTree
 import plat
 from finish3d import load_mesh, progress
@@ -54,6 +54,15 @@ def proj(p, k, r=R): a, b, d = CAM[k]; return np.stack([(.5 + p @ a) * r - .5, (
 def unit(x): return x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-9)
 def spread(good): return distance_transform_edt(~good, return_distances=False, return_indices=True)     # every pixel -> the nearest good one
 
+def shade(v, f, sharp=50):
+    """Normals for a mesh cut into texture islands: smooth across the cuts, hard where two faces really meet at an angle."""
+    from scipy.sparse import csr_matrix
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); at = np.unique(np.round(v / (np.ptp(v, axis=0).max() + 1e-9), 6), axis=0, return_inverse=True)[1].ravel()
+    who = f.ravel(); face = np.repeat(np.arange(len(f)), 3); own = unit(np.stack([np.bincount(who, n[face, i], len(v)) for i in range(3)], 1)); u = unit(n)
+    a = csr_matrix((np.ones(len(v)), (np.arange(len(v)), at))); b = csr_matrix((np.ones(len(who)), (at[who], face)), shape=(a.shape[1], len(f))); i, j = (a @ b).nonzero()
+    near = (own[i] * u[j]).sum(1) > np.cos(np.radians(sharp)); i, j = i[near], j[near]; s = np.stack([np.bincount(i, n[j, k], len(v)) for k in range(3)], 1)
+    return unit(np.where((np.abs(s).sum(1) > 0)[:, None], s, own))
+
 def prepare(path, faces, size, keep):
     """One mesh with texture coordinates. Small loose bits go and a dense mesh is reduced, unless it was laid out by hand."""
     import pymeshlab, xatlas
@@ -71,7 +80,7 @@ def prepare(path, faces, size, keep):
     po = xatlas.PackOptions(); po.resolution, po.padding, po.bilinear, po.blockAlign = size, int(os.environ.get("UV_PADDING", "2")), True, True
     at.generate(xatlas.ChartOptions(), po); vm, idx, uv = at[0]
     say(f"mesh: {n} -> {len(idx)} faces, {at.chart_count} texture islands")
-    return trimesh.Trimesh(m.vertices[vm], idx, vertex_normals=nr[vm], visual=trimesh.visual.TextureVisuals(uv=uv), process=False)
+    return trimesh.Trimesh(m.vertices[vm], idx, vertex_normals=shade(m.vertices[vm], idx.astype(np.int64)), visual=trimesh.visual.TextureVisuals(uv=uv), process=False)
 
 # ---------------------------------------------------------------- your pictures
 def cutout(path):
@@ -222,23 +231,34 @@ def lay(pic, v, f, P, N, k, name, H=1536):
     near = map_coordinates(D, [uy, ux], order=1); trust = (Q[:, 2] > z[yi, xi] - .008) * rim(z, M, .02, 10)[yi, xi] * np.clip((N @ CAM[k, 2] - .2) / .3, 0, 1) * np.clip(near / (8 * px), 0, 1)
     return np.stack([map_coordinates(c[..., i], [uy, ux], order=1) for i in range(3)], 1), trust
 
-def bake(m, g, maps, pics, size, out):
+def follow(x, want, bins=24):
+    """A curve that takes painted levels x to what your picture has in the same spots: the average there, so it shifts colours
+    and never makes a flat area blotchy, as matching the two spreads did with a shiny picture and matt paint."""
+    e = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)))
+    if len(e) < 3: d = float(np.mean(want) - np.mean(x)); return lambda v: np.clip(v + d, 0, 1)
+    i = np.clip(np.searchsorted(e, x, "right") - 1, 0, len(e) - 2); n = np.bincount(i, minlength=len(e) - 1); ok = n > 0
+    a, b = (np.bincount(i, y, len(e) - 1)[ok] / n[ok] for y in (x, want)); b = np.maximum.accumulate(b)
+    return lambda v: np.clip(np.interp(v, a, b) + np.minimum(v - a[0], 0) + np.maximum(v - a[-1], 0), 0, 1)
+
+def bake(m, g, maps, pics, size, out, metal="model"):
     v, f, uv = world(m), np.asarray(m.faces), np.asarray(m.visual.uv); nr = turned(m.vertex_normals)
     fid, B, _ = raster(np.stack([uv[:, 0] * size - .5, (1 - uv[:, 1]) * size - .5, np.zeros(len(uv))], 1), f, size, size); ok = fid >= 0; t = f[fid[ok]]; b = B[ok][..., None]
-    P, N = (v[t] * b).sum(1), unit((nr[t] * b).sum(1)); col, W = np.zeros((len(P), 6)), np.zeros(len(P))
+    P, N = (v[t] * b).sum(1), unit((nr[t] * b).sum(1)); col, W = np.zeros((len(P), 9)), np.zeros(len(P))         # 6-8: the colours without their detail
     for k in range(6):
-        mask = g["mask"][k]; z = raster(proj(v, k), f, R, R)[2]; D = distance_transform_edt(mask); i = spread(D > 1.5); im = maps[k][i[0], i[1]]
+        mask = g["mask"][k]; z = raster(proj(v, k), f, R, R)[2]; D = distance_transform_edt(mask); i = spread(D > 1.5); im = maps[k][i[0], i[1]]; im = np.concatenate([im, gaussian_filter(im[..., :3], (5, 5, 0))], -1)
         q = proj(P, k); x, y = np.clip(q[:, 0], 0, R - 1), np.clip(q[:, 1], 0, R - 1); xi, yi = np.rint(x).astype(int), np.rint(y).astype(int); cos = np.clip(N @ CAM[k, 2], 0, 1)
         w = (q[:, 2] > z[yi, xi] - .012) * rim(z, mask, .03, 14)[yi, xi] * np.where(cos > .15, cos, 0) ** 4 * np.clip(D[yi, xi] / 5, 0, 1)
-        col += w[:, None] * np.stack([map_coordinates(im[..., i], [y, x], order=1) for i in range(6)], 1); W += w
+        col += w[:, None] * np.stack([map_coordinates(im[..., i], [y, x], order=1) for i in range(9)], 1); W += w
     good = W > .01; col[good] /= W[good][:, None]; left = np.ones(len(P)); mine = np.zeros((len(P), 3))
     for name, pic in pics.items():
         r = lay(pic, v, f, P, N, SIDE[name], name)
         if r is None: continue
         c, trust = r; s = good & (trust > .8)
         if name == "front" and s.sum() > 500:             # the painted colours follow your picture's, learnt where both are known
-            lo = lambda x: np.quantile(x, np.linspace(.01, .99, 33))
-            for i in range(3): col[:, i] = np.interp(col[:, i], np.maximum.accumulate(lo(col[s, i])) + np.arange(33) * 1e-6, lo(c[s, i]))
+            # only the broad colours move. The painted detail stays as light and dark; its own hue only where that really changes (an edge)
+            broad, fine = col[good, 6:], col[good, :3] - col[good, 6:]; Y = np.array([.3, .59, .11]); hue = fine - (fine @ Y)[:, None]
+            new = np.stack([follow(col[s, 6 + i], c[s, i])(broad[:, i]) for i in range(3)], 1); light = ((broad + fine) @ Y + .04) / (broad @ Y + .04)
+            col[good, :3] = (new * light.clip(.5, 1.7)[:, None] + np.sign(hue) * np.maximum(np.abs(hue) - .08, 0)).clip(0, 1)
         take = trust * left; mine += c * take[:, None]; left -= take
     col[:, :3] = mine + col[:, :3] * left[:, None]; good |= left < .5
     say(f"{100 * (1 - left).mean():.0f}% of the surface from your pictures, {100 * good.mean():.0f}% coloured directly"); bad = np.flatnonzero(~good)
@@ -247,15 +267,16 @@ def bake(m, g, maps, pics, size, out):
         gi = np.flatnonzero(good); gi = gi[::max(1, len(gi) // 60000)]; cell = np.round(P[bad] / (.004 if len(bad) > 800000 else .0012)).astype(np.int64); cell -= cell.min(0)
         _, one, inv = np.unique(cell @ np.array([1, 4096, 4096 * 4096]), return_index=True, return_inverse=True); dist, i = cKDTree(P[gi]).query(P[bad][one], k=min(6, len(gi)), workers=4)
         dist, i = dist.reshape(len(one), -1), i.reshape(len(one), -1); w = 1 / (dist + 1e-6); col[bad] = ((col[gi][i] * w[..., None]).sum(1) / w.sum(1, keepdims=True))[inv.ravel()]
-    T = np.zeros((size, size, 6)); T[ok] = col; i = spread(ok); T = (T[i[0], i[1]].clip(0, 1) * 255).astype("uint8")
+    if metal == "none": col[:, 3] = 0; col[:, 4] = np.maximum(col[:, 4], .8)      # skin, cloth, wood: dark skin is easily taken for bronze
+    T = np.zeros((size, size, 6)); T[ok] = col[:, :6]; i = spread(ok); T = (T[i[0], i[1]].clip(0, 1) * 255).astype("uint8")
     mr = np.stack([np.full((size, size), 255, "uint8"), T[..., 4], T[..., 3]], -1)                 # glTF: green = roughness, blue = metal
     mat = trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(T[..., :3]), metallicRoughnessTexture=Image.fromarray(mr), metallicFactor=1.0, roughnessFactor=1.0, name="asset")
-    trimesh.Trimesh(m.vertices, f, vertex_normals=m.vertex_normals, visual=trimesh.visual.TextureVisuals(uv=uv, material=mat), process=False).export(out)
+    trimesh.Trimesh(m.vertices, f, vertex_normals=m.vertex_normals, visual=trimesh.visual.TextureVisuals(uv=uv, material=mat), process=False).export(out, include_normals=True)
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("mesh"); ap.add_argument("output"); ap.add_argument("--model", required=True)
     for s in SIDE: ap.add_argument("--" + s)
-    ap.add_argument("--use-refs", choices=["all", "front", "none"], default="all"); ap.add_argument("--steps", type=int, default=20); ap.add_argument("--seed", type=int, default=-1, help="-1: any")
+    ap.add_argument("--use-refs", choices=["all", "front", "none"], default="all"); ap.add_argument("--metal", choices=["model", "none"], default="model"); ap.add_argument("--steps", type=int, default=20); ap.add_argument("--seed", type=int, default=-1, help="-1: any")
     ap.add_argument("--faces", type=int, default=40000); ap.add_argument("--size", type=int, default=2048); ap.add_argument("--keep-mesh", action="store_true")
     ap.add_argument("--min-free-gb", type=float, default=0); ap.add_argument("--extra-free-gb", type=float, default=0); a = ap.parse_args()
     if not a.front: refuse("a front picture is needed")
@@ -278,14 +299,14 @@ def main():
     progress("preparing the shape", at=0, to=2)
     front = cutout(a.front)
     if not (np.asarray(front)[..., 3] > 128).any(): refuse("nothing could be cut out of the front picture")
-    if not os.path.exists(at("mesh.glb")): prepare(a.mesh, a.faces, a.size, a.keep_mesh).export(at("part.glb")); os.replace(at("part.glb"), at("mesh.glb"))
+    if not os.path.exists(at("mesh.glb")): prepare(a.mesh, a.faces, a.size, a.keep_mesh).export(at("part.glb"), include_normals=True); os.replace(at("part.glb"), at("mesh.glb"))
     m = load_mesh(at("mesh.glb")); g = guides(m, front)
     if not os.path.exists(at("cond.pt")): progress("reading the shape and your picture", at=2, to=5); torch.save(encode(a.model, g), at("part.pt")); os.replace(at("part.pt"), at("cond.pt"))
     progress("painting six views", at=5, to=94); x = paint(a.model, torch.load(at("cond.pt"), weights_only=True), a.steps, old["seed"], at("latent.pt"), dev)
     progress("developing the views", at=94, to=97); maps = decode(a.model, x)
     Image.fromarray((np.concatenate([np.concatenate([*maps[..., i:i + 3]], 1) for i in (0, 3)]) * 255).astype("uint8")).save(at("painted.png"))
     progress("baking", at=97, to=100); pics = {} if a.use_refs == "none" else {"front": front} | ({s: cutout(getattr(a, s)) for s in ("back", "left", "right") if getattr(a, s)} if a.use_refs == "all" else {})
-    bake(m, g, maps, pics, a.size, a.output)
+    bake(m, g, maps, pics, a.size, a.output, a.metal)
     for n in ("cond.pt", "latent.pt", "mesh.glb", "work.json"):
         if os.path.exists(at(n)): os.remove(at(n))
     say(f"textured {a.output}"); progress("done", seconds=round(time.time() - t0))
