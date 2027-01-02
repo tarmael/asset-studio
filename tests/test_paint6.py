@@ -41,6 +41,15 @@ maps[..., 3] = .95; maps[..., 4] = .5; P.bake(m, g, maps, {}, 256, T + "/out.glb
 check(mr[..., 2].max() == 0 and mr[..., 1].min() >= 203, "'none' leaves nothing metal"); rng = np.random.default_rng(1); flat = .3 + rng.normal(0, .01, 20000); shiny = .35 + rng.normal(0, .15, 20000)
 check(P.follow(flat, shiny)(flat).std() < .03 and abs(P.follow(flat, shiny)(flat).mean() - .35) < .01, "a shiny picture changes the colour of matt paint, and doesn't make it blotchy")
 
+# a face drawn a little too high and too narrow is moved onto the painted one, which follows the shape
+def face(h, cy, wide):
+    y, x = np.mgrid[:h, :h] / h; im = np.full((h, h, 3), .8, np.float32)
+    for dx, dy, r in ((-.07 * wide, -.05, .022), (.07 * wide, -.05, .022), (0, .02, .018), (0, .08, .03)): im[((x - .5 - dx) ** 2 + (y - cy - dy) ** 2) < r * r] = .15
+    return im
+M = np.zeros((1024, 1024), bool); M[100:920, 200:820] = True; W = np.dstack([face(1024, .48, .9), M]).astype(np.float32); dx, dy = P.settle(W, face(512, .5, 1), M); spot = lambda x, y: (x * 1024 + dx[int(y * 1024), int(x * 1024)], y * 1024 + dy[int(y * 1024), int(x * 1024)])
+off = [np.hypot(*(np.array(spot(x, y)) / 1024 - w)) for x, y, w in ((.43, .45, (.437, .43)), (.57, .45, (.563, .43)), (.5, .52, (.5, .5)), (.5, .58, (.5, .56)))]
+check(max(off) < .006, f"a drawn face is moved onto the modelled one (at most {max(off) * 100:.1f}% off, was 2.1%)"); check(np.hypot(dx, dy).max() <= .0301 * 1024, "and nothing is moved far")
+
 # what the queue starts
 cfg = S.config(); check(not S.check_config(cfg) and S.DEFAULT_M2T["profiles"]["kandinsky"] == cfg["m2t"]["profiles"]["kandinsky"] == catalog.MODELS["kandinsky3d-tex"]["profiles"]["m2t"]["kandinsky"], "the profile is the same everywhere")
 check(catalog.licence("m2t", "kandinsky", cfg)["sell"] == "yes" and S.absent("m2t", "kandinsky", cfg), "it may be sold anywhere, and is left out until it is downloaded"); ran = []

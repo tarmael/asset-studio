@@ -219,7 +219,24 @@ def rim(z, M, jump, wide):
     """0 at the edge of something nearer (a hand in front of the hip), 1 away from it: paint right there may belong to the nearer thing."""
     zz = np.where(M, z, -9.); return np.clip(distance_transform_edt(~((maximum_filter(zz, size=3) - zz > jump) & M)) / wide - .15, 0, 1)
 
-def lay(pic, v, f, P, N, k, name, H=1536):
+def settle(W, paint, M, most=.03):
+    """Matching outlines isn't enough for a face: the drawn eyes, nose and mouth must sit on the modelled ones. The painted view
+    follows the shape, so your picture (W, laid by its outline) is shifted bit by bit until it looks the same. -> (dx, dy) per pixel."""
+    import cv2
+    H = len(M); u = H / 2048; gy, gx = np.mgrid[:H, :H].astype(np.float32); Y = np.array([.3, .59, .11], np.float32); M1 = M.astype(np.float32); blur = lambda x, s: cv2.GaussianBlur(x, (0, 0), max(s * u, .5))
+    def even(g, w, s):                                    # light and contrast of the neighbourhood taken out: only the shapes count
+        n = blur(w, s) + 1e-3; mu = blur(g * w, s) / n; return np.clip(128 + 55 * (g - mu) / (np.sqrt(blur((g - mu) ** 2 * w, s) / n) + .02) * w, 0, 255).astype("uint8")
+    K = blur(cv2.resize(paint.astype(np.float32), (H, H), interpolation=cv2.INTER_CUBIC) @ Y, 2); W = W.astype(np.float32); fx = fy = np.zeros((H, H), np.float32)
+    def moved(fx, fy): w = cv2.remap(W, gx + fx, gy + fy, 1); return blur(w[..., :3] @ Y, 3), (w[..., 3] > .5).astype(np.float32)
+    D = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM); D.setFinestScale(1); D.setPatchSize(16); D.setPatchStride(4); D.setVariationalRefinementAlpha(40)
+    for s, soft in ((40, 30), (24, 16), (16, 10)):
+        g, a = moved(fx, fy); fl = D.calc(even(K, M1, s), even(g, a, s), None); w = M1 * a; n = blur(w, soft) + 1e-3; dx, dy = blur(fl[..., 0] * w, soft) / n, blur(fl[..., 1] * w, soft) / n
+        fx, fy = cv2.remap(fx, gx + dx, gy + dy, 1) + dx, cv2.remap(fy, gx + dx, gy + dy, 1) + dy
+    far = np.hypot(fx, fy); k = np.minimum(1, most * H / (far + 1e-6)); fx, fy = fx * k, fy * k
+    off = lambda fx, fy: (lambda g, a: blur((even(K, M1, 24).astype(np.float32) - even(g, a, 24)) ** 2 * M1, 40))(*moved(fx, fy)); z = np.zeros_like(fx)
+    better = blur((off(fx, fy) < off(z, z)).astype(np.float32), 24); return fx * better, fy * better      # only where it helped
+
+def lay(pic, v, f, P, N, k, name, paint, H=1536):
     """Your picture of one side, its outline laid on the model's. -> (colour, how far to trust it) per texel, or None when it shows another shape."""
     fi, _, z = raster(proj(v, k, H), f, H, H); M = fi >= 0; a = np.asarray(pic.convert("RGBA")).astype(np.float32) / 255; A = a[..., 3] > .5; h, w = A.shape
     ys, xs = np.nonzero(A); Y, X = np.nonzero(M); sx, sy = np.ptp(xs) / np.ptp(X), np.ptp(ys) / np.ptp(Y); at = lambda x, y: (xs.min() + (x - X.min()) * sx, ys.min() + (y - Y.min()) * sy)
@@ -227,7 +244,8 @@ def lay(pic, v, f, P, N, k, name, H=1536):
     ok = match >= .75 and .8 < sx / sy < 1.25; say(f"your {name} picture: outlines match {100 * match:.0f}%, stretch {sx / sy:.2f}" + ("" if ok else ": too different from the model, so it isn't used"))
     if not ok: return None
     px = np.ptp(ys) / 1500; D = distance_transform_edt(A); i = spread(D > 5 * px); c = a[i[0], i[1], :3]           # the outline itself stays off the model
-    Q = proj(P, k, H); xi, yi = (np.clip(np.rint(Q[:, i]), 0, H - 1).astype(int) for i in (0, 1)); ux, uy = at(Q[:, 0], Q[:, 1]); ux, uy = ux.clip(0, w - 1), uy.clip(0, h - 1)
+    W = np.stack([map_coordinates(a[..., i], [ay, ax], order=1) for i in range(4)], -1); dx, dy = settle(W, paint, M); say(f"your {name} picture: moved by up to {np.hypot(dx, dy)[M].max() / H * 100:.1f}% to sit on the shape")
+    Q = proj(P, k, H); xi, yi = (np.clip(np.rint(Q[:, i]), 0, H - 1).astype(int) for i in (0, 1)); ux, uy = at(*(Q[:, i] + map_coordinates(e, [Q[:, 1], Q[:, 0]], order=1, mode="nearest") for i, e in enumerate((dx, dy)))); ux, uy = ux.clip(0, w - 1), uy.clip(0, h - 1)
     near = map_coordinates(D, [uy, ux], order=1); trust = (Q[:, 2] > z[yi, xi] - .008) * rim(z, M, .02, 10)[yi, xi] * np.clip((N @ CAM[k, 2] - .2) / .3, 0, 1) * np.clip(near / (8 * px), 0, 1)
     return np.stack([map_coordinates(c[..., i], [uy, ux], order=1) for i in range(3)], 1), trust
 
@@ -251,7 +269,7 @@ def bake(m, g, maps, pics, size, out, metal="model"):
         col += w[:, None] * np.stack([map_coordinates(im[..., i], [y, x], order=1) for i in range(9)], 1); W += w
     good = W > .01; col[good] /= W[good][:, None]; left = np.ones(len(P)); mine = np.zeros((len(P), 3))
     for name, pic in pics.items():
-        r = lay(pic, v, f, P, N, SIDE[name], name)
+        r = lay(pic, v, f, P, N, SIDE[name], name, maps[SIDE[name]][..., :3])
         if r is None: continue
         c, trust = r; s = good & (trust > .8)
         if name == "front" and s.sum() > 500:             # the painted colours follow your picture's, learnt where both are known
