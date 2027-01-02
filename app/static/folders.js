@@ -97,7 +97,7 @@ function splashHtml(mineToo) {
 function sharedCard(b, x) {
   return `<div class="card">${tick({board: b.id, item: x.id}, x.name, {type: "image", own: b.can_edit, path: x.path, move: true, share: true, keep: true})}<a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>${tagLinks(x.tags)}
-    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>${b.can_edit ? more(tagBtn({board: b.id, item: x.id}) + placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
+    <div class="acts"><button class="btn s" data-to3d="${esc(x.path)}">→ 3D…</button>${b.can_edit ? more(tagBtn({board: b.id, item: x.id}) + placeOnly({board: b.id, item: x.id}, x.folders, x.name)) + alsoIn(x.folders) : ""}</div></div>`;
 }
 function folderHtml() {
   const f = folderOf(F), subs = f ? subFolders(F) : [], all = assetsHere(), hit = lookAt(all), of = t => hit.filter(o => o.type === t), edit = canFolder(f);
@@ -151,7 +151,7 @@ function bindHome() {
     ask(`Delete ${f.name}?`, `<div class="hint">${n ? `The ${count(n, "folder")} inside ${n === 1 ? "goes" : "go"} too. ` : ""}Nothing in ${n ? "them" : "it"} is deleted: assets and boards move to <b>${esc(up?.name || "Unsorted")}</b>.</div>`, "Delete",
       () => folderDo(async () => { const r = await fetch(`api/folders/${f.id}`, {method: "DELETE"}); if (!r.ok) throw new Error((await r.json()).detail || r.statusText); go(up ? `folder/${up.id}` : "projects") }), true) });
   homeBox().querySelectorAll("[data-start]").forEach(b => b.onclick = () => { const [w, tab] = b.dataset.start.split("/"); setWs(w); if (w === "visual") showTab(tab ? "i3d" : "t2i") });
-  homeBox().querySelectorAll("[data-to3d]").forEach(b => b.onclick = () => send3d(b.dataset.to3d));
+  homeBox().querySelectorAll("[data-to3d]").forEach(b => b.onclick = () => choose3d("single", b.dataset.to3d, () => send3d(b.dataset.to3d)));
   bindCards();
 }
 const folderDo = async fn => { try { await fn(); await refresh(); lastHome = ""; await loadBoards(); return true } catch (e) { toast(e.message); return false } };

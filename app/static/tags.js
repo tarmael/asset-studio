@@ -31,7 +31,7 @@ function taggedCard(x) {
   const b = x.on, ref = {board: b.id, item: x.id};
   return `<div class="card">${tick(ref, x.name, {type: "image", own: b.can_edit, path: x.path, share: true, keep: true})}<a class="check" href="#board/${b.id}/${x.id}">${picBox(x.thumb, "fit")}</a>
     <div class="meta"><b title="${esc(x.name)}">${esc(x.name)}</b>on the board ${esc(b.name)}</div>${tagLinks(x.tags)}
-    <div class="acts">${x.path ? `<button class="btn s" data-to3d="${esc(x.path)}">→ 3D</button>` : ""}<a class="btn s" href="#board/${b.id}/${x.id}">Open</a>${b.can_edit ? more(tagBtn(ref) + placeOnly(ref, x.folders, x.name, ["share", "duplicate"])) : ""}</div></div>`;
+    <div class="acts">${x.path ? `<button class="btn s" data-to3d="${esc(x.path)}">→ 3D…</button>` : ""}<a class="btn s" href="#board/${b.id}/${x.id}">Open</a>${b.can_edit ? more(tagBtn(ref) + placeOnly(ref, x.folders, x.name, ["share", "duplicate"])) : ""}</div></div>`;
 }
 function tagHtml() {
   const t = taggable(F), files = t.files.filter(o => hasTag(o, TAG)), boards = t.boards.filter(b => hasTag(b, TAG)), pieces = t.pieces.filter(x => hasTag(x, TAG));

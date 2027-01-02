@@ -81,13 +81,14 @@ document.querySelector("#selbar").onclick = e => {
 async function redraw() { lastResKey = lastAudioKey = lastHome = ""; await refresh(); if (WS === "rip") ripLoad(); else if (onBin()) loadBin(); else loadBoards() }
 function many3d(l) {
   const P = PIPE.job, steps = [...shapesOf(P, "single"), ...texOf(P)].join(" → ");
-  ask(`→ 3D: ${l.length === 1 ? l[0].name : count(l.length, "picture")}`, `<div class="hint">Adds ${count(l.length, "job")} to the queue, one for each picture, with the steps chosen under Image → 3D: <b>${esc(steps)}</b>.</div><div class="hint" id="m3n" role="status"></div>`, "Add to queue", async f => {
+  ask(`→ 3D: ${l.length === 1 ? l[0].name : count(l.length, "picture")}`, `<div class="hint">Adds ${count(l.length, "job")} to the queue, one for each picture, with these steps: <b>${esc(steps)}</b>. <button class="btn s" type="button" id="m3steps">Change…</button></div><div class="hint" id="m3n" role="status"></div>`, "Add to queue", async f => {
     let n = 0; const bad = [];
     for (const x of l) { const s = f.querySelector("#m3n"); if (!f.isConnected) break; s.textContent = `Adding ${n + bad.length + 1} of ${l.length}…`;
       try { await api("api/send3d", {folder: target(), path: x.path, shape: shapesOf(P, "single"), texture: texOf(P), tex_prompt: notesOf(P), faces: facesOf(P), height: heightOf(P), tune: tuneOf(P, "job", "single")}); n++; PICKED.delete(tickKey(x.ref)) }
       catch (e) { bad.push(`${x.name}: ${e.message}`) } }
     pickSync(); toast(`${count(n, "3D job")} added to the queue${bad.length ? `. Not added: ${bad.join("; ")}` : ""}`); refresh(); return true;
   });
+  $("#m3steps").onclick = () => choose3d("single", count(l.length, "picture"), () => many3d(l), "Use these steps");
 }
 async function zipDown(l) {
   try {

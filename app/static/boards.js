@@ -84,7 +84,7 @@ function pieceCard(p) {
     <div class="meta"><b title="${esc(p.name)}">${esc(p.name)}</b>${p.left_of ? "what's left · " : ""}${count(p.takes.length, "take")}${kids ? " · " + count(kids, "piece") : ""}
       ${busy ? `<div class="busy" data-job="${busy.job}">${esc(j ? jobWords(j) : busy.status)}</div>` : !t ? `<div class="bad">failed</div>` : ""}
       ${p.older ? `<div title="It was ripped from another take than the one now in use">from another take</div>` : ""}</div>${tagLinks(p.tags)}
-    <div class="acts">${t ? `<button class="btn s" data-to3d="${esc(t.path)}" title="Make a 3D model from this">→ 3D</button>` : ""}
+    <div class="acts">${t ? `<button class="btn s" data-to3d="${esc(t.path)}" title="Choose the 3D model and texture, then add it to the queue">→ 3D…</button>` : ""}
       <a class="btn s" href="#board/${B.id}/${p.id}">Open</a></div></div>`;
 }
 const grp = (title, html) => html.trim() ? `<div class="grp"><h4>${title}</h4>${html}</div>` : "";
@@ -118,8 +118,7 @@ function itemHtml() {
           ${pic && Math.max(pic.w, pic.h) * 1.25 <= 4096 ? `<button class="btn s" id="upscale" title="The same picture with more pixels, for small pieces">Upscale…</button>` : ""}
           ${!x.left_of ? `<button class="btn s" id="rerip" title="Adjust this take's outline and rip it again">Re-rip…</button>` : ""}`)}
         ${grp(src ? "Rip assets out of it" : "Split into parts", pic && edit ? findHtml(x, t) + `<button class="${S.finders?.all ? "btn s full" : "go"}" id="ripnew" title="Draw round one thing yourself">✎ ${S.finders?.all ? "Outline by hand" : `Rip ${src ? "a piece out" : "further"}`}</button>` : "")}
-        ${grp("Use it", pic ? `<button class="${src ? "btn s" : "go"}" data-to3d="${esc(pic.path)}" title="With the steps chosen last">→ 3D</button>
-          <button class="btn s" id="steps3d" data-pic="${esc(pic.path)}" title="Choose the 3D models, textures and finishing, then add it to the queue">3D steps…</button>
+        ${grp("Use it", pic ? `<button class="${src ? "btn s" : "go"}" data-to3d="${esc(pic.path)}" title="Choose the 3D model, texture and finishing, then add it to the queue">→ 3D…</button>
           ${canTurn() ? `<button class="btn s" data-turn="${esc(pic.path)}" title="Draw the side and back of this, with this picture as the front">Turnaround…</button>` : ""}
           ${canExtend() ? `<button class="btn s" data-extend="${esc(pic.path)}" title="Make a bigger picture by drawing what is past its edges. It goes into Images; this one is kept">Extend…</button>` : ""}
           <a class="btn s" href="${fileUrl(shown)}" download="${esc(shown.split(/[\\/]/).pop())}">⇩ Download</a>` : "")}
@@ -133,7 +132,7 @@ function itemHtml() {
         <span class="check">${picBox(k.thumb, "fit")}</span><span>${i + 1} · ${RIPMODE[k.mode]}${k.id === x.pick ? ` · <span class="use">in use</span>` : ""}${k.path ? "" : " · " + esc(k.status)}${k.created ? `<br><time>${when(k.created)}</time>` : ""}</span></button>`).join("")}</div>` : ""}
     ${turned.length ? `<h3 class="riph">Turnarounds</h3><div class="grid">${turned.flatMap(j => j.outputs.filter(o => o.view).map(o => ({...o, job: j}))).map(o => `<div class="card"><img src="${fileUrl(o.path)}" class="fit" loading="lazy" data-pic="${esc(o.path)}" alt="">
         <div class="meta"><b>${esc(o.job.name)}</b>${o.view === "left" ? "side" : esc(o.view)} · ${esc(o.model)}${madeAt(o)}</div>
-        <div class="acts">${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}">→ 3D from all views</button>` : ""}<a class="btn s" href="${fileUrl(o.path)}" download>⇩</a></div></div>`).join("")}</div>` : ""}
+        <div class="acts">${viewSet(o) ? `<button class="btn s" data-set3d="${esc(o.path)}">→ 3D from all views…</button>` : ""}<a class="btn s" href="${fileUrl(o.path)}" download>⇩</a></div></div>`).join("")}</div>` : ""}
     ${made.length || making.length ? `<h3 class="riph">${made.length ? "3D models" : "Being made"}</h3>${making.map(j => `<div class="hint">${esc(j.name)}: <span data-job="${j.id}">${esc(jobWords(j))}</span></div>`).join("")}
       <div class="grid">${made.map(o => `<div class="card"><model-viewer data-src="${fileUrl(o.path)}" camera-controls disable-zoom disable-pan touch-action="pan-y" interaction-prompt="none"></model-viewer>
         <div class="meta"><b>${esc(o.path.split(/[\\/]/).pop())}</b>${o.method ? "textured: " + esc(o.method) : "untextured"}${madeAt(o)}</div>
@@ -165,17 +164,16 @@ function ripBind() {
   const nb = $("#boardNew");
   if (nb) { nb.onclick = () => chooseFiles(true, newBoard); nb.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); nb.click() } };
     nb.ondragover = e => { e.preventDefault(); nb.classList.add("over") }; nb.ondragleave = () => nb.classList.remove("over") }
-  $$("#rip [data-to3d]").forEach(b => b.onclick = () => send3d(b.dataset.to3d));
+  $$("#rip [data-to3d]").forEach(b => b.onclick = () => choose3d("single", b.dataset.to3d, () => send3d(b.dataset.to3d)));
   $$("#rip [data-big]").forEach(b => b.onclick = () => modal(`<model-viewer src="${fileUrl(b.dataset.big)}" camera-controls auto-rotate shadow-intensity="1"></model-viewer>`));
   $$("#rip [data-rv]").forEach(b => b.onclick = () => { R.view = b.dataset.rv; ripDraw() });
   $$("#rip [data-take]").forEach(b => b.onclick = () => { showTake(b.dataset.take); ripDraw(); $(`#rip [data-take="${R.take}"]`)?.focus({preventScroll: true}) });
   on("usetake", () => ripTry(async () => { const b = await bApi(at(), {pick: t.id}); toast(`Take ${x.takes.indexOf(t) + 1} is now in use`); return b }));
   on("compare", () => compareDialog(x, t));
-  on("steps3d", () => openPipe("job", null, $("#steps3d").dataset.pic));
   $$("#rip [data-turn]").forEach(b => b.onclick = () => turnDialog(b.dataset.turn));
   $$("#rip [data-extend]").forEach(b => b.onclick = () => extendDialog(b.dataset.extend));
-  $$("#rip [data-set3d]").forEach(b => b.onclick = () => set3d(b.dataset.set3d));
-  $$("#rip [data-pic]:not(#steps3d)").forEach(b => b.onclick = () => modal(`<img src="${fileUrl(b.dataset.pic)}">`));
+  $$("#rip [data-set3d]").forEach(b => b.onclick = () => choose3d("views", b.dataset.set3d, () => set3d(b.dataset.set3d)));
+  $$("#rip [data-pic]").forEach(b => b.onclick = () => modal(`<img src="${fileUrl(b.dataset.pic)}">`));
   on("addPhotos", () => chooseFiles(true, addPhotos));
   on("ripimg", () => modal(`<img src="${$("#ripimg").src}">`));
   on("ripnew", () => outlineDialog(x, t)); findBind(x, t);

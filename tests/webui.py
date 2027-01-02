@@ -184,9 +184,18 @@ def scenario(me):
     def steps():
         n = len(me.state()["jobs"]); api = lambda path, body: urllib.request.urlopen(urllib.request.Request(me.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}))
         api("/api/t2i", {"prompt": "slow", "models": ["klein"]})           # keeps the queue busy, so the 3D job (which needs a graphics card) only waits
-        p.locator("#steps3d").click(); modal.locator('[name="shape"]').first.wait_for(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
-        q = p.locator("#queue .job.queued", has_text="Crate"); q.wait_for(); js = me.state()["jobs"]; assert len(js) == n + 2 and any(j["kind"] == "3d" and j["status"] == "queued" for j in js), "the 3D job is in the queue"
+        p.locator("#rip [data-to3d]").first.click(); modal.locator('[name="shape"]').first.wait_for(); assert len(me.state()["jobs"]) == n + 1, "nothing is queued before the steps are chosen"
+        on = [c.get_attribute("value") for c in modal.locator('[name="tex"]:checked').all()]; other = next(c.get_attribute("value") for c in modal.locator('[name="tex"]').all() if c.get_attribute("value") not in on)
+        for v in on: modal.locator(f'[name="tex"][value="{v}"]').click()
+        modal.locator(f'[name="tex"][value="{other}"]').click(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
+        q = p.locator("#queue .job.queued", has_text="Crate"); q.wait_for(); js = me.state()["jobs"]; assert len(js) == n + 2 and any(j["kind"] == "3d" and j["status"] == "queued" and j["params"]["texture"] == [other] for j in js), "the 3D job is in the queue, with the texture chosen"
         q.get_by_role("button", name="Cancel").click(); p.locator("#history .job.cancelled", has_text="Crate").wait_for(); p.locator("#queue .job.running").get_by_role("button", name="Stop").click(); me.idle()
+    def steps_elsewhere():
+        n = len(me.state()["jobs"]); p.locator("#rip [data-turn]").click(); modal.locator("#turngoal").select_option("3d"); modal.get_by_role("button", name="Add to queue").click()
+        modal.locator('.pipe [name="tex"]').first.wait_for(); assert p.locator("#pipedone").inner_text() == "Add to queue"; modal.locator("[data-close]").click(); modal.wait_for(state="hidden")
+        p.evaluate("() => many3d([{name: 'a', path: 'a.png', ref: {}}, {name: 'b', path: 'b.png', ref: {}}])"); modal.locator("#m3steps").click(); modal.locator('.pipe [name="tex"]').first.wait_for()
+        box = modal.locator('.pipe [name="tex"]').last; v = box.get_attribute("value"); box.set_checked(True); p.locator("#pipedone", has_text="Use these steps").click(); modal.locator("#m3steps").wait_for(); assert v in modal.inner_text(), "the steps chosen are shown"
+        modal.locator("[data-close]").click(); assert len(me.state()["jobs"]) == n, "closing the steps queues nothing"
     def material():
         tab("visual"); p.locator('[data-tab="mat"]').click(); p.locator('[data-matmode="photo"]').click(); choose(p.locator("#matdrop").click, T + "/scene.png"); shown("#matcrop img, #matcrop canvas"); p.wait_for_timeout(300)
         js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]
@@ -317,7 +326,7 @@ def scenario(me):
         finally: p.unroute("**/api/models/*/download"); os.rmdir(T + "/models")
     for what, fn in (("start a project, with a folder in it", project), ("draw a picture and look at it", draw), ("draw a turnaround without 3D", turnaround), ("Adjust prompt keeps the turnaround; Clear resets it", adjust),
                      ("drop a photo: its assets are found; join, undo, choose, rip", board), ("outline two things, undo, redo, rip both", exact), ("rip a piece out of a piece", further), ("re-rip with Clean up", cleanup), ("Redraw, then back to the first take", redraw),
-                     ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("material from a photo", material), ("edit a picture with a reference", edit), ("upload a model and export it for Godot", upload),
+                     ("compare two takes, use one", compare), ("job done: a note, the tab title, and links to the result", links), ("turnaround from a ripped piece", turn_piece), ("3D, choose steps: lands in the queue; cancel it", steps), ("the same steps before a turnaround's 3D and for several pictures", steps_elsewhere), ("material from a photo", material), ("edit a picture with a reference", edit), ("upload a model and export it for Godot", upload),
                      ("pick a cover photo", cover), ("share a result with a folder", share), ("select several: download, delete, undo, move", many), ("rip board: delete all pieces, put one back from the bin, empty it", bin_page), ("history: this project, last 12 hours or latest 5", history), ("search, filters and Show all", look), ("tags: several at once, one page for the whole project, rename, remove, undo", tagging), ("extend a picture: shape, dragged edge, and again", grow), ("pause the queue, change the pause, resume", pausing), ("Add to queue stays in view; the hardware box opens and closes", pinned), ("everything is there after a reload; Settings opens", back), ("settings: licences, report, password, sign-in choices", settings), ("it fits a phone", phone), ("the first time: three questions, then the models that suit you", first)):
         me.step(what, fn)
         if me.bad and me.n == 1: break                 # the page itself doesn't work: no use trying the rest
