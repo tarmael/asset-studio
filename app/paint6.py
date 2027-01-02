@@ -13,7 +13,7 @@ import argparse, glob, hashlib, json, math, os, random, sys, time
 import numpy as np, trimesh
 from numba import njit
 from PIL import Image
-from scipy.ndimage import binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter
+from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 import plat
 from finish3d import load_mesh, progress
@@ -219,6 +219,60 @@ def rim(z, M, jump, wide):
     """0 at the edge of something nearer (a hand in front of the hip), 1 away from it: paint right there may belong to the nearer thing."""
     zz = np.where(M, z, -9.); return np.clip(distance_transform_edt(~((maximum_filter(zz, size=3) - zz > jump) & M)) / wide - .15, 0, 1)
 
+def creep(x, know, z, M, jump, steps):
+    """Colours grow from where they are known across the same surface, never over the edge of something nearer or further."""
+    was = know; x, know, todo = x.astype(np.float32) * 1, know.copy(), M & ~know; zz = np.where(M, z, -9.).astype(np.float32)
+    for _ in range(steps):
+        s, n = np.zeros_like(x), np.zeros(M.shape, np.float32)
+        for a, d in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            k = np.roll(know, d, a) & todo & (np.abs(np.roll(zz, d, a) - zz) < jump); s += np.roll(x, d, a) * k[..., None]; n += k
+        new = n > 0
+        if not new.any(): break
+        x[new] = s[new] / n[new][:, None]; know |= new; todo &= ~new
+    q = np.flatnonzero((know & ~was).ravel())                # and then evened out, or the steps they grew in stay visible as blocks
+    if len(q):
+        flat, zf, kf, h = x.reshape(-1, 3), zz.ravel(), know.ravel(), M.shape[1]; nb = np.stack([q - 1, q + 1, q - h, q + h]).clip(0, len(zf) - 1); w = (kf[nb] & (np.abs(zf[nb] - zf[q]) < jump)).astype(np.float32); t = np.maximum(w.sum(0), 1e-6)[:, None]
+        for _ in range(150): flat[q] = np.where(t > .5, (flat[nb] * w[..., None]).sum(0) / t, flat[q])
+    return x, know
+
+LUM = np.array([.3, .59, .11], np.float32)
+def unline(im, z, M, wide, jump=.008, dark=.85):
+    """Drawn outlines follow the edges of things: the line round a lock of hair lands on the cheek behind it. Next to such an edge, what
+    is darker than the same surface a little further in takes that surface's colour. -> (the picture, where it was changed, with what)."""
+    zz = np.where(M, z, -9.).astype(np.float32); edge = (maximum_filter(zz, size=3) - minimum_filter(zz, size=3) > jump) & M; far = distance_transform_edt(~edge)
+    x, know = creep(im[..., :3], M & (far > wide), z, M, jump, wide * 3)
+    hit = know & (far <= wide) & (im[..., :3] @ LUM < dark * (x @ LUM)); hit = binary_dilation(hit) & know & M; out = im.copy(); out[hit, :3] = x[hit]; return out, hit, x
+
+def figure(M):
+    """Someone standing, seen from the front: a head much narrower than the whole and two legs apart. -> where the neck ends (a row), or 0."""
+    ys, xs = np.nonzero(M); top, h = ys.min(), np.ptp(ys) + 1; runs = lambda y: np.flatnonzero(np.diff(np.r_[0, M[top + int(y * h)], 0].astype(int))).reshape(-1, 2)
+    legs = [runs(y) for y in (.75, .8, .85)]; head = [runs(y) for y in (.05, .08)]; wide = np.ptp(xs)
+    two = all(len(r) == 2 and .5 < np.ptp(r[0]) / np.ptp(r[1]) < 2 for r in legs); one = all(len(r) == 1 and np.ptp(r[0]) < .4 * max(wide, .3 * h) for r in head)
+    return top + int(.17 * h) if two and one and wide < 1.3 * h else 0
+
+def unink(im, z, M, wide=5, dark=.62):
+    """Thin lines much darker than what is round them, painted by the model as if the side of a figure were a drawing of its own: taken off."""
+    import cv2
+    i = spread(M); Y = im[..., :3] @ LUM; mid = cv2.medianBlur((Y[i[0], i[1]].clip(0, 1) * 255).astype("uint8"), 31).astype(np.float32) / 255; ink = M & (Y < dark * mid)
+    d = distance_transform_edt(ink); lb, n = label(ink)
+    if n: thick = np.maximum.reduceat(d.ravel()[np.argsort(lb.ravel(), kind="stable")], np.searchsorted(np.sort(lb.ravel()), np.arange(n + 1))); ink &= thick[lb] <= wide
+    hole = binary_dilation(ink, iterations=3) & M; x, know = creep(im[..., :3], M & ~hole, z, M, .02, 30); hole &= know; out = im.copy(); out[hole, :3] = x[hole]; return out
+
+def along(m, f, fid, b, ok, col, conf):
+    """What no view shows well, from what is next to it on the surface itself: every point between the known ones gets the average of its
+    neighbours. Nearest in space would take the shirt's colour for the arm beside it. -> the colours of every texel."""
+    from scipy.sparse import coo_matrix, diags; from scipy.sparse.linalg import cg; from scipy.sparse.csgraph import connected_components
+    v = np.asarray(m.vertices); at = np.unique(np.round(v / (np.ptp(v, axis=0).max() + 1e-9), 6), axis=0, return_inverse=True)[1].ravel(); n = at.max() + 1; T = at[f[fid[ok]]]; B = b[..., 0]; sure = conf > .6
+    w = B[sure] ** 2; c = np.stack([np.bincount(T[sure].ravel(), (w * col[sure, i][:, None]).ravel(), n) for i in range(col.shape[1])], 1); k = np.bincount(T[sure].ravel(), w.ravel(), n); all_ = np.bincount(T.ravel(), (B ** 2).ravel(), n); know = k > .5 * all_ + 1e-9
+    c = c / np.maximum(k, 1e-9)[:, None]; F = at[f]; e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]); p = np.zeros((n, 3)); p[at] = v; h = 1 / (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) + 1e-4 * np.ptp(v, axis=0).max())
+    G = coo_matrix((np.r_[h, h], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr(); part = connected_components(G, False)[1]; has = np.bincount(part, know) > 0; lost = ~has[part]
+    if lost.any() and know.any(): c[lost] = c[know][cKDTree(p[know]).query(p[lost])[1]]; know |= lost
+    u = np.flatnonzero(~know)
+    if len(u) and know.any():
+        L = diags(np.asarray(G.sum(1)).ravel()) - G; A, R_ = L[u][:, u], -L[u][:, np.flatnonzero(know)] @ c[know]; D = diags(1 / A.diagonal())
+        for i in range(c.shape[1]): c[u, i] = cg(A, R_[:, i], x0=np.full(len(u), c[know, i].mean()), rtol=1e-4, maxiter=3000, M=D)[0]
+    return (c[T] * B[..., None]).sum(1)
+
 def settle(W, paint, M, most=.03):
     """Matching outlines isn't enough for a face: the drawn eyes, nose and mouth must sit on the modelled ones. The painted view
     follows the shape, so your picture (W, laid by its outline) is shifted bit by bit until it looks the same. -> (dx, dy) per pixel."""
@@ -243,27 +297,36 @@ def lay(pic, v, f, P, N, k, name, paint, H=1536):
     gy, gx = np.mgrid[:H, :H]; ax, ay = at(gx, gy); on = map_coordinates(A.astype(np.float32), [ay, ax], order=1) > .5; match = (on & M).sum() / (on | M).sum()
     ok = match >= .75 and .8 < sx / sy < 1.25; say(f"your {name} picture: outlines match {100 * match:.0f}%, stretch {sx / sy:.2f}" + ("" if ok else ": too different from the model, so it isn't used"))
     if not ok: return None
-    px = np.ptp(ys) / 1500; D = distance_transform_edt(A); i = spread(D > 5 * px); c = a[i[0], i[1], :3]           # the outline itself stays off the model
+    px = np.ptp(ys) / 1500; D = distance_transform_edt(A); keep = D > 5 * px           # the outline itself stays off the model
+    if (~A).any():                                       # and so does what shows of the background between strands of hair
+        bg = np.median(a[~A][:, :3], 0); keep &= ~binary_dilation(A & (D <= 40 * px) & (np.abs(a[..., :3] - bg).max(2) < .09), iterations=3) if bg.max() > .02 else True
+    i = spread(keep); c = a[i[0], i[1], :3]
     W = np.stack([map_coordinates(a[..., i], [ay, ax], order=1) for i in range(4)], -1); dx, dy = settle(W, paint, M); say(f"your {name} picture: moved by up to {np.hypot(dx, dy)[M].max() / H * 100:.1f}% to sit on the shape")
     Q = proj(P, k, H); xi, yi = (np.clip(np.rint(Q[:, i]), 0, H - 1).astype(int) for i in (0, 1)); ux, uy = at(*(Q[:, i] + map_coordinates(e, [Q[:, 1], Q[:, 0]], order=1, mode="nearest") for i, e in enumerate((dx, dy)))); ux, uy = ux.clip(0, w - 1), uy.clip(0, h - 1)
     near = map_coordinates(D, [uy, ux], order=1); trust = (Q[:, 2] > z[yi, xi] - .008) * rim(z, M, .02, 10)[yi, xi] * np.clip((N @ CAM[k, 2] - .2) / .3, 0, 1) * np.clip(near / (8 * px), 0, 1)
-    return np.stack([map_coordinates(c[..., i], [uy, ux], order=1) for i in range(3)], 1), trust
+    col = np.stack([map_coordinates(c[..., i], [uy, ux], order=1) for i in range(3)], 1); gx, gy = at(gx + dx, gy + dy); L = np.stack([map_coordinates(c[..., i], [gy, gx], order=1) for i in range(3)], -1)
+    _, hit, x = unline(L, z, M, H // 128); w = map_coordinates(gaussian_filter(hit.astype(np.float32), 1), [Q[:, 1], Q[:, 0]], order=1)[:, None]; x = np.stack([map_coordinates(x[..., i], [Q[:, 1], Q[:, 0]], order=1) for i in range(3)], 1)
+    return col * (1 - w) + x * w, trust
 
-def follow(x, want, bins=24):
-    """A curve that takes painted levels x to what your picture has in the same spots: the average there, so it shifts colours
-    and never makes a flat area blotchy, as matching the two spreads did with a shiny picture and matt paint."""
-    e = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)))
-    if len(e) < 3: d = float(np.mean(want) - np.mean(x)); return lambda v: np.clip(v + d, 0, 1)
-    i = np.clip(np.searchsorted(e, x, "right") - 1, 0, len(e) - 2); n = np.bincount(i, minlength=len(e) - 1); ok = n > 0
-    a, b = (np.bincount(i, y, len(e) - 1)[ok] / n[ok] for y in (x, want)); b = np.maximum.accumulate(b)
-    return lambda v: np.clip(np.interp(v, a, b) + np.minimum(v - a[0], 0) + np.maximum(v - a[-1], 0), 0, 1)
+def follow(x, want, n=17):
+    """Takes painted colours x to what your picture has in the same spots: the average there, learnt colour by colour. Red, green and
+    blue on their own would pull blond hair towards skin, which is just as red. It moves colours and never makes a flat area blotchy."""
+    at = lambda v: np.clip(v, 0, 1).T * (n - 1); i = np.rint(at(x)).astype(int); i = (i[0] * n + i[1]) * n + i[2]
+    size = np.bincount(i, minlength=n ** 3).reshape(n, n, n) / len(x); off = [np.bincount(i, want[:, c] - x[:, c], n ** 3).reshape(n, n, n) / len(x) for c in range(3)]
+    d = [np.full((n, n, n), float(o.sum())) for o in off]
+    for s in (4, 2, 1):                                  # from all colours together to just the ones alike, as far as there is enough to learn from
+        w = gaussian_filter(size, s) * s ** 3; d = [(gaussian_filter(o, s) * s ** 3 + 1e-4 * e) / (w + 1e-4) for o, e in zip(off, d)]
+    return lambda v: np.clip(v + np.stack([map_coordinates(e, at(v), order=1) for e in d], 1), 0, 1)
 
 def bake(m, g, maps, pics, size, out, metal="model"):
     v, f, uv = world(m), np.asarray(m.faces), np.asarray(m.visual.uv); nr = turned(m.vertex_normals)
     fid, B, _ = raster(np.stack([uv[:, 0] * size - .5, (1 - uv[:, 1]) * size - .5, np.zeros(len(uv))], 1), f, size, size); ok = fid >= 0; t = f[fid[ok]]; b = B[ok][..., None]
     P, N = (v[t] * b).sum(1), unit((nr[t] * b).sum(1)); col, W = np.zeros((len(P), 9)), np.zeros(len(P))         # 6-8: the colours without their detail
+    neck = figure(g["mask"][SIDE["front"]])
     for k in range(6):
-        mask = g["mask"][k]; z = raster(proj(v, k), f, R, R)[2]; D = distance_transform_edt(mask); i = spread(D > 1.5); im = maps[k][i[0], i[1]]; im = np.concatenate([im, gaussian_filter(im[..., :3], (5, 5, 0))], -1)
+        mask = g["mask"][k]; z = raster(proj(v, k), f, R, R)[2]; D = distance_transform_edt(mask); i = spread((D > 3) | (mask & (D > 1) & (D >= .7 * maximum_filter(D, size=9)))); im = unline(maps[k][i[0], i[1]], z, mask, 4)[0]
+        if neck and k in (1, 2, 3): im[:neck] = unink(im, z, mask)[:neck]
+        im = np.concatenate([im, gaussian_filter(im[..., :3], (5, 5, 0))], -1)
         q = proj(P, k); x, y = np.clip(q[:, 0], 0, R - 1), np.clip(q[:, 1], 0, R - 1); xi, yi = np.rint(x).astype(int), np.rint(y).astype(int); cos = np.clip(N @ CAM[k, 2], 0, 1)
         w = (q[:, 2] > z[yi, xi] - .012) * rim(z, mask, .03, 14)[yi, xi] * np.where(cos > .15, cos, 0) ** 4 * np.clip(D[yi, xi] / 5, 0, 1)
         col += w[:, None] * np.stack([map_coordinates(im[..., i], [y, x], order=1) for i in range(9)], 1); W += w
@@ -275,16 +338,13 @@ def bake(m, g, maps, pics, size, out, metal="model"):
         if name == "front" and s.sum() > 500:             # the painted colours follow your picture's, learnt where both are known
             # only the broad colours move. The painted detail stays as light and dark; its own hue only where that really changes (an edge)
             broad, fine = col[good, 6:], col[good, :3] - col[good, 6:]; Y = np.array([.3, .59, .11]); hue = fine - (fine @ Y)[:, None]
-            new = np.stack([follow(col[s, 6 + i], c[s, i])(broad[:, i]) for i in range(3)], 1); light = ((broad + fine) @ Y + .04) / (broad @ Y + .04)
+            new = follow(col[s, 6:], c[s])(broad); light = ((broad + fine) @ Y + .04) / (broad @ Y + .04)
             col[good, :3] = (new * light.clip(.5, 1.7)[:, None] + np.sign(hue) * np.maximum(np.abs(hue) - .08, 0)).clip(0, 1)
         take = trust * left; mine += c * take[:, None]; left -= take
-    col[:, :3] = mine + col[:, :3] * left[:, None]; good |= left < .5
-    say(f"{100 * (1 - left).mean():.0f}% of the surface from your pictures, {100 * good.mean():.0f}% coloured directly"); bad = np.flatnonzero(~good)
-    if not good.any(): sys.exit("none of the painted views reached the model")
-    if len(bad):                                          # what no view sees: blended from what is near it
-        gi = np.flatnonzero(good); gi = gi[::max(1, len(gi) // 60000)]; cell = np.round(P[bad] / (.004 if len(bad) > 800000 else .0012)).astype(np.int64); cell -= cell.min(0)
-        _, one, inv = np.unique(cell @ np.array([1, 4096, 4096 * 4096]), return_index=True, return_inverse=True); dist, i = cKDTree(P[gi]).query(P[bad][one], k=min(6, len(gi)), workers=4)
-        dist, i = dist.reshape(len(one), -1), i.reshape(len(one), -1); w = 1 / (dist + 1e-6); col[bad] = ((col[gi][i] * w[..., None]).sum(1) / w.sum(1, keepdims=True))[inv.ravel()]
+    if not good.any() and left.min() > .5: sys.exit("none of the painted views reached the model")
+    seen = np.clip((W - .03) / .15, 0, 1); conf = 1 - left * (1 - seen); own = np.where(good[:, None], col[:, :3], 0) * (left * seen)[:, None]; col[:, :3] = np.where(conf[:, None] > .01, (mine + own) / np.maximum(conf, .01)[:, None], 0)
+    say(f"{100 * (1 - left).mean():.0f}% of the surface from your pictures, {100 * (conf > .6).mean():.0f}% coloured directly")
+    fill = along(m, f, fid, b, ok, np.concatenate([col[:, :3], col[:, 3:6]], 1), np.where(good | (left < .5), conf, 0)); u = conf[:, None]; u = u * u * (3 - 2 * u); col[:, :3] = col[:, :3] * u + fill[:, :3] * (1 - u); u = seen[:, None]; col[:, 3:6] = col[:, 3:6] * u + fill[:, 3:6] * (1 - u)
     if metal == "none": col[:, 3] = 0; col[:, 4] = np.maximum(col[:, 4], .8)      # skin, cloth, wood: dark skin is easily taken for bronze
     T = np.zeros((size, size, 6)); T[ok] = col[:, :6]; i = spread(ok); T = (T[i[0], i[1]].clip(0, 1) * 255).astype("uint8")
     mr = np.stack([np.full((size, size), 255, "uint8"), T[..., 4], T[..., 3]], -1)                 # glTF: green = roughness, blue = metal

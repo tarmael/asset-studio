@@ -38,8 +38,10 @@ o = trimesh.load(T + "/out.glb", force="mesh", process=False); check(np.abs((o.v
 ball = trimesh.creation.icosphere(3); ball.export(T + "/ball.glb"); P.prepare(T + "/ball.glb", 40000, 256, False).export(T + "/b2.glb", include_normals=True); b = P.load_mesh(T + "/b2.glb")
 check(len(b.vertices) > len(ball.vertices) and (b.vertex_normals * P.unit(b.vertices)).sum(1).min() > .995, "a ball stays smooth across its texture's cuts, also after saving")
 maps[..., 3] = .95; maps[..., 4] = .5; P.bake(m, g, maps, {}, 256, T + "/out.glb", "none"); mr = np.asarray(trimesh.load(T + "/out.glb", force="mesh").visual.material.metallicRoughnessTexture.convert("RGB"))
-check(mr[..., 2].max() == 0 and mr[..., 1].min() >= 203, "'none' leaves nothing metal"); rng = np.random.default_rng(1); flat = .3 + rng.normal(0, .01, 20000); shiny = .35 + rng.normal(0, .15, 20000)
+check(mr[..., 2].max() == 0 and mr[..., 1].min() >= 203, "'none' leaves nothing metal"); rng = np.random.default_rng(1); flat = .3 + rng.normal(0, .01, (20000, 3)); shiny = .35 + rng.normal(0, .15, (20000, 3))
 check(P.follow(flat, shiny)(flat).std() < .03 and abs(P.follow(flat, shiny)(flat).mean() - .35) < .01, "a shiny picture changes the colour of matt paint, and doesn't make it blotchy")
+skin, hair = np.array([.93, .72, .58]), np.array([.85, .63, .34]); two = np.repeat([skin, hair], 10000, 0) + rng.normal(0, .02, (20000, 3)); fit = P.follow(two, two + np.repeat([(.04, .05, .06), (-.03, -.02, -.06)], 10000, 0))(np.array([skin, hair]))
+check(np.abs(fit - [skin + (.04, .05, .06), hair + (-.03, -.02, -.06)]).max() < .015, "blond hair and skin each keep to their own colour")
 
 # a face drawn a little too high and too narrow is moved onto the painted one, which follows the shape
 def face(h, cy, wide):
@@ -49,6 +51,18 @@ def face(h, cy, wide):
 M = np.zeros((1024, 1024), bool); M[100:920, 200:820] = True; W = np.dstack([face(1024, .48, .9), M]).astype(np.float32); dx, dy = P.settle(W, face(512, .5, 1), M); spot = lambda x, y: (x * 1024 + dx[int(y * 1024), int(x * 1024)], y * 1024 + dy[int(y * 1024), int(x * 1024)])
 off = [np.hypot(*(np.array(spot(x, y)) / 1024 - w)) for x, y, w in ((.43, .45, (.437, .43)), (.57, .45, (.563, .43)), (.5, .52, (.5, .5)), (.5, .58, (.5, .56)))]
 check(max(off) < .006, f"a drawn face is moved onto the modelled one (at most {max(off) * 100:.1f}% off, was 2.1%)"); check(np.hypot(dx, dy).max() <= .0301 * 1024, "and nothing is moved far")
+
+# the painted views' own lines: off the surface behind an edge and off the side of a face, not off a crate
+M = np.ones((120, 120), bool); z = np.zeros((120, 120)); z[:, 60:] = .1; im = np.full((120, 120, 6), .8, np.float32); im[:, 57:60] = .1; im[30:90, 20:22] = .1; im[:, 90:] = .1
+a, hit, _ = P.unline(im, z, M, 4); check(a[:, 50:60, :3].min() > .75 and hit[:, 57:60].all() and a[60, 20, 0] < .2 and a[60, 100, 0] < .2, "the line round a near thing is taken off what is behind it, and nothing else")
+a = P.unink(im, z, M); check(a[60, 18:24, :3].min() > .75 and a[60, 105, 0] < .2, "a thin dark line on a cheek is taken off, a dark patch stays")
+man = np.zeros((512, 512), bool); man[10:90, 220:290] = man[90:300, 180:330] = man[120:150, 60:450] = man[300:500, 190:240] = man[300:500, 270:320] = True; block = np.zeros((512, 512), bool); block[50:450, 100:400] = True; table = block.copy(); table[120:, 140:360] = False
+check(75 < P.figure(man) < 110 and not P.figure(block) and not P.figure(table), "a standing figure is told from a block and a table")
+
+# what no view shows follows the surface: an arm beside a shirt stays skin
+arm, shirt = trimesh.creation.capsule(1, .1, count=[24, 24]), trimesh.creation.box((1, 1, 1)); shirt.apply_translation((.62, 0, 0)); two = trimesh.util.concatenate([arm.subdivide(), shirt.subdivide().subdivide()]); n = len(two.faces); na = len(arm.subdivide().faces)
+mid = two.triangles_center; skin = np.arange(n) < na; c0 = np.where(skin[:, None], (.9, .7, .6), (.2, .3, .9)).astype(float); hid = skin & (mid[:, 0] > .03); got = P.along(two, np.asarray(two.faces), np.arange(n), np.full((n, 3, 1), 1 / 3), np.ones(n, bool), np.where(hid[:, None], 0, c0), np.where(hid, 0, 1.))
+check(hid.sum() > 20 and np.abs(got[hid] - (.9, .7, .6)).max() < .02, "what no view shows takes its colour from its own surface, not from what is close by")
 
 # what the queue starts
 cfg = S.config(); check(not S.check_config(cfg) and S.DEFAULT_M2T["profiles"]["kandinsky"] == cfg["m2t"]["profiles"]["kandinsky"] == catalog.MODELS["kandinsky3d-tex"]["profiles"]["m2t"]["kandinsky"], "the profile is the same everywhere")
