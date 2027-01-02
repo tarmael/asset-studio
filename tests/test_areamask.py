@@ -121,4 +121,22 @@ def sit(dx, dy):
 z = np.zeros((256, 256)); out, conf = sit(z + 5, z); check(out is not im and id(out) in conf and np.asarray(out).min() > 110, "a shifted view is filled up to its edge")
 check(sit(40 * np.sin(np.arange(256) / 6)[None] + z, z)[0] is im, "a shift that would fold the face is not used")
 
+# colours an image model got wrong are read off the user's picture, and corrected in every painted view
+yy, xx = np.mgrid[:256, :256]; skin, hair, cloth = (110, 62, 34), (110, 16, 36), (225, 200, 150)
+def figure(a_, b_, c_, ink=False):
+    f = np.zeros((256, 256, 3), np.uint8); f[:] = a_; f[:70] = b_; f[150:200] = c_
+    if ink: f[:, ::16] = 0
+    return Image.fromarray(f)
+full = np.ones((256, 256), np.float32); pale = ((200, 140, 100), (190, 100, 115), (240, 238, 230))
+fix = take("tones", np=np, cv2=cv2, Image=Image)(figure(*pale), figure(skin, hair, cloth, ink=True), full, full)
+got = np.asarray(fix(figure(*pale).transpose(Image.FLIP_TOP_BOTTOM))).astype(int)      # another view: the same colours in other places
+check(all(np.abs(got[y, 8] - np.array(w)).max() < 12 for y, w in ((20, skin), (220, hair), (80, cloth))), f"pale painted views get the picture's colours: {got[20, 8]}, {got[220, 8]}, {got[80, 8]}")
+check(take("tones", np=np, cv2=cv2, Image=Image)(figure(*pale), figure(skin, hair, cloth), full, full * 0) is None, "without a common part nothing is corrected")
+try: import torch, torch.nn.functional as F
+except ImportError: print("  (no torch here: the pinhole test is left out)")
+else:
+    t = torch.zeros(64, 64, 3); c = torch.zeros(64, 64, 1); t[8:40:2, 8:40:2] = 0.5; c[8:40:2, 8:40:2] = 0.8      # a view half as fine as the texture
+    t2, c2 = take("solid", torch=torch, F=F)(t, c)
+    check(bool((c2[10:37, 10:37] > 0.7).all()) and abs(float(t2[11, 11, 0]) - 0.5) < 1e-4 and float(c2[50:].max()) == 0, "pinholes between painted texels are filled, empty parts stay empty")
+
 print("all passed" if not fails else f"{fails} failed"); sys.exit(1 if fails else 0)

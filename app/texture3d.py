@@ -346,6 +346,27 @@ def sit(img, view):
     CONF[id(out)] = conf; _KEEP.append(out)
     return out
 
+def tones(img, drawn, conf, conf_drawn):
+    """An image model that paints a sculpture also lights it: dark skin comes back pale, a flat cartoon as a photo of a toy. The painted front
+    and your picture show the same spots of the model, so read off which colour each painted colour should have been.
+    -> a function that corrects any painted view the same way, or None."""
+    lab = lambda x: cv2.cvtColor(np.asarray(x.convert("RGB")).astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    small = lambda x, how: cv2.resize(x, (256, 256), interpolation=how)
+    on = (small(conf, cv2.INTER_AREA) > 0.9) & (small(conf_drawn, cv2.INTER_AREA) > 0.9)
+    if on.sum() < 500: return None
+    p, d = small(lab(img), cv2.INTER_AREA)[on], small(lab(drawn), cv2.INTER_AREA)[on]
+    cv2.setRNGSeed(1); _, l, c = cv2.kmeans(p, 20, None, (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 60, 0.1), 3, cv2.KMEANS_PP_CENTERS)
+    l = l.ravel(); keep = [i for i in range(len(c)) if (l == i).sum() >= max(20, 0.003 * len(l))]
+    c = c[keep]; to = np.array([np.median(d[l == i], 0) for i in keep], np.float32)      # the middle one: ink lines and small shifts don't count
+    print(f"  colours read from your picture: off by {np.linalg.norm(np.median(d - p, 0)):.0f} (of 100) before", flush=True)
+    def fix(im):
+        x = lab(im); q = x.reshape(-1, 3); out = np.empty_like(q)
+        for i in range(0, len(q), 200000):
+            r = ((q[i:i + 200000, None] - c) ** 2).sum(-1) / (2 * 8.0 ** 2); w = np.exp(r.min(1, keepdims=True) - r)
+            out[i:i + 200000] = q[i:i + 200000] + (w / w.sum(1, keepdims=True)) @ (to - c)
+        return Image.fromarray((cv2.cvtColor(out.reshape(x.shape), cv2.COLOR_LAB2RGB).clip(0, 1) * 255).astype(np.uint8))
+    return fix
+
 def _view_of_texture(render, tex, el, az, R):
     """What a texture looks like from a camera (Tencent's own render() is broken: it passes wrong arguments)."""
     from hy3dgen.texgen.differentiable_renderer.camera_utils import get_mv_matrix, transform_pos
@@ -417,6 +438,15 @@ def harmonise(img, target, ov, name):
           f"(median shift there {' '.join(f'{x * 255:+.0f}' for x in np.median(d[ov], axis=0))} RGB)", flush=True)
     return np.clip(img + cv2.resize(loc, (R, R)), 0, 1)
 
+def solid(t, c):
+    """A view is laid on the texture pixel by pixel; where the texture is finer than the view, unpainted pinholes stay between them, and another
+    view's colour shows through as speckles. Fill them from the painted texels next to them."""
+    x = torch.cat([t * (c > 0), c, (c > 0).float()], -1).permute(2, 0, 1)[:, None].float()
+    g = torch.tensor([1., 3., 4., 3., 1.], device=x.device); k = (g[:, None] * g)[None, None] / g.sum() ** 2
+    x = F.conv2d(x, k, padding=2)[:, 0].permute(1, 2, 0); w = x[..., -1:]
+    hole = (c <= 0) & (w > 0.12)
+    return torch.where(hole, x[..., :-2] / w.clamp(min=1e-6), t.float()), torch.where(hole, x[..., -2:-1] / w.clamp(min=1e-6), c.float())
+
 def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method="fast"):
     """Tencent's bake, but each view's texels are weighted by that view's confidence, so model areas
     a reference doesn't cover (gaps, mismatched pose) are left to other views or the inpaint."""
@@ -428,11 +458,11 @@ def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method
     fcos = ftex = None
     for i, (view, el, az) in enumerate(zip(views, camera_elevs, camera_azims)):
         if el == 0 and az % 360 == 0:
-            ftex, fcos, _ = self.render.back_project(view, el, az)
+            ftex, fcos = solid(*self.render.back_project(view, el, az)[:2])
             # only the front's own picture counts here, not the gaps Paint filled in
             fc = CONF.get(id(view), VIEW_CONF[i] if i < len(VIEW_CONF) else None)
             if fc is not None:
-                fct, _, _ = self.render.back_project(cv2.resize(fc.astype(np.float32), view.size)[..., None], el, az)
+                fct, _ = solid(*self.render.back_project(cv2.resize(fc.astype(np.float32), view.size)[..., None], el, az)[:2])
                 fcos = fcos * fct[..., :1]
             break
     flows = {}
@@ -462,12 +492,12 @@ def confident_bake(self, views, camera_elevs, camera_azims, view_weights, method
                                                given=flows.get(mirror_of) if mirror_of is not None else None)
                 if fl is not None: flows[int(az) % 360] = fl
             im = np.concatenate([rgb, conf[..., None]], -1)
-            t, c, _ = self.render.back_project(im, el, az)
+            t, c = solid(*self.render.back_project(im, el, az)[:2])
             c = c * t[..., 3:4]; t = t[..., :3]
             if fcos is not None and not (el == 0 and az % 360 == 0):
                 c = c * torch.clamp((FRONT_HI - fcos) / (FRONT_HI - FRONT_LO), 0, 1)
         else:
-            t, c, _ = self.render.back_project(view, el, az)
+            t, c = solid(*self.render.back_project(view, el, az)[:2])
         res[i] = (t, w * c ** BAKE_EXP)
         acc_t = t * res[i][1] if acc_t is None else acc_t + t * res[i][1]
         acc_w = res[i][1] if acc_w is None else acc_w + res[i][1]
@@ -961,6 +991,13 @@ extra_refs = {v: getattr(a, v) for v in ("back", "left", "right") if getattr(a, 
 want = (a.prompt.strip() + ". ") if a.prompt.strip() else ""
 side_words = {"front": "front view", "back": "back view, seen from behind", "left": "side view of its left side",
               "right": "side view of its right side"}
+def repaint_words(side, want="", agreed=False):
+    """What the image model is asked for. "Redraw in the style of image 1", not "paint the sculpture": that came back as a photo of a painted toy, with a real man's face on an anime character."""
+    return ("Redraw the subject of image 1 in exactly the same art style, line work, colours, tones and materials as image 1, but with the exact outline, pose, "
+            f"proportions, position and camera angle of the grey figure in image 2, {side}. Every colour, marking, face, hair and piece of clothing is on the matching part of the figure"
+            + (" (the front view in the last image shows the agreed colours)" if agreed else "")
+            + f". {want}No grey left. Plain white background.")
+MIRROR = 0.85     # one side's picture turned over stands in for the other only when it fits this well (most people and objects do; something carried on one hip doesn't)
 NEED = 0.7        # a painted view whose outline covers less of the model's than this shows another pose: a person's side came back as a front with both arms out (0.2), good views are 0.85 and up
 vdir = os.path.splitext(a.output)[0] + "_views"; os.makedirs(vdir, exist_ok=True)
 def painted(v, n, again=False):
@@ -970,12 +1007,7 @@ def painted(v, n, again=False):
     if v in extra_refs: refs.append(extra_refs[v])
     agreed = "front" in views and not again
     if agreed: refs.append(os.path.join(work, "front_painted.png"))
-    prompt = (f"Image 1 shows a character. Image 2 is an unpainted grey clay sculpture of the same character, "
-              f"{side_words[v]}. Paint the clay sculpture in image 2 so it looks exactly like the character in image 1: "
-              f"the same skin colour, eye colour, clothing colours, materials and markings, each on the matching body part"
-              + (" (the painted front view in the last image shows the agreed colours)" if agreed else "")
-              + f". {want}Keep the exact outline, pose, proportions and camera angle of image 2; only change the "
-              "surface colours. No grey clay left. Even, flat studio lighting. Plain white background.")
+    prompt = repaint_words(side_words[v], want, agreed)
     out = os.path.join(work, f"{v}_painted.png")
     cmd = ["sd-cli", "-p", prompt, "-o", out, "-W", str(R), "-H", str(R), "-s", str(a.seed + n + (10 if again else 0))]
     for r in refs: cmd += ["-r", r]
@@ -985,16 +1017,33 @@ def painted(v, n, again=False):
     if rc != 0 or not os.path.exists(out): sys.exit(f"sd-cli failed on the {v} view (exit {rc})")
     Image.open(out).save(os.path.join(vdir, f"{v}{'_2' if again else ''}.png"))   # keep the painted views to look at
     return out
-views = {}
+views, fix = {}, None
+drawn = None if want else fit_to_mesh(cutout(Image.open(a.front)), "front")       # your own picture on the model, for its colours (unless you asked for other ones)
+drawn = sit(drawn, "front") if drawn is not None and MATCH["front"] >= NEED else None
+good = {}         # view -> its painted picture that fitted
+def take(v, pic, need, mirror_of=None):
+    """Use this picture for the side, if it shows the model's own pose there."""
+    global fix
+    fitted = fit_to_mesh(pic, v)
+    if fitted is None or MATCH[v] < need: return False
+    views[v] = sit(fitted, v); conf = CONF[id(views[v])]
+    if v == "front" and drawn is not None: fix = tones(views[v], drawn, conf, CONF[id(drawn)])
+    if fix: views[v] = fix(views[v]); CONF[id(views[v])] = conf; _KEEP.append(views[v])
+    if mirror_of is not None: MIRRORED[id(views[v])] = mirror_of
+    good[v] = pic
+    return True
 for i, v in enumerate(("front", "back", "left", "right")):
     progress(f"painting {v} view", n=i + 1, of=4)
     for again in (False, True):
         kept = os.path.join(a.painted, f"{v}.png") if a.painted else None          # (baking again from views painted earlier)
         if kept and again: break
-        fitted = fit_to_mesh(cutout(Image.open(kept or painted(v, i, again))), v)
-        if fitted is not None and MATCH[v] >= NEED: views[v] = sit(fitted, v); break
+        if take(v, cutout(Image.open(kept or painted(v, i, again))), NEED): break
         print(f"  {v}: the painted view shows another pose than the model ({MATCH.get(v, 0):.0%} of the outline matches)", flush=True)
-    if v not in views:
-        if v == "front": sys.exit("the front could not be painted to match the model, two tries: use another texture method")
-        print(f"  {v}: left out, its surface is coloured from the other views", flush=True)
+    if v == "front" and v not in views: sys.exit("the front could not be painted to match the model, two tries: use another texture method")
+for v, other in (("left", "right"), ("right", "left"), ("back", None)):
+    if v in views: continue
+    # a side that failed twice: the other side's picture turned over, but only where the model itself is as good as the same on both sides
+    if other in good and not (v in extra_refs or other in extra_refs) and take(v, good[other].transpose(Image.FLIP_LEFT_RIGHT), MIRROR, AZIM[other]):
+        print(f"  {v}: the {other} view turned over, as the model is the same shape on both sides", flush=True)
+    else: print(f"  {v}: left out, its surface is coloured from the other views", flush=True)
 bake(views)
