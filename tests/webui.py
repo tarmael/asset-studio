@@ -185,17 +185,15 @@ def scenario(me):
         n = len(me.state()["jobs"]); api = lambda path, body: urllib.request.urlopen(urllib.request.Request(me.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}))
         api("/api/t2i", {"prompt": "slow", "models": ["klein"]})           # keeps the queue busy, so the 3D job (which needs a graphics card) only waits
         p.locator("#rip [data-to3d]").first.click(); modal.locator('[name="shape"]').first.wait_for(); assert len(me.state()["jobs"]) == n + 1, "nothing is queued before the steps are chosen"
-        on = [c.get_attribute("value") for c in modal.locator('[name="tex"]:checked').all()]; other = next(c.get_attribute("value") for c in modal.locator('[name="tex"]').all() if c.get_attribute("value") not in on)
-        for v in on: modal.locator(f'[name="tex"][value="{v}"]').click()
-        modal.locator(f'[name="tex"][value="{other}"]').click(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
+        assert not modal.locator('[name="tex"]:checked').count(), "no texture is picked for you"; assert "pick one" in modal.locator(".flow").inner_text(); p.locator("#pipedone").click(); assert modal.is_visible() and len(me.state()["jobs"]) == n + 1, "it asks for a texture first"
+        box = modal.locator('[name="tex"]').last; other = box.get_attribute("value"); modal.locator('[name="bare"]').click(); box.click(); assert not modal.locator('[name="bare"]').is_checked(); p.locator("#pipedone", has_text="Add to queue").click(); modal.wait_for(state="hidden")
         q = p.locator("#queue .job.queued", has_text="Crate"); q.wait_for(); js = me.state()["jobs"]; assert len(js) == n + 2 and any(j["kind"] == "3d" and j["status"] == "queued" and j["params"]["texture"] == [other] for j in js), "the 3D job is in the queue, with the texture chosen"
         q.get_by_role("button", name="Cancel").click(); p.locator("#history .job.cancelled", has_text="Crate").wait_for(); p.locator("#queue .job.running").get_by_role("button", name="Stop").click(); me.idle()
     def steps_elsewhere():
         n = len(me.state()["jobs"]); p.locator("#rip [data-turn]").click(); modal.locator("#turngoal").select_option("3d"); modal.get_by_role("button", name="Add to queue").click()
         modal.locator('.pipe [name="tex"]').first.wait_for(); assert p.locator("#pipedone").inner_text() == "Add to queue"; modal.locator("[data-close]").click(); modal.wait_for(state="hidden")
-        p.evaluate("() => many3d([{name: 'a', path: 'a.png', ref: {}}, {name: 'b', path: 'b.png', ref: {}}])"); modal.locator("#m3steps").click(); modal.locator('.pipe [name="tex"]').first.wait_for()
-        box = modal.locator('.pipe [name="tex"]').last; v = box.get_attribute("value"); box.set_checked(True); p.locator("#pipedone", has_text="Use these steps").click(); modal.locator("#m3steps").wait_for(); assert v in modal.inner_text(), "the steps chosen are shown"
-        modal.locator("[data-close]").click(); assert len(me.state()["jobs"]) == n, "closing the steps queues nothing"
+        was = p.evaluate("PIPE.job.tex.join()"); p.evaluate("() => many3d([{name: 'a', path: 'a.png', ref: {}}, {name: 'b', path: 'b.png', ref: {}}])"); modal.locator('.pipe [name="tex"]').first.wait_for(); assert p.locator("#pipedone").inner_text() == "Add 2 jobs to the queue"
+        modal.locator('[name="bare"]').click(); p.mouse.click(3, 500); modal.wait_for(state="hidden"); assert p.evaluate("PIPE.job.tex.join()") == was, "closing it keeps the form's own choice"; assert len(me.state()["jobs"]) == n, "closing the steps queues nothing"
     def material():
         tab("visual"); p.locator('[data-tab="mat"]').click(); p.locator('[data-matmode="photo"]').click(); choose(p.locator("#matdrop").click, T + "/scene.png"); shown("#matcrop img, #matcrop canvas"); p.wait_for_timeout(300)
         js = me.queue(p.locator("#matgo").click); j = next(j for j in js if j["kind"] == "material"); assert {"height", "normal", "roughness"} <= {o.get("map") for o in j["outputs"]}, j["outputs"]

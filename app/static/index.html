@@ -1021,7 +1021,7 @@ function bindCards() {
   });
 }
 // queue one picture for Image → 3D with the steps chosen there
-// every "→ 3D" button: the steps are chosen first (the last choices are ticked), then it is queued
+// every "→ 3D" button: the steps are chosen first, then it is queued. No texture is ticked for you: one, or "No texture", has to be picked
 const choose3d = (kind, what, go, yes) => openPipe("job", null, {kind, go, yes, title: `→ 3D: ${what.split(/[\\/]/).pop()}`});
 async function send3d(path) {
   const P = PIPE.job, tex = texOf(P);
@@ -1384,15 +1384,16 @@ function tuneField(f, sec, prof, v) {
 async function openPipe(which, mesh, send) {
   const from = document.activeElement;
   if (which === "tex") PIPE.tex = {...structuredClone(PIPE.job), heightMode: "default", height: ""};
-  const P = PIPE[which], title = which === "tex" ? `Texture ${mesh.split(/[\\/]/).pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : send ? send.title : "Image → 3D pipeline";
+  // a send works on a copy, so closing it in any way leaves the form as it was
+  const P = send ? {...structuredClone(PIPE.job), tex: []} : PIPE[which], title = which === "tex" ? `Texture ${mesh.split(/[\\/]/).pop()}` : ONE_STEP[which] ? `${ONE_STEP[which]} settings` : which === "t2i" ? "Text → image pipeline" : send ? send.title : "Image → 3D pipeline";
   modal(`<div class="dialog pipe" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <header><h3>${esc(title)}</h3><button class="btn s" data-close>Close</button></header>
     <div class="pipebody"></div>
     <footer><div class="flow"></div><button class="btn" id="pipedone">${send ? send.yes || "Add to queue" : which === "tex" ? "Add to queue" : "Done"}</button></footer></div>`);
-  const box = $("#modal .pipe"), body = box.querySelector(".pipebody");
+  const box = $("#modal .pipe"), body = box.querySelector(".pipebody"); let bare = false;
   const one = !!ONE_STEP[which], KIND = () => send ? send.kind : kindNow(); let advOpen = one;
   const step = (h, hint, html) => `<section class="pstep" style="background:none;border-width:0 0 1px;border-radius:0"><h4>${h}</h4>${hint ? `<div class="hint">${hint}</div>` : ""}${html}</section>`;
-  const sum = () => { box.querySelector(".flow").innerHTML = flowHtml(P, which, KIND()); if (which !== "tex") savePipe() };
+  const sum = () => { box.querySelector(".flow").innerHTML = flowHtml(P, which, KIND()).replace("<b>no texture</b>", m => send && !bare ? "<b>texture: pick one</b>" : m); if (which !== "tex" && !send) savePipe() };
   function draw() {
     const fin = S.finish || {}, turn = which === "t2i" && turns(P), made = !one && (which !== "t2i" || makes3d(P));
     const kind = which === "job" ? KIND() : turn ? "views" : "single";
@@ -1403,8 +1404,8 @@ async function openPipe(which, mesh, send) {
       `<div class="opts">${shapeNames(kind).map(k => optCard("checkbox", "shape", k, shapesOf(P, kind).includes(k), k, S.shapes[k].description)).join("")
           || `<span class="hint">No ${kind === "views" ? "view-set" : "single-image"} 3D models you can use (Settings → Image → 3D, or your roles).</span>`}</div>`);
     if (made) h += step("Texture", which === "tex" ? "Uses the pictures of the job that made this model. Each method makes its own file."
-        : turn ? "Each makes its own file. With none ticked, a turnaround uses project." : "Each makes its own file. Tick none to keep the bare shape.",
-      `<div class="opts">${Object.entries(S.tex_methods || {}).map(([k, d]) => optCard("checkbox", "tex", k, P.tex.includes(k), k, d)).join("")}</div>` +
+        : turn ? "Each makes its own file. With none ticked, a turnaround uses project." : send ? "Pick one or more; each makes its own file." : "Each makes its own file. Tick none to keep the bare shape.",
+      `<div class="opts">${Object.entries(S.tex_methods || {}).map(([k, d]) => optCard("checkbox", "tex", k, P.tex.includes(k), k, d)).join("")}${send ? optCard("checkbox", "bare", "1", bare, "No texture", "Only the bare shape. You can texture it later.") : ""}</div>` +
       (takesNotes(P) ? `<label for="pnotes">Notes for ${esc(texOf(P).filter(k => S.repaint_methods.includes(k)).join(" and "))} (optional)</label>
         <input type="text" id="pnotes" value="${esc(P.notes)}" placeholder="e.g. weathered leather, bright colours">` : ""));
     if (made) h += step("Finishing", "", `<div class="pair">` + (which === "tex" ? "" : `<div><label for="pfacesmode">Face count</label>` +
@@ -1447,7 +1448,8 @@ async function openPipe(which, mesh, send) {
     else if (el.name === "shape") {
       const got = ticked("shape"); if (!got.length) { el.checked = true; return toast("At least one 3D model is needed") }
       P.shapes[which === "job" ? KIND() : P.goal === "turnaround" ? "views" : "single"] = got }
-    else if (el.name === "tex") P.tex = ticked("tex");
+    else if (el.name === "tex") { P.tex = ticked("tex"); if (P.tex.length) bare = false }
+    else if (el.name === "bare") { bare = el.checked; if (bare) P.tex = [] }
     else if (el.id === "pfacesmode") P.facesMode = el.value;
     else if (el.id === "pheightmode") P.heightMode = el.value;
     else if (!el.dataset.key) return;
@@ -1463,7 +1465,8 @@ async function openPipe(which, mesh, send) {
   box.onkeydown = e => { if (e.key === "Escape") close() };
   $("#pipedone").onclick = async () => {
     if (invalid()) return;
-    if (send) { close(); return send.go() }
+    if (send && !texOf(P).length && !bare) { body.querySelector('[name="tex"], [name="bare"]').focus(); return toast("Pick a texture, or No texture") }
+    if (send) { PIPE.job = P; savePipe(); close(); return send.go() }
     if (which !== "tex") return close();
     if (!texOf(P).length) return toast("Pick at least one texture method");
     try {
