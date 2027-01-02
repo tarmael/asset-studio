@@ -104,7 +104,7 @@ def guides(m, pic):
         fid, B, _ = raster(proj(v, k), f, R, R); ok = fid >= 0; p = np.zeros((R, R, 3), np.float32); q = p.copy()
         p[ok] = (v[f[fid[ok]]] * B[ok][..., None]).sum(1); c = n[fid[ok]]; c = (c * np.where(c @ CAM[k, 2] < 0, -1, 1)[:, None] + 1) / 2
         q[ok] = c / (np.linalg.norm(c, axis=1, keepdims=True) + 1e-6); P.append(p); N.append(q); M.append(ok)
-    a = np.asarray(pic)[..., 3]; ys, xs = np.nonzero(a > 0); crop = pic.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)); w, h = crop.size
+    a = np.asarray(pic)[..., 3]; ys, xs = np.nonzero(a > 0); crop = pic.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)); w, h = crop.size
     box = []
     for o in M: y, x = np.nonzero(o); box.append((np.ptp(x) + 1, np.ptp(y) + 1))
     bw, bh = min(box, key=lambda b: abs(b[0] / b[1] - w / h)); sx, sy = (bw - 1) * 1.1 / w, (bh - 1) * 1.1 / h

@@ -252,7 +252,7 @@ def fit_to_mesh(img_rgba, view, warp=True):
     if not len(xs): return None
     al = np.asarray(img_rgba)[..., 3]
     iy, ix = np.nonzero(al > 128)
-    crop = img_rgba.crop((ix.min(), iy.min(), ix.max() + 1, iy.max() + 1))
+    crop = img_rgba.crop((int(ix.min()), int(iy.min()), int(ix.max()) + 1, int(iy.max()) + 1))
     cw, ch = crop.size
     mh, mw = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
     S = 256; k = S / R; small_mm = cv2.resize(mm.astype(np.uint8), (S, S), interpolation=cv2.INTER_NEAREST) > 0

@@ -65,7 +65,7 @@ def bounds(mask, margin=0.0, least=2):
     ys, xs = np.nonzero(mask > 0.03)
     if not len(ys): sys.exit("the outline is empty: draw a loop round something")
     h, w = mask.shape; p = max(least, int(max(np.ptp(xs), np.ptp(ys)) * margin))
-    return max(0, xs.min() - p), max(0, ys.min() - p), min(w, xs.max() + 1 + p), min(h, ys.max() + 1 + p)
+    return tuple(int(v) for v in (max(0, xs.min() - p), max(0, ys.min() - p), min(w, xs.max() + 1 + p), min(h, ys.max() + 1 + p)))      # plain numbers: newer Pillow takes no numpy ones
 
 _session = None
 def subject(img):

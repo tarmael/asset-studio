@@ -114,7 +114,7 @@ def run_triposg():
     img = cutout(a.image)
     rgba = np.asarray(img.convert("RGBA"))
     ys, xs = np.nonzero(rgba[..., 3] > 16)
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
     crop = img.convert("RGBA").crop((x0, y0, x1, y1))
     side = int(max(crop.size) * 1.2)                         # 10% margin all round, square, white background
     canvas = Image.new("RGBA", (side, side), (255, 255, 255, 255))
