@@ -272,13 +272,15 @@ def profile(z, M):
     if tip is None: return None
     band = np.where(M, z, -9.)[tip - max(1, head // 40):tip + 1, mid - head // 5:mid + head // 5 + 1].max(0); return chin, tip, mid - head // 5 + int(np.median(np.flatnonzero(band > band.max() - .002)))
 
-def drawn_nose(q, lum, face, size):
+def drawn_nose(q, lum, face, shown):
     """A cartoon's nose is a black line with a flat shadow beside it. On a modelled nose that looks like a cut: the shape casts its own shadow.
-    q: where each texel is in the front view, lum: how light it is. -> the texels of such a line and its shadow (none for a shaded, painted nose)."""
+    q: where each texel is in the front view, lum: how light it is, shown: whether that view shows it. -> the texels of such a line and its shadow (none for a shaded, painted nose)."""
     chin, tip, x, top = face; head = chin - top; up = (tip - q[:, 1]) / head; side = np.abs(q[:, 0] - x) / head; near = (up > -.03) & (up < .3) & (side < .3); on = near & (side < np.interp(up, [-.03, .05, .22, .3], [.1, .1, .05, .03]))
-    if on.sum() < 50: return on & False
-    skin = np.median(lum[near & (side > .1) & (up < .1)]) if (near & (side > .1) & (up < .1)).sum() > 50 else np.median(lum[on]); ink = on & (lum < .45 * skin); rows = np.unique((up[ink] * 40).astype(int))
-    return on & (lum < .9 * skin) if len(rows) >= 8 and ink.sum() > .04 * on.sum() else on & False        # as long as a nose, not just two nostrils
+    see = on & shown; beside = near & shown & (side > .1) & (up < .1)
+    if see.sum() < 50 or beside.sum() < 50: return on & False
+    r = lum / max(np.median(lum[beside]), 1e-3); ink = see & (r < .6); rows = np.unique((up[ink] * 40).astype(int))
+    flat = (np.abs(r[see] - 1) < .1).mean() > .5 and (r[see] > 1.15).mean() < .08          # one tone with a few dark strokes: a cartoon. Painted skin has highlights and every shade between
+    return on & (r < .93) if flat and len(rows) >= 7 and ink.sum() > .04 * see.sum() else on & False        # as long as a nose, not just two nostrils
 
 def unink(im, z, M, wide=5, dark=.62):
     """Thin lines much darker than what is round them, painted by the model as if the side of a figure were a drawing of its own: taken off."""
@@ -376,7 +378,7 @@ def bake(m, g, maps, pics, size, out, metal="model"):
     seen = np.clip((W - .03) / .15, 0, 1); conf = 1 - left * (1 - seen); own = np.where(good[:, None], col[:, :3], 0) * (left * seen)[:, None]; col[:, :3] = np.where(conf[:, None] > .01, (mine + own) / np.maximum(conf, .01)[:, None], 0)
     say(f"{100 * (1 - left).mean():.0f}% of the surface from your pictures, {100 * (conf > .6).mean():.0f}% coloured directly")
     if face:
-        cut = drawn_nose(proj(P, SIDE["front"]), col[:, :3] @ LUM, face, size) & (N @ CAM[SIDE["front"], 2] > -.2)
+        cut = drawn_nose(proj(P, SIDE["front"]), col[:, :3] @ LUM, face, (conf > .6) & (N @ CAM[SIDE["front"], 2] > .15)) & (N @ CAM[SIDE["front"], 2] > -.2)
         if cut.any(): conf = np.where(cut, 0, conf); say("the drawn line of the nose is left off: the shape has a nose of its own")
     fill = along(m, f, fid, b, ok, np.concatenate([col[:, :3], col[:, 3:6]], 1), np.where(good | (left < .5), conf, 0)); u = conf[:, None]; u = u * u * (3 - 2 * u); col[:, :3] = col[:, :3] * u + fill[:, :3] * (1 - u); u = seen[:, None]; col[:, 3:6] = col[:, 3:6] * u + fill[:, 3:6] * (1 - u)
     if metal == "none": col[:, 3] = 0; col[:, 4] = np.maximum(col[:, 4], .8)      # skin, cloth, wood: dark skin is easily taken for bronze
