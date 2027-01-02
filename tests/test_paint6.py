@@ -59,6 +59,12 @@ a, hit, _ = P.unline(im, z, M, 4); check(a[:, 50:60, :3].min() > .75 and hit[:, 
 H = 300; M2 = np.ones((H, H), bool); z2 = np.zeros((H, H), np.float32); z2[:150] = .01; z2[230:] = -.05; face = np.full((H, H, 3), .8, np.float32); face[138:154, 100:180] = .1; face[226:231] = .05
 a = P.unline(face, z2, M2, 12, drawing=True)[0]; check(a[140:152, 104:176].max() < .2 and a[226:231, 20:280].min() > .6, "a thick eyebrow on the edge of the brow stays, the thin outline of the jaw goes")
 a = P.unline(face, z2, M2, 12)[0]; check(a[142:150, 110:170].max() > .6, "in a painted view everything dark on such an edge goes, as before")
+# the nose: a cartoon's black line on it goes, mouth and eyes stay, and a softly shaded nose is left alone. The head is a quarter of the figure
+yy, xx = np.mgrid[:512, :512]; M3 = ((xx - 256) ** 2 / 55 ** 2 + (yy - 62) ** 2 / 62 ** 2 < 1) | ((np.abs(xx - 256) < 24) & (yy > 100) & (yy < 500)); z3 = np.where(yy < 120, .1 - ((xx - 256) / 400.) ** 2, .0) + np.where((np.abs(xx - 256) < 9) & (yy > 62) & (yy < 90), .03, 0)
+chin, tip, x = P.profile(z3, M3); check(0 <= 120 - chin <= 8 and 0 <= 90 - tip <= 8 and abs(x - 256) <= 3, f"chin and nose are found from the shape, on a big head too ({chin}, {tip}, {x})")
+lum = np.full((512, 512), .7); lum[62:90, 254:258] = .08; lum[62:90, 258:263] = .5; lum[97:99, 235:277] = .08; lum[60:66, 225:240] = .1; q = np.stack([xx.ravel(), yy.ravel(), yy.ravel()], 1).astype(float)
+cut = P.drawn_nose(q, lum.ravel(), (chin, tip, x, 0), 512).reshape(512, 512); check(cut[64:88, 254:263].mean() > .95 and not cut[95:].any() and not cut[:, :240].any(), "the drawn line of the nose goes with its shadow; mouth and eyes stay")
+lum[62:90, 254:263] = .55; lum[87:89, 250:253] = lum[87:89, 259:262] = .15; check(not P.drawn_nose(q, lum.ravel(), (chin, tip, x, 0), 512).any(), "a shaded nose with two nostrils stays as it is")
 a = P.unink(im, z, M); check(a[60, 18:24, :3].min() > .75 and a[60, 105, 0] < .2, "a thin dark line on a cheek is taken off, a dark patch stays")
 man = np.zeros((512, 512), bool); man[10:90, 220:290] = man[90:300, 180:330] = man[120:150, 60:450] = man[300:500, 190:240] = man[300:500, 270:320] = True; block = np.zeros((512, 512), bool); block[50:450, 100:400] = True; table = block.copy(); table[120:, 140:360] = False
 check(75 < P.figure(man) < 110 and not P.figure(block) and not P.figure(table), "a standing figure is told from a block and a table")
