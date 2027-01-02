@@ -43,6 +43,7 @@ def i2m_fields(prof):
     else:
         out += [F("chunks", "Decoder chunk", "int", "Points decoded at once. Lower it if decoding runs out of memory.", 20000, "CHUNKS", min=1000, max=500000, step=1000),
                 F("flashvdm", "Fast decoder", "bool", "Only refines near the surface. Off: much slower, occasionally cleaner.", True, "FLASHVDM")]
+    out.append(F("seed", "Shape seed", "int", "Blank = always the same one. Another number gives another try at the same picture, when a shape has parts that aren't in it.", min=0, max=2**31 - 1))
     return out
 
 def m2t_fields(prof):

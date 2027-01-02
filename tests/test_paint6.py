@@ -44,9 +44,13 @@ check(P.follow(flat, shiny)(flat).std() < .03 and abs(P.follow(flat, shiny)(flat
 # what the queue starts
 cfg = S.config(); check(not S.check_config(cfg) and S.DEFAULT_M2T["profiles"]["kandinsky"] == cfg["m2t"]["profiles"]["kandinsky"] == catalog.MODELS["kandinsky3d-tex"]["profiles"]["m2t"]["kandinsky"], "the profile is the same everywhere")
 check(catalog.licence("m2t", "kandinsky", cfg)["sell"] == "yes" and S.absent("m2t", "kandinsky", cfg), "it may be sold anywhere, and is left out until it is downloaded"); ran = []
-def fake(job, cmd, logfile, env=None): ran.append((cmd, env)); open(cmd[3], "w").close(); return 0
+def fake(job, cmd, logfile, env=None): ran.append((cmd, env)); open(cmd[2] if cmd[1].endswith("gen3d.py") else cmd[3], "w").close(); return 0
 S.run_logged = fake; S.job_tune = lambda job, sec, name: {"steps": 12, "use_refs": "front", "metal": "none", "uv_padding": 5, "size": 1024}; shutil.copy(T + "/box.glb", T + "/thing.glb")
 job = {"id": "x", "name": "t", "kind": "texture", "dir": T, "params": {}, "outputs": [], "status": "running"}; S.run_texturing(job, T + "/thing.glb", {"front": "f.png", "back": "b.png"}, ["kandinsky"], "words"); cmd, env = ran[0]; arg = lambda k: cmd[cmd.index(k) + 1]
 check(cmd[1].endswith("paint6.py") and "--method" not in cmd and "--prompt" not in cmd and [arg(x) for x in ("--steps", "--use-refs", "--metal", "--size", "--front", "--back")] == ["12", "front", "none", "1024", "f.png", "b.png"] and env.get("UV_PADDING") == "5", f"the settings reach the program {cmd[4:]} {env}")
 check(job["outputs"] and job["outputs"][0]["method"] == "kandinsky", "and the result is kept")
+check("seed" in [f["key"] for f in tuning.i2m_fields({"code": "triposg"})] and not tuning.check_profile("i2m", "triposg", {"seed": 7}), "a shape can have a seed of its own"); ran.clear()
+S.finish_models = lambda job: None; S.job_tune = lambda job, sec, name: {"seed": 7} if sec == "i2m" else {}
+job = {"id": "y", "name": "s", "kind": "3d", "dir": T, "params": {"shape": ["triposg"], "texture": [], "faces": 0}, "inputs": {"image": "f.png"}, "outputs": [], "status": "running"}
+S.absent = lambda *a, **k: None; S.run_3d(job); check(ran and ran[0][0][ran[0][0].index("--seed") + 1] == "7", "and it reaches the program")
 shutil.rmtree(T, ignore_errors=True); print("\n" + ("all good" if not fails else f"{len(fails)} failed")); sys.exit(bool(fails))
