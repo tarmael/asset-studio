@@ -55,6 +55,8 @@ refs = lambda a: [os.path.basename(a[i + 1]) for i, x in enumerate(a) if x == "-
 def new(n=1, **data): return c.post("/api/characters", data={"name": "Mira", **data}, files=[("files", (f"p{i}.png", png())) for i in range(n)])
 def draw(**kw): return c.post("/api/t2i", json={"prompt": "running in the rain", "models": ["klein"], "character": "mira"} | kw)
 
+check(c.post("/api/t2i", json={"prompt": "a lamp", "models": ["klein"], "width": 0}).status_code == 422, "a picture 0 wide is refused, not queued to fail")
+
 # ---- saving
 r = new(2, notes="silver hair, blue ribbon."); check(r.status_code == 200 and len(r.json()["pictures"]) == 2, f"a character is saved from two pictures {r.text[:80] if r.status_code != 200 else ''}")
 mira = r.json(); st = c.get("/api/state").json()["characters"]

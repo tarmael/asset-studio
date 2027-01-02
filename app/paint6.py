@@ -13,7 +13,7 @@ import argparse, glob, hashlib, json, math, os, random, sys, time
 import numpy as np, trimesh
 from numba import njit
 from PIL import Image
-from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
+from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, find_objects, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 import plat
 from finish3d import load_mesh, progress
@@ -236,12 +236,22 @@ def creep(x, know, z, M, jump, steps):
     return x, know
 
 LUM = np.array([.3, .59, .11], np.float32)
-def unline(im, z, M, wide, jump=.008, dark=.85):
+def unline(im, z, M, wide, jump=.008, dark=.85, drawing=False):
     """Drawn outlines follow the edges of things: the line round a lock of hair lands on the cheek behind it. Next to such an edge, what
     is darker than the same surface a little further in takes that surface's colour. -> (the picture, where it was changed, with what)."""
     zz = np.where(M, z, -9.).astype(np.float32); edge = (maximum_filter(zz, size=3) - minimum_filter(zz, size=3) > jump) & M; far = distance_transform_edt(~edge)
     x, know = creep(im[..., :3], M & (far > wide), z, M, jump, wide * 3)
-    hit = know & (far <= wide) & (im[..., :3] @ LUM < dark * (x @ LUM)); hit = binary_dilation(hit) & know & M; out = im.copy(); out[hit, :3] = x[hit]; return out, hit, x
+    hit = know & (far <= wide) & (im[..., :3] @ LUM < dark * (x @ LUM)); hit = binary_dilation(hit) & know & M; hit &= ~features(im, M, wide) if drawing else True; out = im.copy(); out[hit, :3] = x[hit]; return out, hit, x
+
+def features(im, M, wide):
+    """Eyebrows and eyelids lie along the edge of the brow, just as an outline would. But an outline is thin, and a brow is a thick dark
+    shape of its own with something lighter all round it. (Only in your own picture: in the small painted views both are a few pixels.) -> where those are, with the thin lines that touch them."""
+    import cv2
+    i = spread(M); Y = (im[..., :3] @ LUM)[i[0], i[1]].clip(0, 1); near = cv2.blur(Y.astype(np.float32), (10 * wide + 1,) * 2); ink = M & (Y < .5 * near)
+    r = max(1, round(.3 * wide)); disc = np.hypot(*np.mgrid[-r:r + 1, -r:r + 1]) <= r + .3; lb, n = label(binary_opening(ink, disc)); keep = np.zeros(n + 1, bool)
+    for j, q in enumerate(find_objects(lb), 1):
+        h, w = (t.stop - t.start for t in q); keep[j] = (lb[q] == j).sum() > 2 * r * wide and max(h, w) < 10 * wide      # not a speck, not a head of hair
+    return binary_dilation(keep[lb], iterations=2 * r + 1, mask=ink) & M if keep.any() else np.zeros(M.shape, bool)
 
 def figure(M):
     """Someone standing, seen from the front: a head much narrower than the whole and two legs apart. -> where the neck ends (a row), or 0."""
@@ -305,7 +315,7 @@ def lay(pic, v, f, P, N, k, name, paint, H=1536):
     Q = proj(P, k, H); xi, yi = (np.clip(np.rint(Q[:, i]), 0, H - 1).astype(int) for i in (0, 1)); ux, uy = at(*(Q[:, i] + map_coordinates(e, [Q[:, 1], Q[:, 0]], order=1, mode="nearest") for i, e in enumerate((dx, dy)))); ux, uy = ux.clip(0, w - 1), uy.clip(0, h - 1)
     near = map_coordinates(D, [uy, ux], order=1); trust = (Q[:, 2] > z[yi, xi] - .008) * rim(z, M, .02, 10)[yi, xi] * np.clip((N @ CAM[k, 2] - .2) / .3, 0, 1) * np.clip(near / (8 * px), 0, 1)
     col = np.stack([map_coordinates(c[..., i], [uy, ux], order=1) for i in range(3)], 1); gx, gy = at(gx + dx, gy + dy); L = np.stack([map_coordinates(c[..., i], [gy, gx], order=1) for i in range(3)], -1)
-    _, hit, x = unline(L, z, M, H // 128); w = map_coordinates(gaussian_filter(hit.astype(np.float32), 1), [Q[:, 1], Q[:, 0]], order=1)[:, None]; x = np.stack([map_coordinates(x[..., i], [Q[:, 1], Q[:, 0]], order=1) for i in range(3)], 1)
+    _, hit, x = unline(L, z, M, H // 128, drawing=True); w = map_coordinates(gaussian_filter(hit.astype(np.float32), 1), [Q[:, 1], Q[:, 0]], order=1)[:, None]; x = np.stack([map_coordinates(x[..., i], [Q[:, 1], Q[:, 0]], order=1) for i in range(3)], 1)
     return col * (1 - w) + x * w, trust
 
 def follow(x, want, n=17):

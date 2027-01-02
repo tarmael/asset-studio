@@ -129,6 +129,11 @@ def scenario(me):
     def adjust():
         p.locator(".ws-visual .card", has=p.locator("[data-adjust]")).first.locator("[data-more]").click(); p.locator(".morebox:visible [data-adjust]").click(); p.wait_for_function("document.querySelector('#t2igoal').value === 'turnset'"); assert "kobold" in p.locator("#prompt").input_value()
         p.locator("#t2iclear").click(); assert p.locator("#t2igoal").input_value() == "images"
+        # a picture in a size the menu doesn't have keeps it (it went out as 0 wide, and the model refused)
+        js = me.queue(lambda: p.evaluate("api('api/t2i', {prompt: 'a tall odd lamp', name: 'Odd-lamp', models: ['klein'], width: 640, height: 960, folder: target()})")); assert any(j["name"] == "Odd-lamp" for j in js), js
+        card = p.locator(".ws-visual .card", has_text="Odd-lamp").first; card.wait_for(); card.locator("[data-more]").click(); p.locator(".morebox:visible [data-adjust]").click()
+        p.wait_for_function("document.querySelector('#size').value === '640x960'"); js = me.queue(p.locator("#t2igo").click); assert [(j["params"]["width"], j["params"]["height"]) for j in js if "lamp" in j["params"].get("prompt", "")] and all(j["params"]["width"] == 640 for j in js if "lamp" in j["params"].get("prompt", "")), js
+        p.locator("#t2iclear").click(); assert p.locator("#size").input_value() == "1024x1024"
     def board():
         tab("rip"); choose(p.locator("#boardNew").click, T + "/scene.png"); shown("#fdlist .fdrow"); assert p.locator("#fdlist .fdrow").count() == 2, "two things found, the lid is a part"
         full = "[...document.querySelectorAll('#fdlist canvas')].map(c => c.getContext('2d').getImageData(0, 0, 88, 88).data.filter((v, i) => i % 4 === 3 && v > 200).length)"

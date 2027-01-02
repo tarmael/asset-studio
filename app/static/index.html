@@ -438,7 +438,7 @@ h2 a.btn{text-decoration:none;text-transform:none;letter-spacing:0}
     </div>
     <div class="row">
       <div><label for="size">Size</label><select id="size">
-        <option>1024x1024</option><option>768x768</option><option>832x1216</option><option>1216x832</option><option>768x1344</option><option>1344x768</option><option>512x512</option></select></div>
+        <option>1024x1024</option><option>768x768</option><option>896x1152</option><option>1152x896</option><option>832x1216</option><option>1216x832</option><option>768x1344</option><option>1344x768</option><option>512x512</option></select></div>
       <div><label for="seed">Seed</label><input type="number" id="seed" value="-1"></div>
     </div>
     <div class="hint">Seed −1 = random. Keep a seed to tweak a prompt while keeping the composition.</div>
@@ -622,7 +622,7 @@ const api = async (url, body, isForm) => {
   const r = await fetch(url, body === undefined ? {} : {method: "POST", body: isForm ? body : JSON.stringify(body),
     headers: isForm ? {} : {"Content-Type": "application/json"}});
   if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("signed out") }
-  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m } catch {} ; throw new Error(m) }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; if (Array.isArray(m)) m = m.map(e => `${(e.loc || []).at(-1)}: ${e.msg}`).join(", ") } catch {} ; throw new Error(m) }
   return r.json();
 };
 // the studio's clock is often UTC (Docker) while yours isn't: show times in your own time zone
@@ -1012,7 +1012,7 @@ function bindCards() {
     // one view of a turnaround loads the whole turnaround, without the words added for that view
     if (turn) { m.prompt = by.params.prompt; PIPE.t2i.goal = by.params.views_only ? "turnset" : "turnaround"; savePipe() } else if (turns(PIPE.t2i)) { PIPE.t2i.goal = "images"; savePipe() }
     $("#prompt").value = m.prompt || ""; $("#name").value = m.name || ""; $("#style").value = ""; if ($("#perline").checked) $("#perline").click();     // (the style's words are in the prompt already)
-    $("#seed").value = m.seed ?? -1; $("#size").value = `${m.width}x${m.height}`;
+    $("#seed").value = m.seed ?? -1; if (m.width && m.height) setSize(`${m.width}x${m.height}`);
     $$("#models input").forEach(c => c.checked = c.value === m.model);
     $("#character").value = (S.characters?.list || []).find(c => c.name === m.character)?.id || ""; $("#t2ilora").checked = !!m.consistency; charTick();
     if (m.character && !$("#character").value) return toast(`Prompt loaded, but the character ${m.character} was deleted`);
@@ -1201,11 +1201,13 @@ function areaDialog(path) {
       close(); toast(`Queued area repaint: ${j.name}`); refresh() } catch (e) { toast(e.message) }
   };
 }
+// a size that is not in the list (a picture made by an agent) is added to it: a menu set to a value it lacks goes blank
+function setSize(v) { const s = $("#size"); if (!/^\d+x\d+$/.test(v || "")) v = "1024x1024"; if (![...s.options].some(o => o.value === v)) s.add(new Option(v, v)); s.value = v }
 let adjustSaved = null;   // the form as it was before "Adjust prompt", for Cancel
 function endAdjust(restore) {
   const f = adjustSaved;
   if (restore && f) {
-    $("#prompt").value = f.prompt; $("#name").value = f.name; $("#seed").value = f.seed; $("#size").value = f.size;
+    $("#prompt").value = f.prompt; $("#name").value = f.name; $("#seed").value = f.seed; setSize(f.size);
     $$("#models input").forEach((c, i) => c.checked = f.models[i] ?? c.checked);
     $("#character").value = f.character; $("#t2ilora").checked = f.lora; PIPE.t2i.goal = f.goal; savePipe(); charTick();
   }

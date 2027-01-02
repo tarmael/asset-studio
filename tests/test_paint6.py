@@ -55,6 +55,10 @@ check(max(off) < .006, f"a drawn face is moved onto the modelled one (at most {m
 # the painted views' own lines: off the surface behind an edge and off the side of a face, not off a crate
 M = np.ones((120, 120), bool); z = np.zeros((120, 120)); z[:, 60:] = .1; im = np.full((120, 120, 6), .8, np.float32); im[:, 57:60] = .1; im[30:90, 20:22] = .1; im[:, 90:] = .1
 a, hit, _ = P.unline(im, z, M, 4); check(a[:, 50:60, :3].min() > .75 and hit[:, 57:60].all() and a[60, 20, 0] < .2 and a[60, 100, 0] < .2, "the line round a near thing is taken off what is behind it, and nothing else")
+# an eyebrow lies along the edge of the brow (the lower part is further back); the line at the jaw is thin, the brow thick
+H = 300; M2 = np.ones((H, H), bool); z2 = np.zeros((H, H), np.float32); z2[:150] = .01; z2[230:] = -.05; face = np.full((H, H, 3), .8, np.float32); face[138:154, 100:180] = .1; face[226:231] = .05
+a = P.unline(face, z2, M2, 12, drawing=True)[0]; check(a[140:152, 104:176].max() < .2 and a[226:231, 20:280].min() > .6, "a thick eyebrow on the edge of the brow stays, the thin outline of the jaw goes")
+a = P.unline(face, z2, M2, 12)[0]; check(a[142:150, 110:170].max() > .6, "in a painted view everything dark on such an edge goes, as before")
 a = P.unink(im, z, M); check(a[60, 18:24, :3].min() > .75 and a[60, 105, 0] < .2, "a thin dark line on a cheek is taken off, a dark patch stays")
 man = np.zeros((512, 512), bool); man[10:90, 220:290] = man[90:300, 180:330] = man[120:150, 60:450] = man[300:500, 190:240] = man[300:500, 270:320] = True; block = np.zeros((512, 512), bool); block[50:450, 100:400] = True; table = block.copy(); table[120:, 140:360] = False
 check(75 < P.figure(man) < 110 and not P.figure(block) and not P.figure(table), "a standing figure is told from a block and a table")

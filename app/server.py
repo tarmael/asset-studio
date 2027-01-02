@@ -1536,8 +1536,8 @@ class T2IReq(BaseModel):
     models: list[str] = []
     count: int = 1
     seed: int = -1
-    width: int = 1024
-    height: int = 1024
+    width: int = Field(1024, ge=64, le=4096)
+    height: int = Field(1024, ge=64, le=4096)
     steps: int | None = None
     cfg: float | None = None
     front: bool = False
